@@ -1,4 +1,4 @@
-# Ashen for Claude
+# Ashen for Claude · Mac
 
 **Make 3D films and games with Claude, in code.** Geometry, materials, light, camera, water, fire and people are computed in the browser. There are no 3D model files, no stock footage and no generated images or video. Every frame depends only on its time, so a film renders the same way every time.
 
@@ -10,8 +10,8 @@ The engine inside is called CineForge.
 You need [Node](https://nodejs.org) 20.11 or later and Google Chrome.
 
 ```bash
-git clone https://github.com/IlyaPiontek/ashen-for-claude
-cd ashen-for-claude/cineforge
+git clone https://github.com/IlyaPiontek/ashen-for-claude-mac
+cd ashen-for-claude-mac/cineforge
 npm install
 node tools/doctor.mjs            # is this machine ready
 node tools/server.mjs . 8080     # then open http://localhost:8080/scenes/starter/
@@ -23,7 +23,7 @@ The driving game is at http://localhost:8080/games/forest/.
 Install it as a Claude Code plugin:
 
 ```
-/plugin marketplace add IlyaPiontek/ashen-for-claude
+/plugin marketplace add IlyaPiontek/ashen-for-claude-mac
 /plugin install cineforge@cineforge
 ```
 

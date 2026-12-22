@@ -1,13 +1,13 @@
-# Ashen for Claude
+# Ashen for Claude · Mac
 
-Make 3D films and games with Claude, in code, in your browser. By Ilya Piontek, based on Nick's [Ashen Engine](https://github.com/nkieswetter/ashen-engine). Looking for the native Mac version of Ashen? That is [ashen-engine](https://github.com/IlyaPiontek/ashen-engine).
+Make 3D films and games with Claude, in code, in your browser. By Ilya Piontek, based on Nick's [Ashen Engine](https://github.com/nkieswetter/ashen-engine). Looking for the native Mac version of Ashen? That is [ashen-for-codex-mac](https://github.com/IlyaPiontek/ashen-for-codex-mac).
 
 ![Atlas: The Old Forest](cineforge/docs/gallery/atlas.jpg)
 
 **[Start here: the engine, seven films, a driving game and the Claude plugin](cineforge/README.md)**
 
 ```
-/plugin marketplace add IlyaPiontek/ashen-for-claude
+/plugin marketplace add IlyaPiontek/ashen-for-claude-mac
 /plugin install cineforge@cineforge
 ```
 
