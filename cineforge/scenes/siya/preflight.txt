@@ -1,0 +1,5 @@
+# SIYAYA DIGITAL checks for tools/preflight.mjs:  name | command | regex that marks a failure
+# camclear: no lens inside Siya, the room's walls, the desk, the laptop lid or the lamp (FAILURE_MODES 88, 106, 163, 176)
+camclear | node tools/camclear.mjs {scene} --min 0.03 | ^CLASH
+# siyacheck: contacts (power key, trackpad), plane vs screen, plane and face in frame, chair yaw rate, title size, tiles near the lens (Fable round 1)
+siyacheck | node tools/siyacheck.mjs {scene} | ^FAIL

@@ -1,0 +1,28 @@
+{
+  "name": "cineforge",
+  "version": "1.0.0",
+  "description": "A code-only 3D film and game engine for the browser, built with Claude. Every pixel is computed.",
+  "type": "module",
+  "scripts": {
+    "doctor": "node tools/doctor.mjs",
+    "preview": "node tools/server.mjs . 8080",
+    "still": "node tools/stillserver.mjs",
+    "render": "node tools/localrender.mjs",
+    "preflight": "node tools/preflight.mjs",
+    "build:web": "python3 tools/build_web.py build/web"
+  },
+  "dependencies": {
+    "mp4-muxer": "^5.1.3",
+    "playwright": "^1.50.0",
+    "three": "0.170.0",
+    "three-gpu-pathtracer": "0.0.23",
+    "three-mesh-bvh": "0.8.3",
+    "xatlas-web": "0.1.0"
+  },
+  "license": "Apache-2.0",
+  "author": "Ilya Piontek (https://x.com/IlyaPion)",
+  "engines": {
+    "node": ">=20.11"
+  },
+  "private": true
+}

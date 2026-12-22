@@ -1,0 +1,7 @@
+// where the frame time goes: node prof.mjs [query]
+import path from 'node:path'; import { launchChrome } from '../../../tools/browser.mjs'; import { serve } from '../../../tools/server.mjs';
+const root = path.resolve(import.meta.dirname, '..'); const { srv, port } = await serve(root); const b = await launchChrome(); const p = await b.newPage({ viewport: { width: 1920, height: 1080 } }); p.on('pageerror', (e) => console.log(e.message.slice(0, 400)));
+await p.goto(`http://127.0.0.1:${port}/index.html?still=1&${process.argv[2] || 'q=1'}`); await p.waitForFunction(() => window.__G?.ready, null, { timeout: 60000 }); await p.waitForTimeout(300); await p.evaluate(() => { __still({ play: 'free', i: 100, warm: 30 }); });
+const R = async (n, on, off) => { await p.evaluate(on); const r = []; for (let i = 0; i < 3; i++) r.push(await p.evaluate(() => { __bench(15); const x = __bench(50); return `${x.ms}/${x.js}`; })); await p.evaluate(off); console.log(n, r.join('  ')); };
+await R('all', 0, 0); await R('no track', () => { __G.R._t = __G.R.track; __G.R.track = () => {}; }, () => { __G.R.track = __G.R._t; }); await R('no dials', () => { __G.mesh._l = __G.mesh.live; __G.mesh.live = () => {}; }, () => { __G.mesh.live = __G.mesh._l; }); await R('no car', () => { __G.R._c = __G.R.carDraw; __G.R.carDraw = () => {}; }, () => { __G.R.carDraw = __G.R._c; });
+await R('no flakes', () => (__G.fall = 0), 0); await R('all', 0, 0); await b.close(); srv.close();

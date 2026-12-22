@@ -1,0 +1,13 @@
+{
+  "name": "cineforge",
+  "owner": { "name": "Ilya Piontek", "url": "https://x.com/IlyaPion" },
+  "metadata": { "description": "Ashen for Claude: make 3D films and games with Claude, every pixel computed in code." },
+  "plugins": [
+    {
+      "name": "cineforge",
+      "source": "./cineforge",
+      "description": "A code-only 3D film and game engine for the browser, with the skills to direct it: start a film, start a game, render and review.",
+      "category": "creative"
+    }
+  ]
+}

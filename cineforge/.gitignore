@@ -1,0 +1,18 @@
+node_modules/
+build/
+scenes/*/out/
+sounds/*
+!sounds/README.md
+__pycache__/
+*.pyc
+*.mp4
+*.wav
+*.mov
+.DS_Store
+.claude/
+_atest/
+batchcheck/
+bench/
+
+# v20: generated per render by tools/localrender.mjs
+scenes/*/_render.html

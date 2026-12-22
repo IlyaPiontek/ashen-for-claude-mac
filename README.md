@@ -1,3 +1,22 @@
+# Ashen for Claude
+
+Make 3D films and games with Claude, in code, in your browser. By Ilya Piontek, based on Nick's [Ashen Engine](https://github.com/nkieswetter/ashen-engine). Looking for the native Mac version of Ashen? That is [ashen-engine](https://github.com/IlyaPiontek/ashen-engine).
+
+![Atlas: The Old Forest](cineforge/docs/gallery/atlas.jpg)
+
+**[Start here: the engine, seven films, a driving game and the Claude plugin](cineforge/README.md)**
+
+```
+/plugin marketplace add IlyaPiontek/ashen-for-claude
+/plugin install cineforge@cineforge
+```
+
+It runs on a Mac and on Linux. Windows support is not tested yet. Licence: Apache 2.0, see [LICENSE](cineforge/LICENSE) and [NOTICE](cineforge/NOTICE).
+
+---
+
+Everything below, and [ONBOARDING.md](ONBOARDING.md), is Nick's original guide to Ashen Engine for Windows, unchanged. His downloads are in [his releases](https://github.com/nkieswetter/ashen-engine/releases).
+
 # Ashen Engine
 
 **What would you like the audience to see?** Describe a shot in your own language. You can start with your own idea or try a film below.

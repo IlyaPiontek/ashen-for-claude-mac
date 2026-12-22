@@ -1,0 +1,8 @@
+{
+  "name": "cineforge",
+  "version": "1.0.0",
+  "description": "A code-only 3D film and game engine for the browser, with the skills to direct it: start a film, start a game, render and review.",
+  "author": { "name": "Ilya Piontek", "url": "https://x.com/IlyaPion" },
+  "license": "Apache-2.0",
+  "keywords": ["3d", "webgl", "film", "animation", "game", "procedural", "threejs"]
+}

@@ -1,0 +1,14 @@
+# ASHEN RISING checks for tools/preflight.mjs:  name | command | regex that marks a failure
+# modules: every detailed module loads (a module that fails to import falls back to its blocking stand-in without stopping the film)
+modules | node tools/loadcheck.mjs {scene} | blocking stand-in
+# camclear: no lens inside a hull or under the sea (the sea is a collider: the CPU swell + 0.6 m of chop)
+camclear | node tools/camclear.mjs {scene} --min 0.4 | ^CLASH
+# samplers: every compiled program within 16 texture units on the Mac (FAILURE_MODES 71), at the busiest moment of each act
+samplers | node tools/samplers.mjs {scene} 2.0,5.5,10.0,14.0,19.0,23.0,29.0,33.5,39.0,41.5,46.0,51.0,56.5 | programsOver16=[1-9]|OVER
+# nanscan: no NaN in a matrix, a light or a uniform (the eruption, the escape turns, the bird, the strikes)
+nanscan | node tools/nanscan.mjs {scene} 0.07 4.10 16.10 32.10 40.10 41.0 44.1 48.1 56.1 | non-finite=[1-9]|NaN
+# sync: every cut on its beat's frame, every hit cue on the quarter-beat grid within a frame, every strong accent answered
+sync | node tools/render.mjs {scene} --cues > /dev/null && node tools/synccheck.mjs {scene} | ^SYNC FAIL
+# framing: the director's measurable notes (Fable rounds 0/0b) on the real cameras: storm wall hides the fleet before b4.8, the cutwater
+# within 3.5 m on b12, the bird's size, no ship near the breach's line, the rise1 ship box, the flee looming, the final frame's words
+framing | node scenes/ashenrise/framecheck.mjs | ^FAIL

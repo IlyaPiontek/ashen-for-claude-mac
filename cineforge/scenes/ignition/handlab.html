@@ -1,0 +1,24 @@
+<!doctype html><html><head><style>html,body{margin:0;background:#000}</style>
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script></head><body>
+<script type="module">
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { buildKey, buildHand, poseHand, POSES } from './actors.js';
+const W = 960, H = 540;
+const r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); r.setSize(W * 2, H * 2); r.toneMapping = THREE.ACESFilmicToneMapping; r.setScissorTest(true); document.body.appendChild(r.domElement);
+const s = new THREE.Scene(); s.background = new THREE.Color(0x202326); s.environment = new THREE.PMREMGenerator(r).fromScene(new RoomEnvironment(), 0.04).texture;
+const d = new THREE.DirectionalLight(0xffffff, 2); d.position.set(1, 2, -1); s.add(d);
+const key = buildKey(); s.add(key); const hand = buildHand(); key.add(hand);
+// ignition reference disc
+const ring = new THREE.Mesh(new THREE.TorusGeometry(0.023, 0.0045, 16, 48), new THREE.MeshStandardMaterial({ color: 0xcccccc, metalness: 1, roughness: 0.1 })); ring.position.z = 0.0; s.add(ring);
+const dash = new THREE.Mesh(new THREE.PlaneGeometry(0.4, 0.3), new THREE.MeshStandardMaterial({ color: 0x333333 })); dash.rotation.y = Math.PI; dash.position.z = 0.004; s.add(dash);
+const views = [[[-0.22, 0.04, -0.06], 'side (passenger)'], [[0.17, 0.09, -0.12], 'driver-left'], [[0.12, -0.1, -0.2], 'below-right'], [[-0.12, 0.25, -0.12], 'top']];
+window.render = (p) => {
+  key.position.set(0, 0, -0.0); key.rotation.set(0, 0, p.keyAngle || 0);
+  hand.position.set(...p.pos); hand.rotation.set(...p.rot, p.order || 'XYZ');
+  poseHand(hand, p.pose || POSES.pinch); key.updateMatrixWorld(true); const t0 = performance.now(); hand.userData.rebuild({ matrixWorld: key.matrixWorld, hx: 0.0055, hy: 0.0165, hz: 0.021, cz: -0.024 }); window.rebuildMs = performance.now() - t0;
+  views.forEach(([cp, n], i) => { const cam = new THREE.PerspectiveCamera(35, W / H, 0.005, 10); cam.position.set(...cp); cam.lookAt(0, 0, -0.03); const x = (i % 2) * W, y = (1 - Math.floor(i / 2)) * H; r.setViewport(x, y, W, H); r.setScissor(x, y, W, H); r.render(s, cam); });
+  return r.domElement.toDataURL('image/jpeg', 0.9);
+};
+window.POSES = POSES; window.ready = true;
+</script></body></html>

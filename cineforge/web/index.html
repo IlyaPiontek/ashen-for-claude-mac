@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>CineForge — live 3D</title>
+<meta name="claude:search" content="A live 3D player and GPU render page for a short film computed entirely in code with the CineForge engine. It plays the film with a scrubber and can render the full film to an MP4 video on this computer's graphics card. Dark full-screen canvas with a small control bar.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+  @font-face { font-family: "DejaVu Sans"; src: url(./fonts/DejaVuSans-ExtraLight.ttf); font-weight: 100 300; }
+  @font-face { font-family: "DejaVu Sans"; src: url(./fonts/DejaVuSans.ttf); font-weight: 400 500; }
+  @font-face { font-family: "DejaVu Sans"; src: url(./fonts/DejaVuSans-Bold.ttf); font-weight: 600 900; }
+  @font-face { font-family: "DejaVu Sans Condensed"; src: url(./fonts/DejaVuSansCondensed.ttf); font-weight: 100 500; }
+  @font-face { font-family: "DejaVu Sans Condensed"; src: url(./fonts/DejaVuSansCondensed-Bold.ttf); font-weight: 600 900; }
+  @font-face { font-family: "DejaVu Sans Mono"; src: url(./fonts/DejaVuSansMono.ttf); }
+  html,body{margin:0;background:#000;color:#ddd;font:13px/1.4 system-ui,sans-serif;overflow:hidden}
+  canvas{display:block;width:100vw!important;height:auto!important;max-height:100vh;object-fit:contain}
+  #ui{position:fixed;left:0;right:0;bottom:0;padding:10px 14px;background:linear-gradient(transparent,rgba(0,0,0,.85));display:flex;gap:10px;align-items:center}
+  #ui button,#rp button{background:#222;color:#eee;border:1px solid #444;border-radius:6px;padding:6px 12px;cursor:pointer}
+  #scrub{flex:1} #shot{min-width:160px;text-align:right;opacity:.8}
+  #loading{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;letter-spacing:.3em;opacity:.7}
+  #rp{position:fixed;left:12px;top:12px;padding:10px 12px;background:rgba(0,0,0,.7);border:1px solid #333;border-radius:8px;font:12px/1.5 ui-monospace,monospace;white-space:pre}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/","three/examples/jsm/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/","three-mesh-bvh":"https://cdn.jsdelivr.net/npm/three-mesh-bvh@0.8.3/src/index.js","three-gpu-pathtracer":"https://cdn.jsdelivr.net/npm/three-gpu-pathtracer@0.0.23/src/index.js"}}</script>
+<script>
+  // GPU render mode (?render): the same engine, run on this machine's GPU, encoded to H.264 by the hardware encoder.
+  //   ?render&w=1920&h=1080&from=0&to=47&samples=8&env=2&shadow=4096&mbps=40&name=ignition
+  const Q = new URLSearchParams(location.search);
+  globalThis.__knobs = Q.has('render') ? { envScale: +(Q.get('env') || 2) } : {};
+</script>
+</head><body>
+<div id="loading">BUILDING THE SCENE IN CODE…</div>
+<script type="module">
+await Promise.all(['200 20px "DejaVu Sans"', '400 20px "DejaVu Sans"', '700 20px "DejaVu Sans"', '700 20px "DejaVu Sans Condensed"', '500 20px "DejaVu Sans Mono"']
+  .map((f) => document.fonts.load(f).catch(() => null)));
+const FILM_MOD = await import('./film.js'); const { buildFilm } = FILM_MOD;
+// v21: a film may export META = { size: [w, h], ... } so the presets know its frame (SIYAYA DIGITAL is 1080x1920, 9:16)
+const SIZE = (FILM_MOD.META && FILM_MOD.META.size) || [1920, 1080];
+const { freezeFilm } = await import('./engine/batch.js'); // v14: static batching (Nick's ASHEN: the static world in a few draw calls)
+const yieldNow = () => new Promise((r) => { const ch = new MessageChannel(); ch.port1.onmessage = () => r(); ch.port2.postMessage(0); });
+const optsFrom = (q) => ({ w: +(q.get('w') || SIZE[0]), h: +(q.get('h') || SIZE[1]), samples: +(q.get('samples') || 16), env: +(q.get('env') || 1), shadow: +(q.get('shadow') || 2048),
+  mbps: +(q.get('mbps') || 40), from: +(q.get('from') || 0), to: q.has('to') ? +q.get('to') : null, name: q.get('name') || 'ignition_gpu', autosave: q.has('autosave'),
+  pt: q.get('pt') !== '0', ptspp: +(q.get('ptspp') || 128), ptsteps: +(q.get('ptsteps') || 4),
+  batch: q.get('batch') !== '0', upload: q.has('upload'), shots: (q.get('shots') || '').split(',').filter(Boolean), segFrames: +(q.get('seg') || 150), segMax: +(q.get('segmax') || 17) * 1048576,
+  local: q.has('local'), preset: q.get('preset') || null, given: new Set([...q.keys()]) });  // v20: local = parts go to the local server (tools/localrender.mjs)
+// v20: presets read the film's own settings (film.meta) unless a value was given in the URL
+//   full = 1080p at meta.samples/mbps; review = 960x540, 4 samples; test = meta.test range; fix = meta.fixShots (or shots=)
+//   v22: animatic = a third of the film size (640x360, or 360x640 for 9:16), 1 sample, 2 Mbit: the blocking cut for Fable round 0
+function applyPreset(o, meta) {
+  const M = Object.assign({ samples: 16, mbps: 24, fixShots: [], test: null }, meta || {}); const g = o.given || new Set();
+  if (!o.preset) return;
+  if (o.preset === 'review') { if (!g.has('w')) o.w = Math.round(SIZE[0] / 2); if (!g.has('h')) o.h = Math.round(SIZE[1] / 2); if (!g.has('samples')) o.samples = 4; if (!g.has('mbps')) o.mbps = 5; return; }
+  if (o.preset === 'animatic') { if (!g.has('w')) o.w = Math.round(SIZE[0] / 3); if (!g.has('h')) o.h = Math.round(SIZE[1] / 3); if (!g.has('samples')) o.samples = 1; if (!g.has('mbps')) o.mbps = 2; return; }  // v22: 640x360, or 360x640 for 9:16
+  if (!g.has('samples')) o.samples = M.samples; if (!g.has('mbps')) o.mbps = M.mbps;
+  if (o.preset === 'test' && M.test && !g.has('from') && !g.has('to')) { o.from = M.test[0]; o.to = M.test[1]; }
+  if (o.preset === 'fix' && !o.shots.length) o.shots = [...M.fixShots];
+}
+let film = null, live = true;
+
+// ---------------- GPU render mode: the same engine at full quality on this machine's GPU, H.264 from the hardware encoder
+async function renderMode(o) {
+  live = false; document.getElementById('ui')?.remove();
+  const st = { phase: 'building the scene at full quality', frame: 0, frames: 0, msPerFrame: 0, bytes: 0, file: null, saved: null, error: null, gpu: null };
+  window.__render = st;
+  const panel = document.createElement('div'); panel.id = 'rp'; document.body.appendChild(panel);
+  const report = () => { try { parent.postMessage({ __ignition: JSON.parse(JSON.stringify(st)) }, '*'); } catch (e) {} };  // progress to the embedding page (visible to tooling there)
+  window.addEventListener('error', (e) => { st.error = 'page: ' + e.message; report(); });
+  const show = () => { report(); panel.textContent = `GPU   ${st.gpu || '…'}\nphase ${st.phase}${st.pt ? '\ntrace ' + st.pt : ''}\nframe ${st.frame}/${st.frames}  ${st.msPerFrame.toFixed(0)} ms/f\nsize  ${(st.bytes / 1e6).toFixed(1)} MB${st.file ? '\nfile  ' + st.file : ''}${st.saved ? '\nsave  ' + st.saved : ''}${st.uploads ? '\nparts ' + st.uploads.map((u) => u.id ? 'ok' : u.err).join(' ') : ''}${st.error ? '\nERROR ' + st.error : ''}`; };
+  show(); await new Promise((r) => setTimeout(r, 50));
+  if (film) { const r = film.stage.renderer; const c = r.domElement; r.dispose(); r.forceContextLoss(); c.remove(); film = null; }
+  globalThis.__knobs.envScale = o.env;
+  if (o.preset === 'review' || o.preset === 'animatic') applyPreset(o, null);  // size preset first: the film is built at its render size
+  try { film = await buildFilm({ width: o.w, height: o.h }); if (o.preset && o.preset !== 'review' && o.preset !== 'animatic') applyPreset(o, film.meta); st.opts = { w: o.w, h: o.h, samples: o.samples, mbps: o.mbps, from: o.from, to: o.to, shots: o.shots, preset: o.preset }; if (o.batch) { st.phase = 'batching the static world'; show(); st.batch = freezeFilm(film); } film.expose(); window.FILM = film; } catch (e) { st.error = 'build: ' + e.message; st.phase = 'failed'; show(); return; }
+  try { const gl = film.stage.renderer.getContext(); const ext = gl.getExtension('WEBGL_debug_renderer_info'); st.gpu = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER); } catch (e) { st.gpu = '?'; }
+  film.minSamples = o.samples;
+  if (o.pt) { try { const { PathTraced } = await import('./engine/pathtrace.js'); film.ptEngine = new PathTraced(film.stage); film.ptSpp = o.ptspp; film.ptSteps = o.ptsteps; st.pt = `${o.ptspp} spp x ${o.ptsteps} steps`; }
+    catch (e) { st.pt = 'unavailable: ' + e.message; } }
+  film.stage.scene.traverse((l) => { if (l.isLight && l.shadow) { const m = l.isPointLight ? Math.min(o.shadow, 2048) : o.shadow; if (l.shadow.mapSize.x < m) { l.shadow.mapSize.set(m, m); if (l.shadow.map) { l.shadow.map.dispose(); l.shadow.map = null; } } } });
+  window.__save = async () => {  // hand the finished film to the viewer (artifact downloads capability), else a plain download link
+    const blob = window.__lastBlob; if (!blob) return 'nothing to save';
+    const dl = (window.claude && window.claude.use) ? await window.claude.use('downloads').catch(() => null) : null;
+    if (dl) { try { const r = await dl.save({ filename: st.file, data: blob }); st.saved = r.status; } catch (e) { st.saved = 'error: ' + (e && e.code || e); } }
+    else { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = st.file; document.body.appendChild(a); a.click(); st.saved = 'link'; }
+    show(); return st.saved;
+  };
+  try {
+    const { Muxer, ArrayBufferTarget } = await import(globalThis.__muxerUrl || 'https://cdn.jsdelivr.net/npm/mp4-muxer@5.1.3/+esm');
+    const fps = film.fps, f0 = Math.round(o.from * fps), f1 = Math.round(Math.min(film.duration, o.to ?? film.duration) * fps);
+    // v13: shots=a,b re-renders only those shots (one part per shot, named by frame range) so a fix is spliced into the master
+    const ranges = o.shots.length ? o.shots.map((n) => { const s = film.shots.find((x) => x.name === n); if (!s) throw new Error('no shot ' + n);
+      return [Math.round(s.start * fps), Math.round((s.start + s.dur) * fps)]; }) : [[f0, f1]];
+    st.shotList = film.shots.map((s) => ({ name: s.name, f0: Math.round(s.start * fps), f1: Math.round((s.start + s.dur) * fps) }));  // v22: manifest + storyboard sheets
+    let config = null;
+    for (const codec of ['avc1.640033', 'avc1.640032', 'avc1.4d0033', 'avc1.42003e']) {
+      for (const hw of ['prefer-hardware', 'no-preference']) {
+        const c = { codec, width: o.w, height: o.h, bitrate: o.mbps * 1e6, framerate: fps, hardwareAcceleration: hw, latencyMode: 'quality', avc: { format: 'avc' } };
+        const r = await VideoEncoder.isConfigSupported(c).catch(() => null); if (r && r.supported) { config = c; break; }
+      }
+      if (config) break;
+    }
+    if (!config) throw new Error('no H.264 encoder');
+    // upload mode: the film is cut into parts under the asset size cap (each part its own MP4 starting on a keyframe),
+    // and each part is stored with the artifact as it finishes, so no save click on this computer is needed
+    let assetsNS = null;
+    if (o.upload) { assetsNS = (window.claude && window.claude.use) ? await window.claude.use('assets').catch(() => null) : null;
+      if (!assetsNS) throw new Error('assets capability unavailable'); st.uploads = []; }
+    const pending = [];
+    const newSeg = (start) => { const g = { start, bytes: 0 };
+      g.m = new Muxer({ target: new ArrayBufferTarget(), video: { codec: 'avc', width: o.w, height: o.h, frameRate: fps }, fastStart: 'in-memory' });
+      g.e = new VideoEncoder({ output: (chunk, meta) => { g.m.addVideoChunk(chunk, meta); g.bytes += chunk.byteLength; st.bytes += chunk.byteLength; }, error: (e) => { st.error = String(e); } });
+      g.e.configure(config); return g; };
+    if (o.local) st.parts = [];
+    const closeSeg = async (g, end) => { await g.e.flush(); g.e.close(); g.m.finalize();
+      const blob = new Blob([g.m.target.buffer], { type: 'video/mp4' });
+      if (o.local) {  // v20: straight to disk through tools/localrender.mjs (no artifact assets, no download chunks)
+        const name = `s${String(st.parts.length).padStart(2, '0')}.mp4`; const rec = { i: st.parts.length, name, f0: g.start, f1: end, size: blob.size, ok: false }; st.parts.push(rec); show();
+        const r = await fetch(`/__sink/${name}`, { method: 'POST', body: blob }); rec.ok = r.ok; if (!r.ok) throw new Error(`saving ${name} failed: ${r.status}`); show(); return null; }
+      if (!o.upload) return blob;
+      const rec = { i: st.uploads.length, f0: g.start, f1: end, size: blob.size, id: null, err: 'uploading' }; st.uploads.push(rec); show();
+      pending.push((async () => { for (let k = 0; k < 3; k++) {
+        try { const r = await assetsNS.upload(blob, { type: 'video/mp4' }); rec.id = r.id; rec.err = null; break; }
+        catch (e) { rec.err = (e && e.code) || String(e); if (!['store_unavailable', 'upstream_error', 'rate_limited'].includes(rec.err)) break; await new Promise((r) => setTimeout(r, 4000 * (k + 1))); } }
+        show(); })());
+      return null; };
+    let seg = null, done = 0;
+    st.phase = `rendering (${config.codec}, ${config.hardwareAcceleration}${o.upload ? ', uploading parts' : ''})`; st.frames = ranges.reduce((a, [a0, a1]) => a + a1 - a0, 0);
+    if (o.shots.length) st.ranges = ranges;
+    const canvas = film.stage.renderer.domElement; const t0 = performance.now();
+    canvas.addEventListener('webglcontextlost', () => { st.error = 'WebGL context lost (GPU memory?)'; });
+    for (const [r0, r1] of ranges) {
+      if (seg) { await closeSeg(seg, seg.end); } seg = newSeg(r0);
+      for (let f = r0; f < r1; f++) {
+        await film.renderAtAsync(f / fps);
+        const vf = new VideoFrame(canvas, { timestamp: Math.round((f - seg.start) * 1e6 / fps), duration: Math.round(1e6 / fps) });
+        seg.e.encode(vf, { keyFrame: (f - seg.start) % fps === 0 }); vf.close(); seg.end = f + 1;
+        while (seg.e.encodeQueueSize > 4) await new Promise((r) => seg.e.addEventListener('dequeue', r, { once: true }));
+        st.frame = ++done; st.msPerFrame = (performance.now() - t0) / st.frame;
+        if ((o.upload || o.local) && f + 1 < r1 && (f + 1 - seg.start >= o.segFrames || seg.bytes > o.segMax)) { await closeSeg(seg, f + 1); seg = newSeg(f + 1); }
+        show(); await (document.hidden ? yieldNow() : new Promise((r) => setTimeout(r, 0)));  // visible: let the panel paint; hidden: avoid timer throttling
+        if (st.error) throw new Error(st.error);
+      }
+    }
+    st.phase = 'finishing the file'; show();
+    const last = await closeSeg(seg, seg.end);
+    if (o.local) { st.wallMs = Math.round(performance.now() - t0); st.phase = `done: ${st.parts.length} parts saved`; show(); return; }
+    if (o.upload) { st.phase = 'uploading the last parts'; show(); await Promise.all(pending);
+      const bad = st.uploads.filter((u) => !u.id); st.phase = bad.length ? `done: ${bad.length} part(s) failed` : `done: ${st.uploads.length} parts uploaded`; show(); return; }
+    window.__lastBlob = last;
+    st.file = `${o.name}_${String(f0).padStart(4, '0')}-${String(f1).padStart(4, '0')}.mp4`; st.phase = 'done: press Save video'; show();
+    const sv = document.createElement('button'); sv.id = 'save'; sv.textContent = 'Save video'; sv.style.cssText = 'position:fixed;left:12px;top:150px;font-size:16px;padding:10px 18px'; sv.onclick = () => window.__save(); document.body.appendChild(sv);
+    if (o.autosave) await window.__save();
+  } catch (e) { st.error = String(e && e.message || e); st.phase = 'failed'; show(); }
+}
+window.__renderMode = renderMode;
+
+// ---------------- v14 GPU benchmark: the same shots rendered by the old pipeline (no batching, glove rebuilt every
+// sub-frame) and the new one (static batching + glove cache), 1080p, 8 temporal samples, GPU-synchronised timing.
+// v14b: configs run in a mirrored order (A B C C B A) so the laptop's thermal drift cancels; results are averaged per config.
+async function benchMode({ shots = ['boots', 'sit', 'keyTurn', 'holding', 'coil', 'pedal', 'roar'], frames = 5, w = 1920, h = 1080, samples = 8, order = ['old', 'batch', 'cells', 'frozen', 'frozen', 'cells', 'batch', 'old'] } = {}) {
+  live = false; document.getElementById('ui')?.remove();
+  const st = { phase: 'benchmark', results: [], error: null, gpu: null }; window.__bench = st;
+  const panel = document.createElement('div'); panel.id = 'rp'; document.body.appendChild(panel);
+  const show = () => { try { parent.postMessage({ __bench: JSON.parse(JSON.stringify(st)) }, '*'); } catch (e) {}
+    panel.textContent = `BENCH ${st.gpu || ''}\nphase ${st.phase}\n` + (st.table || st.results.map((r) => `${r.config.padEnd(5)} ${r.shot.padEnd(8)} ${String(r.ms).padStart(6)} ms/f  ${String(r.calls).padStart(6)} calls`).join('\n')) + (st.error ? '\nERROR ' + st.error : ''); };
+  try {
+    for (const config of order) {
+      if (film) { const r = film.stage.renderer; const c = r.domElement; r.dispose(); r.forceContextLoss(); c.remove(); film = null; }
+      globalThis.__cfNoCache = config === 'old'; st.phase = `building (${config})`; show(); await new Promise((r) => setTimeout(r, 30));
+      const tb = performance.now(); film = await buildFilm({ width: w, height: h }); const build = Math.round(performance.now() - tb);
+      let batch = null; if (config !== 'old') { const t1 = performance.now(); batch = freezeFilm(film, { cell: config === 'cells' || config === 'frozen' ? 2.5 : 0 }); batch.wallMs = Math.round(performance.now() - t1); }
+      film.minSamples = samples; const R = film.stage.renderer, gl = R.getContext(); const px = new Uint8Array(4);
+      if (!st.gpu) { const ext = gl.getExtension('WEBGL_debug_renderer_info'); st.gpu = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : '?'; }
+      st.results.push({ config, shot: 'build', ms: build, calls: batch ? batch.batches : 0, batch });
+      for (const name of shots) {
+        const s = film.shots.find((x) => x.name === name); if (!s) continue; st.phase = `${config}: ${name}`; show();
+        globalThis.__cfFreezeShadows = false;
+        const f0 = Math.round((s.start + s.dur * 0.4) * 30); film.renderAt(f0 / 30); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); // warm-up: shader compiles
+        globalThis.__cfFreezeShadows = config === 'frozen'; // diagnostic only: shadows drawn once per shot (the picture is wrong for moving casters)
+        R.info.autoReset = false; R.info.reset(); const t0 = performance.now();
+        for (let i = 1; i <= frames; i++) { film.renderAt((f0 + i) / 30); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); }
+        const ms = Math.round((performance.now() - t0) / frames); const calls = Math.round(R.info.render.calls / frames), tris = Math.round(R.info.render.triangles / frames / 1e3); R.info.autoReset = true;
+        st.results.push({ config, shot: name, ms, calls, ktris: tris }); show(); await new Promise((r) => setTimeout(r, 0));
+      }
+    }
+    globalThis.__cfNoCache = false; globalThis.__cfFreezeShadows = false;
+    const cfgs = [...new Set(order)]; const avg = (c, n, k) => { const r = st.results.filter((x) => x.config === c && x.shot === n); return r.length ? Math.round(r.reduce((a, x) => a + x[k], 0) / r.length) : 0; };
+    st.summary = {}; for (const c of cfgs) { st.summary[c] = {}; for (const n of shots) st.summary[c][n] = { ms: avg(c, n, 'ms'), calls: avg(c, n, 'calls'), ktris: avg(c, n, 'ktris') }; st.summary[c].total = shots.reduce((a, n) => a + st.summary[c][n].ms, 0); }
+    st.table = 'shot      ' + cfgs.map((c) => c.padStart(16)).join('') + '\n' + shots.map((n) => n.padEnd(10) + cfgs.map((c) => `${st.summary[c][n].ms}ms ${st.summary[c][n].calls}c`.padStart(16)).join('')).join('\n') + '\ntotal     ' + cfgs.map((c) => `${st.summary[c].total}ms`.padStart(16)).join('');
+    st.phase = 'done: ' + cfgs.map((c) => `${c} ${st.summary[c].total} ms`).join(', '); show();
+  } catch (e) { st.error = String(e && e.message || e); st.phase = 'failed'; show(); }
+}
+window.__benchMode = benchMode;
+
+if (Q.has('render')) { document.getElementById('loading').remove(); await renderMode(optsFrom(Q)); }
+else {
+  film = await buildFilm({ width: +(Q.get('w') || Math.round(SIZE[0] * 2 / 3)), height: +(Q.get('h') || Math.round(SIZE[1] * 2 / 3)) });
+  if (Q.get('batch') !== '0') freezeFilm(film);
+  film.expose(); window.FILM = film;
+  // v15: the page is film-agnostic: name, sample count, bitrate, fix list and test range come from film.meta
+  const META = Object.assign({ name: 'ignition', version: 'v14', title: 'IGNITION', samples: 16, mbps: 24, fixShots: ['keyTurn', 'holding'], test: [42.4, 47] }, film.meta || {});
+  document.title = META.title + ' — CineForge';
+  document.getElementById('loading').remove();
+  const ui = document.createElement('div'); ui.id = 'ui';
+  ui.innerHTML = `<button id="play">Pause</button><input id="scrub" type="range" min="0" max="${film.duration}" step="0.001" value="0"><span id="shot"></span><button id="hero" title="Render a short test range on the GPU">Test range</button><button id="review" title="Render the whole film at 960x540 for a frame-by-frame review (small parts, quick to download)">Review render</button><button id="gpu" title="Render the full film at 1080p on this computer's graphics card">Render film (GPU)</button><button id="fix" title="Re-render only the shots changed since the last full render">Render fixes (GPU)</button><button id="bench" title="Old vs new renderer on the same shots (mirrored order)">Benchmark</button><button class="b1" data-c="old" title="One config in a fresh page">B:old</button><button class="b1" data-c="batch">B:batch</button><button class="b1" data-c="cells">B:cells</button>`;
+  document.body.appendChild(ui);
+  let t = 0, playing = true, last = performance.now();
+  const scrub = ui.querySelector('#scrub'), lab = ui.querySelector('#shot'), btn = ui.querySelector('#play');
+  btn.onclick = () => { playing = !playing; btn.textContent = playing ? 'Pause' : 'Play'; };
+  scrub.oninput = () => { t = +scrub.value; };
+  const base = `pt=0&upload=1&mbps=${META.mbps}&samples=${META.samples}`;
+  ui.querySelector('#review').onclick = () => renderMode(optsFrom(new URLSearchParams(`name=${META.name}_${META.version}_review&pt=0&upload=1&mbps=5&samples=4&w=${Math.round(SIZE[0] / 2)}&h=${Math.round(SIZE[1] / 2)}`))); /* v19: a quarter-size full render for the director's frame-by-frame review */
+  ui.querySelector('#gpu').onclick = () => renderMode(optsFrom(new URLSearchParams(`name=${META.name}_${META.version}_gpu&${base}`)));
+  ui.querySelector('#fix').onclick = () => renderMode(optsFrom(new URLSearchParams(`name=${META.name}_${META.version}_fix&${base}&shots=${META.fixShots.join(',')}`)));
+  ui.querySelector('#bench').onclick = () => benchMode();
+  ui.querySelectorAll('.b1').forEach((b) => { b.onclick = () => benchMode({ order: [b.dataset.c] }); }); // v14b: a single config in a freshly loaded page (repeated builds in one page slow the GPU down)
+  ui.querySelector('#hero').onclick = () => renderMode(optsFrom(new URLSearchParams(`name=${META.name}_${META.version}_test&${base}&from=${META.test[0]}&to=${META.test[1]}`)));
+  window.__optsFrom = (qs) => optsFrom(new URLSearchParams(qs)); // tooling: window.__renderMode(window.__optsFrom('from=10&to=12&upload=1&pt=0&samples=8'))
+  const loop = (now) => { if (!live) return; const dt = Math.max(0, Math.min(0.1, (now - last) / 1000)); last = now; if (playing) { t = (t + dt) % film.duration; scrub.value = t; }
+    film.renderAt(t); lab.textContent = `${film.shotAt(t).name}  ${t.toFixed(2)}s`; requestAnimationFrame(loop); };
+  requestAnimationFrame(loop);
+}
+</script></body></html>

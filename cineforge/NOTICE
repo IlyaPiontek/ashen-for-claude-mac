@@ -1,0 +1,28 @@
+Ashen for Claude (the CineForge engine)
+Copyright 2026 Ilya Piontek
+
+Created and directed by Ilya Piontek, with AI-assisted development (Claude).
+Licensed under the Apache License, Version 2.0. See LICENSE.
+
+Thanks to Nick, creator of Ashen Engine (https://github.com/nkieswetter/ashen-engine,
+Copyright 2026 Nick). CineForge was written separately, on a different renderer, and
+borrows these ideas from Ashen: one batched static world (engine/batch.js), ray-marched
+air (engine/core.js), the register of known failure modes, and the lens blur, halo and
+grade that the game's finish follows (games/forest/js/shaders.js).
+
+Not covered by the Apache licence:
+- Names, logos and product icons of Siyaya Digital, its apps and websites, shown in
+  scenes/siya. They are there so that the film works. Do not use them for other work.
+- "Claude" and "Claude.ai" are trademarks of Anthropic. The Ashen films in scenes/ are
+  independent work and are not made or endorsed by Anthropic.
+
+Third-party files in this folder:
+- assets/hdri, assets/tex: Poly Haven (https://polyhaven.com), CC0. The .exr files come
+  from the @pmndrs/assets package.
+- assets/fonts: DejaVu fonts, see assets/fonts/LICENSE.txt.
+
+Installed by npm, not included here: three, three-mesh-bvh, three-gpu-pathtracer,
+xatlas-web and mp4-muxer (MIT), playwright (Apache-2.0).
+
+Recordings and music used in the finished films are licensed to their producer and are
+not included.

@@ -1,0 +1,13 @@
+# ASHEN v3 checks for tools/preflight.mjs:  name | command | regex that marks a failure
+# camclear: no lens inside the block or the logo, a crust slab or a ship's hull (a cockpit is open air) (FAILURE_MODES 88, 106, 163, 176, 230)
+camclear | node tools/camclear.mjs {scene} --min 0.4 | ^CLASH
+# samplers: every compiled program within 16 texture units on the Mac (FAILURE_MODES 71), at the busiest moments of each act
+samplers | node tools/samplers.mjs {scene} 2.2,10.0,15.2,21.2,23.2,29.6,33.6,38.1,40.6,42.6,43.6,45.6,46.6,50.1,55.0 | programsOver16=[1-9]|OVER
+# nanscan: no NaN in a matrix, a light or a uniform (the warps, the wheel and the jumps, the pass, the burst, the spiral, the date)
+nanscan | node tools/nanscan.mjs {scene} 14.10 22.10 30.10 43.10 43.85 45.10 46.10 46.20 50.5 54.6 57.5 | non-finite=[1-9]|NaN
+# sync (v24): every cut on its beat's frame, every hit cue on the quarter-beat grid within a frame, every strong accent answered
+sync | node tools/render.mjs {scene} --cues > /dev/null && node tools/synccheck.mjs {scene} | ^SYNC FAIL
+# luma (v24, Fable r1 B2): the film ends black: no dust, star or streak brighter than 8/255 in the push into the shadow (from b114)
+luma | node tools/lumacheck.mjs {scene} 57.2,57.6,58.0,58.5 --max 8 | ^LUMA FAIL
+# hitluma (v24, Fable r2): the logo's faces stay steel-grey through the dark hit (b91.8, b92.2): backlit by the sun and the disk, a mirror went black (median 6)
+hitluma | node tools/lumacheck.mjs {scene} 46.00,46.20 --rect 0,0.32,0.6,0.78 --median 45 | ^LUMA FAIL

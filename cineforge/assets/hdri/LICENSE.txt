@@ -1,0 +1,2 @@
+HDRIs in this folder come from @pmndrs/assets 1.7.0 (npm), which repackages Poly Haven HDRIs (CC0, public domain).
+warehouse.exr, studio.exr, workshop.exr — 512x256 EXR.

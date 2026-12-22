@@ -1,0 +1,36 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>SIYA lab — CineForge</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+  html,body{margin:0;background:#000;color:#ddd;font:13px/1.4 system-ui,sans-serif;overflow:hidden}
+  canvas{display:block;width:100vw!important;height:auto!important;max-height:100vh;object-fit:contain}
+  #ui{position:fixed;left:0;right:0;bottom:0;padding:10px 14px;background:linear-gradient(transparent,rgba(0,0,0,.85));display:flex;gap:10px;align-items:center}
+  #ui button{background:#222;color:#eee;border:1px solid #444;border-radius:6px;padding:6px 12px;cursor:pointer}
+  #scrub{flex:1} #shot{min-width:160px;text-align:right;opacity:.8}
+  #loading{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;letter-spacing:.3em;opacity:.7}
+</style>
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/","three/examples/jsm/":"/node_modules/three/examples/jsm/","three-mesh-bvh":"/node_modules/three-mesh-bvh/src/index.js","three-gpu-pathtracer":"/node_modules/three-gpu-pathtracer/src/index.js"}}</script>
+</head><body>
+<div id="loading">BUILDING SCENE…</div>
+<script type="module">
+import { buildFilm } from './film.js';
+const q = new URLSearchParams(location.search);
+const capture = q.has('capture');
+const W = +(q.get('w') || 540), H = +(q.get('h') || 960);
+const film = await buildFilm({ width: W, height: H });
+if (!q.has('nobatch')) { const { freezeFilm } = await import('../../engine/batch.js'); console.log('batch', JSON.stringify(freezeFilm(film, { dedupe: q.get('dedupe') !== '0' }))); } // v14: static batching (?nobatch to see the raw scene graph)
+film.expose(); window.FILM = film;
+document.getElementById('loading').remove();
+if (!capture) {
+  const ui = document.createElement('div'); ui.id = 'ui';
+  ui.innerHTML = `<button id="play">Pause</button><input id="scrub" type="range" min="0" max="${film.duration}" step="0.001" value="0"><span id="shot"></span>`;
+  document.body.appendChild(ui);
+  let t = 0, playing = true, last = performance.now();
+  const scrub = ui.querySelector('#scrub'), lab = ui.querySelector('#shot'), btn = ui.querySelector('#play');
+  btn.onclick = () => { playing = !playing; btn.textContent = playing ? 'Pause' : 'Play'; };
+  scrub.oninput = () => { t = +scrub.value; };
+  const loop = (now) => { const dt = Math.max(0, Math.min(0.1, (now - last) / 1000)); last = now; if (playing) { t = (t + dt) % film.duration; scrub.value = t; }
+    film.renderAt(t); lab.textContent = `${film.shotAt(t).name}  ${t.toFixed(2)}s`; requestAnimationFrame(loop); };
+  requestAnimationFrame(loop);
+}
+</script></body></html>

@@ -1,0 +1,48 @@
+<!doctype html><script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script>
+<script type="module">
+// Flattens the ATLAS (vehicle + cabin from IGNITION) into plain triangle soup per moving part and material.
+import * as THREE from 'three';
+import { buildVehicle } from '/scenes/ignition/vehicle.js';
+import { buildCabin } from '/scenes/ignition/cabin.js';
+const V = buildVehicle(), C = buildCabin(); V.updateMatrixWorld(true); C.updateMatrixWorld(true);
+const L = V.userData.lights, G = C.userData.gauges, W0 = V.userData.wheels[0];
+const parts = {}, mats = [], matKey = new Map(), tex = []; const pivots = {};
+const piv = (name, o) => { o.updateWorldMatrix(true, false); pivots[name] = o.matrixWorld.toArray(); return [o, name]; };
+const bones = [piv('spin', W0.userData.spin), piv('steer', C.userData.wheel), piv('nSpeed', G.speedo.userData.needle), piv('nTach', G.tacho.userData.needle), piv('nTemp', G.temp.userData.needle), piv('nFuel', G.fuel.userData.needle)];
+pivots.wheel = W0.matrixWorld.toArray(); bones.push([W0, 'hub']); const inv = {}; for (const [o, n] of bones) inv[n] = o.matrixWorld.clone().invert();
+const skipWheels = new Set(V.userData.wheels.slice(1)); const refl = new Set([V.userData.glassRefl]);
+function avg(m) { const t = m.map; if (!t || !t.image) return [1, 1, 1]; try { const c = document.createElement('canvas'); c.width = c.height = 8; const g = c.getContext('2d'); if (t.image.data) { let s = [0, 0, 0], n = t.image.data.length / 4; for (let i = 0; i < n * 4; i += 4) for (let k = 0; k < 3; k++) s[k] += t.image.data[i + k] / 255 / n; return s.map((v) => Math.pow(v, 2.2)); }
+  g.drawImage(t.image, 0, 0, 8, 8); const d = g.getImageData(0, 0, 8, 8).data; const s = [0, 0, 0]; for (let i = 0; i < 256; i += 4) for (let k = 0; k < 3; k++) s[k] += Math.pow(d[i + k] / 255, 2.2) / 64; return s; } catch (e) { return [1, 1, 1]; } }
+const isGauge = new Map(); [G.speedo, G.tacho, G.temp, G.fuel].forEach((g, i) => isGauge.set(g.userData.faceMat, 'gauge' + i)); if (G.infoMat) isGauge.set(G.infoMat, 'info'); ['bat', 'oil', 'eng', 'brk', 'belt', 'abs'].forEach((k, i) => isGauge.set(G.tell[k], 'tell' + i));
+function material(m, o) {
+  let kind = 'std'; if (m === L.core) kind = 'lamp'; else if (m === L.refl) kind = 'reflector'; else if (m === L.tail) kind = 'tail'; else if (m === L.amber) kind = 'amber'; else if (m === L.ring) kind = 'ring';
+  else if ((L.glasses || []).includes(m)) kind = 'lampglass'; else if (isGauge.has(m)) kind = isGauge.get(m); else if (m.transparent && m.opacity <= 0.935 && !/3a0c02|4a1600/.test(m.color.getHexString())) kind = 'glass';
+  else if (m.clearcoat === 1 && m.metalness === 0.6 && m.color.getHexString() === '30343a') kind = 'paint'; else if (m.color.getHexString() === '0c0c0d' && m.roughness === 0.78) kind = 'tyre';
+  else if (m.map && m.map.image && m.map.image.width === 1040) kind = 'plate';
+  else if (/^3b2416$|^2e1b0f$|^352013$|^4a3422$/.test(m.color.getHexString())) kind = 'tan';
+  for (const n of ['nSpeed', 'nTach', 'nTemp', 'nFuel']) { let p = o; while (p) { if (bones.find((b) => b[1] === n)[0] === p) kind = 'needle'; p = p.parent; } }
+  let nm = ''; if (kind === 'glass') { let p = o; while (p && !nm) { nm = p.name; p = p.parent; } if (!/glass|windshield/.test(nm)) nm = 'cover'; }
+  const tk = /^(plate|gauge\d|info|tell\d)$/.test(kind);
+  const a = tk ? [1, 1, 1] : avg(m); const col = [m.color.r * a[0], m.color.g * a[1], m.color.b * a[2]];
+  const key = [kind, nm, ...col.map((v) => v.toFixed(3)), (m.metalness ?? 0).toFixed(2), (m.roughness ?? 1).toFixed(2), (m.clearcoat ?? 0).toFixed(2)].join('|');
+  if (!matKey.has(key)) { matKey.set(key, mats.length); let t = null; if (tk) { const im = (m.map || m.emissiveMap).image; const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; c.getContext('2d').drawImage(im, 0, 0); t = tex.length; tex.push({ kind, w: im.width, h: im.height, url: c.toDataURL('image/png'),  }); }
+    mats.push({ kind, name: nm, color: col, metal: m.metalness ?? 0, rough: m.roughness ?? 1, coat: m.clearcoat ?? 0, opacity: m.opacity, tex: t }); }
+  return matKey.get(key);
+}
+const v = new THREE.Vector3(), n = new THREE.Vector3(), M = new THREE.Matrix4(), I = new THREE.Matrix4(), N3 = new THREE.Matrix3();
+function walk(o, bone, root) {
+  if (skipWheels.has(o) || !o.visible) return; const b = bones.find((q) => q[0] === o); if (b) bone = b[1];
+  if (o.isMesh) { const m = [].concat(o.material)[0]; const g = o.geometry;
+    if (!(m.blending === THREE.AdditiveBlending) && m.visible !== false && !(m.type === 'ShaderMaterial') && !(m.transparent && m.map)) {
+      const mi = material(m, o); const pk = bone + '#' + mi; const P = parts[pk] || (parts[pk] = { bone, mat: mi, p: [], n: [], uv: [] });
+      const A = g.attributes.position, Nn = g.attributes.normal, U = g.attributes.uv, idx = g.index; const cnt = idx ? idx.count : A.count; const inst = o.isInstancedMesh ? o.count : 1;
+      for (let q = 0; q < inst; q++) { M.copy(o.matrixWorld); if (o.isInstancedMesh) { o.getMatrixAt(q, I); M.multiply(I); } if (inv[bone]) M.premultiply(inv[bone]); N3.getNormalMatrix(M); let flip = M.determinant() < 0; if (m.side === THREE.BackSide) flip = !flip;
+        for (let i = 0; i < cnt; i++) { const tri = i - i % 3, c = i % 3; const j = flip ? tri + [0, 2, 1][c] : i; const k = idx ? idx.getX(j) : j; v.fromBufferAttribute(A, k).applyMatrix4(M); if (Nn) n.fromBufferAttribute(Nn, k).applyMatrix3(N3).normalize(); else n.set(0, 1, 0); if (m.side === THREE.BackSide) n.negate(); P.p.push(v.x, v.y, v.z); P.n.push(n.x, n.y, n.z); P.uv.push(U ? U.getX(k) : 0, U ? U.getY(k) : 0); } } } }
+  for (const c of o.children) walk(c, bone, root);
+}
+bones.push([V.userData.body, 'body']);
+walk(V, 'chassis'); walk(C, 'body');
+const b64 = (a) => { const u = new Uint8Array(new Float32Array(a).buffer); let s = ''; for (let i = 0; i < u.length; i += 32768) s += String.fromCharCode.apply(null, u.subarray(i, i + 32768)); return btoa(s); };
+window.names = Object.keys(parts); window.get = (k) => { const P = parts[k]; return { bone: P.bone, mat: P.mat, p: b64(P.p), n: b64(P.n), uv: b64(P.uv) }; };
+window.meta = { mats, pivots, tex, gauges: [G.speedo, G.tacho, G.temp, G.fuel].map((g) => ({ max: g.userData.max, start: g.userData.start, sweep: g.userData.sweep })) }; window.ready = 1;
+</script>

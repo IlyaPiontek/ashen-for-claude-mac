@@ -1,0 +1,17 @@
+<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000}</style>
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script></head><body>
+<script type="module">
+// fighter lab: renders turntable views of one ship for review (node tools/labshot.mjs scenes/slayride/lab_fighter.html)
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { buildFighter } from './fighter.js';
+const W = 1280, H = 720; const R = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); R.setSize(W, H); R.toneMapping = THREE.ACESFilmicToneMapping; R.toneMappingExposure = 0.9; R.shadowMap.enabled = true; document.body.appendChild(R.domElement);
+const S = new THREE.Scene(); S.background = new THREE.Color(0x10181c); const pm = new THREE.PMREMGenerator(R); S.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture; S.environmentIntensity = 0.35;
+const sun = new THREE.DirectionalLight(0x9fd8e8, 2.2); sun.position.set(-8, 12, -6); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -10, right: 10, top: 10, bottom: -10 }); S.add(sun);
+const warm = new THREE.DirectionalLight(0xff9a5a, 0.9); warm.position.set(8, -2, 8); S.add(warm); S.add(new THREE.HemisphereLight(0x3a7686, 0x2a1a10, 0.4));
+const f = buildFighter(+(new URLSearchParams(location.search).get('seed') || 2)); S.add(f);
+const cam = new THREE.PerspectiveCamera(30, W / H, 0.1, 500);
+const views = [[16, 7, -18], [-20, 4, 4], [10, 5, 20], [0, 22, 2], [-6, 2.2, -11], [4, -6, -16]];
+window.shots = views.map(([x, y, z]) => { cam.position.set(x, y, z); cam.lookAt(0, 0, -0.3); R.render(S, cam); return R.domElement.toDataURL('image/jpeg', 0.9); });
+window.ready = true;
+</script></body></html>

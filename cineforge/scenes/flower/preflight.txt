@@ -1,0 +1,9 @@
+# FLOWER SEASON checks for tools/preflight.mjs:  name | command | regex that marks a failure
+# (v19 found these by hand after Fable flagged them; FAILURE_MODES 183, 201, 207, 208, 217)
+meshcheck | node tools/meshcheck.mjs | FS det.*(agree 0\.[01]\d|out 0\.[01]\d)
+ghostcheck | node tools/ghostcheck.mjs {scene} | GHOST
+lenscheck | node tools/lenscheck.mjs {scene} 2 | rays into the opening
+legreach | node tools/legreach.mjs {scene} | over-reach >1 cm: ([1-9]|0\.[1-9])
+# jerkscan: a teleport (>= 10^5 m/s2, a root jump) is only allowed on a beat/cut (the @name column); pops of a few
+# hundred m/s2 are normal for skips and flights and are left to the review
+jerkscan | node tools/jerkscan.mjs {scene} | ^\s*[\d.]+\s+\d{5,} m/s2\s+[\w+]+\s*$
