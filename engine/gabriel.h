@@ -42,6 +42,10 @@ struct Scene {
     std::vector<Bake> bake;  // slots, in order
     Damage damage[2];        // the whole surface, and a finer patch where the lens gets close
     f4 env[3] = {}, fog = {}, fogTint = {1, 1, 1, 1};
+    // Light memory: how finely the still part of the set remembers its light, in metres (0: not at all), and the box around
+    // everything that moves, with room for its shadows. Inside the box all light is traced. The lights must not change.
+    float patch = 0;
+    f3 live[2] = {{0, 0, 0}, {0, 0, 0}};
     float simTime = 0;
     int add(Mesh &&m) {
         mesh.push_back(std::move(m));
@@ -96,8 +100,9 @@ struct Settings {
     int w = 1920, h = 1080, spp = 128, slices = 32, bounces = 9;
     uint32_t seed = 1;
     float denoise = 1, target = 0;  // target: noise level at which a frame counts as finished, 0 keeps spp fixed
+    float lessons = 33;             // million paths that teach the light memory
     float step = 3;                 // no solid thing jumps further than this many pixels between two moments of one exposure
-    bool look = false, adapt = true;
+    bool look = false, adapt = true, memory = true, learn = false;  // learn: fill the light memory instead of the picture
     Camera view;
 };
 struct Stats {
@@ -134,6 +139,7 @@ public:
 private:
     struct Impl;
     std::unique_ptr<Impl> d;
+    void learn(Film &, Scene &, const Settings &);  // the light of everything that stands still
 };
 
 class Movie {  // hardware encoder

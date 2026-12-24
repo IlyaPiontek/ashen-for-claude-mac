@@ -8,12 +8,12 @@ If a scene needs something, write it.
 ```
 ./gabriel check               physics and picture rules, 7 seconds. Run after every change to a film or to engine/physics.h
 ./gabriel still 58            one frame at full size → out/stubborn-egg/still_0058.png   (--scale .5 --spp 32 for a quick look)
-./gabriel still 58 --steady 4 the same frame with samples from its neighbours, as in the final film
+./gabriel still 58 --steady 6 the same frame with samples from its neighbours, as in the final film
 ./gabriel render              every frame; finished ones are kept, so it resumes. Delete out/<film>/light/ after changing a scene
 ./gabriel movie               grade, sound, encode. Seconds, because the light is already on disk
 ./gabriel sound               the sound track alone
 ./gabriel cast --takes 64     play the physics many times and rank the takes
-./gabriel bench --steady 4    the fixed speed test, against long exposures   (--note "what changed" --log to keep it)
+./gabriel bench --steady 6    the fixed speed test, against long exposures   (--note "what changed" --log to keep it)
 ./gabriel card                the stats sheet
 tools/sheet.sh out.jpg 4 480 a.png b.png …    contact sheet
 ```
@@ -29,6 +29,7 @@ Inspection camera, close enough to see a scratch: `still 210 --eye .05,.03,.06 -
 | `engine/gabriel.h` | What a film must provide: `build`, `pose(t)`, `camera(t)`, `look(t)`, optional `sound`, `check`, `cast`, `card` |
 | `engine/shaders/trace.metal` | The path tracer |
 | `engine/shaders/materials.metal` | Every surface, as a function of position |
+| `engine/shaders/memory.metal` | Light memory: what the still part of the set sends back, learned once before the first frame |
 | `engine/shaders/post.metal` | Pooling neighbouring frames, denoising, lens and film |
 | `engine/gabriel.mm` | Metal: geometry, motion blur, sample plan, lab |
 | `engine/fracture.h`, `physics.h`, `damage.h`, `sound.h` | Cause and effect: break, move, mark, ring |
@@ -48,5 +49,5 @@ Inspection camera, close enough to see a scratch: `still 210 --eye .05,.03,.06 -
 
 ## Switches for experiments
 
-`GAB_DEFINE="PLAIN"` turns every optimisation off. `GAB_TAKE=12` plays another take. `GAB_MAP=map.ppm` writes the damage map as a
+`GAB_DEFINE="PLAIN"` turns every optimisation off, `--memory 0` only the light memory. `GAB_TAKE=12` plays another take. `GAB_MAP=map.ppm` writes the damage map as a
 picture. `GAB_TRACK=17` prints the path of one shard during `check`. `GAB_PLAN=1` prints how samples are shared out.

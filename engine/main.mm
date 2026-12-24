@@ -152,6 +152,8 @@ int main(int argc, char **argv) {
             dn ? std::clamp(int(a.f("steady", cmd == "render" ? 6 : 0)), 0, (HOLD - 1) / 2) : 0;  // neighbours lending samples, each side
         o.adapt = a.f("adapt", 1) > 0;
         o.target = a.f("target", 0);
+        o.memory = a.f("memory", 1) > 0;
+        o.lessons = a.f("lessons", o.lessons);
         o.step = a.f("step", 3);
         if (a.has("eye")) {
             auto v3 = [&](const char *k) {
@@ -180,6 +182,7 @@ int main(int argc, char **argv) {
         Scene s;
         film->build(s);
         double tb = now() - t0;
+        s.patch = a.f("patch", s.patch);
         if (cmd == "check") return film->check();
         if (cmd == "card") {  // --hero and --macro: two large stills of this film
             Report R;

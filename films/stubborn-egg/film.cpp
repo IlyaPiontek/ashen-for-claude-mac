@@ -158,6 +158,10 @@ public:
         s.env[2] = simd_make_float4(.010f, .008f, .007f, 0);
         s.fog = simd_make_float4(.016f, .60f, 0, 3.4f);
         s.fogTint = simd_make_float4(1, 1, 1, 1);
+        // the kitchen stands still; around the strike, as far as the shadows of the hammer reach, all light is traced
+        s.patch = .05f;
+        s.live[0] = V(-.4f, -.05f, -.4f);
+        s.live[1] = V(.7f, .6f, .5f);
     }
 
     // ---- where everything is ------------------------------------------------------------------------

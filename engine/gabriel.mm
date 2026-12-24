@@ -70,7 +70,7 @@ static uint32_t pack10(f3 a) {
 struct Renderer::Impl {
     id<MTLDevice> dev;
     id<MTLCommandQueue> q;
-    id<MTLComputePipelineState> pTrace, pResolve, pDenoise, pGather, pDown, pUp, pGrade, pYard, pBake, pShrink, pSurvey, pBlock;
+    id<MTLComputePipelineState> pTrace, pLearn, pResolve, pDenoise, pGather, pDown, pUp, pGrade, pYard, pBake, pShrink, pSurvey, pBlock;
     id<MTLTexture> noise;
     id<MTLBuffer> plan;
     NSMutableArray<id<MTLAccelerationStructure>> *blas;
@@ -78,8 +78,8 @@ struct Renderer::Impl {
     id<MTLBuffer> mats;
     id<MTLTexture> dmg[4];
     size_t nMat = 0, tris = 0;
-    std::vector<size_t> meshTris;
-    std::vector<f3> box;  // around each mesh, two corners
+    std::vector<size_t> meshTris, first;  // triangles of each mesh, and where they start in `prims`
+    std::vector<f3> box;                  // around each mesh, two corners
     double loadT = 0, lab = 0;
     std::vector<id<MTLAccelerationStructure>> tlas;
     std::vector<id<MTLBuffer>> tScratch, tInst, tData;
@@ -100,12 +100,17 @@ struct Renderer::Impl {
     f4 dmgBox[2];
     id<MTLTexture> bkA[8], bkB[8], none;
     f4 bkBox[8] = {}, bkT[2] = {};
+    enum { SLOTS = 1 << 19 };
+    id<MTLBuffer> lesson, memory;  // while learning, and afterwards
+    id<MTLBuffer> prims;           // surface data of every triangle, kept apart so that rays do not have to carry it along
+    float cell = 0;
 
-    id<MTLComputePipelineState> pipe(id<MTLLibrary> l, NSString *n, bool exact = false) {
+    id<MTLComputePipelineState> pipe(id<MTLLibrary> l, NSString *n, bool exact = false, bool learn = false) {
         NSError *e = nil;
         MTLComputePipelineDescriptor *d = [MTLComputePipelineDescriptor new];
         MTLFunctionConstantValues *v = [MTLFunctionConstantValues new];
         [v setConstantValue:&exact type:MTLDataTypeBool atIndex:0];
+        [v setConstantValue:&learn type:MTLDataTypeBool atIndex:1];
         d.computeFunction = [l newFunctionWithName:n constantValues:v error:&e];
         d.threadGroupSizeIsMultipleOfThreadExecutionWidth = NO;
         auto p = [dev newComputePipelineStateWithDescriptor:d options:0 reflection:nil error:&e];
@@ -126,8 +131,8 @@ struct Renderer::Impl {
         for (NSString *k in [@(getenv("GAB_DEFINE") ?: "") componentsSeparatedByString:@","])
             if (k.length) [s appendFormat:@"#define %@%s\n", k, [k containsString:@" "] ? "" : " 1"];  // switches for experiments
         [s appendString:sobolTable()];
-        for (const char *f : {"engine/shared.h", "engine/shaders/lib.metal", "engine/shaders/materials.metal", "engine/shaders/trace.metal",
-                 "engine/shaders/post.metal"}) {
+        for (const char *f : {"engine/shared.h", "engine/shaders/lib.metal", "engine/shaders/materials.metal",
+                 "engine/shaders/memory.metal", "engine/shaders/trace.metal", "engine/shaders/post.metal"}) {
             [s appendString:slurp(f)];
             [s appendString:@"\n"];
         }
@@ -137,6 +142,7 @@ struct Renderer::Impl {
             exit(1);
         }
         pTrace = pipe(l, @"trace");
+        pLearn = pipe(l, @"trace", false, true);
         pResolve = pipe(l, @"resolve");
         pDenoise = pipe(l, @"denoise");
         pGather = pipe(l, @"gather");
@@ -372,6 +378,10 @@ void Renderer::load(Scene &s) {
         d->blas = [NSMutableArray new];
         d->tris = 0;
         d->meshTris.clear();
+        d->first.clear();
+        size_t all = 0;
+        for (auto &m : s.mesh) d->first.push_back(all), all += m.tris();
+        d->prims = [d->dev newBufferWithLength:std::max<size_t>(1, all) * sizeof(GPrim) options:MTLResourceStorageModeShared];
         d->box.clear();
         std::vector<id<MTLBuffer>> keep;
         id<MTLCommandBuffer> cb = [d->q commandBuffer];
@@ -389,15 +399,14 @@ void Renderer::load(Scene &s) {
             }
             d->tris += n;
             id<MTLBuffer> vb = [d->dev newBufferWithLength:m.p.size() * 12 options:MTLResourceStorageModeShared],
-                          ib = [d->dev newBufferWithBytes:m.i.data() length:m.i.size() * 4 options:MTLResourceStorageModeShared],
-                          pb = [d->dev newBufferWithLength:n * sizeof(GPrim) options:MTLResourceStorageModeShared];
+                          ib = [d->dev newBufferWithBytes:m.i.data() length:m.i.size() * 4 options:MTLResourceStorageModeShared];
             float *v = (float *)vb.contents;
             for (size_t j = 0; j < m.p.size(); j++) {
                 v[j * 3] = m.p[j].x;
                 v[j * 3 + 1] = m.p[j].y;
                 v[j * 3 + 2] = m.p[j].z;
             }
-            GPrim *g = (GPrim *)pb.contents;
+            GPrim *g = (GPrim *)d->prims.contents + d->first[k];
             const Mesh *mp = &m;
             parallel((n + 16383) / 16384, [=](size_t b) {
                 for (size_t j = b * 16384; j < std::min(n, (b + 1) * 16384); j++) {
@@ -420,9 +429,6 @@ void Renderer::load(Scene &s) {
             t.indexBuffer = ib;
             t.indexType = MTLIndexTypeUInt32;
             t.triangleCount = n;
-            t.primitiveDataBuffer = pb;
-            t.primitiveDataStride = sizeof(GPrim);
-            t.primitiveDataElementSize = sizeof(GPrim);
             t.opaque = YES;
             MTLPrimitiveAccelerationStructureDescriptor *p = [MTLPrimitiveAccelerationStructureDescriptor descriptor];
             p.geometryDescriptors = @[ t ];
@@ -437,7 +443,6 @@ void Renderer::load(Scene &s) {
             big.push_back(a);
             keep.push_back(vb);
             keep.push_back(ib);
-            keep.push_back(pb);
             keep.push_back(sc);
         }
         [cb commit];
@@ -533,8 +538,56 @@ static float travel(Film &film, Scene &s, float t, float open, const Settings &o
     }
     return best;
 }
+// Paths from eight moments of the film, with everything that moves taken away. What they find out is kept as an average per
+// patch; a patch that few paths have seen stays unknown, and light that arrives there is traced as before.
+void Renderer::learn(Film &film, Scene &s, const Settings &o) {
+    @autoreleasepool {
+        const double t0 = now();
+        const uint32_t N = Impl::SLOTS;
+        d->cell = s.patch;
+        d->lesson = [d->dev newBufferWithLength:size_t(N) * 32 options:MTLResourceStorageModeShared];
+        memset(d->lesson.contents, 0, d->lesson.length);
+        Settings q = o;
+        q.learn = true;
+        q.adapt = q.look = false;
+        q.step = 0;
+        q.slices = 2;
+        q.spp = 2 * std::max(1, int(std::lround(o.lessons * 1e6 / 16 / (double(o.w) * o.h))));
+        double gpu = 0;
+        for (int k = 0; k < 8; k++) {
+            q.seed = 0x5eed + k;
+            gpu += trace(film, s, (k + .5f) / 8 * film.frames / film.fps, q).trace;
+        }
+        d->memory = [d->dev newBufferWithLength:size_t(N) * 8 options:MTLResourceStorageModeShared];
+        const uint32_t *in = (const uint32_t *)d->lesson.contents;
+        auto *out = (simd_uint2 *)d->memory.contents;
+        size_t known = 0, seen = 0;
+        double told = 0;
+        for (size_t i = 0; i < N; i++, in += 8) {
+            out[i] = simd_make_uint2(in[0], ~0u);
+            if (!in[0]) continue;
+            seen++;
+            told += in[1];
+            if (in[1] < 32) continue;
+            known++;
+            double c[3], m = 1e-9;
+            for (int k = 0; k < 3; k++) m = std::max(m, c[k] = (in[2 + k * 2] + 4294967296. * in[3 + k * 2]) / 65536 / in[1]);
+            int e = std::clamp(int(std::floor(std::log2(m))) + 1, -15, 15);  // nine bits per colour, one exponent for all three
+            if (std::lround(m * std::exp2(9 - e)) > 511) e++;
+            uint32_t v = uint32_t(e + 15) << 27;
+            for (int k = 0; k < 3; k++) v |= uint32_t(std::clamp<long>(std::lround(c[k] * std::exp2(9 - e)), 0, 511)) << 9 * k;
+            out[i].y = v;
+        }
+        d->lesson = nil;
+        fprintf(stderr,
+            "light memory: %zu patches of %.0f mm known, %zu too rarely seen · %.1f million paths · %.2f s, %.2f s on the GPU\n", known,
+            s.patch * 1e3f, seen - known, told * 1e-6, now() - t0, gpu);
+    }
+}
 Stats Renderer::trace(Film &film, Scene &s, float t, const Settings &o) {
     Stats st;
+    const bool recall = o.memory && s.patch > 0 && !o.learn;
+    if (recall && (!d->memory || d->cell != s.patch)) learn(film, s, o);
     @autoreleasepool {
         d->size(o.w, o.h);
         double c0 = now();
@@ -595,7 +648,8 @@ Stats Renderer::trace(Film &film, Scene &s, float t, const Settings &o) {
                 for (int c2 = 0; c2 < 4; c2++)
                     x.transformationMatrix.columns[c2] = MTLPackedFloat3Make(i.xf.columns[c2].x, i.xf.columns[c2].y, i.xf.columns[c2].z);
                 x.options = MTLAccelerationStructureInstanceOptionOpaque | MTLAccelerationStructureInstanceOptionDisableTriangleCulling;
-                x.mask = i.mask;
+                const bool still = !i.id && i.mask != DUST;
+                x.mask = o.learn && !still ? 0 : i.mask;
                 x.intersectionFunctionTableOffset = 0;
                 x.accelerationStructureIndex = i.mesh;
                 x.userID = uint32_t(j);
@@ -606,7 +660,7 @@ Stats Renderer::trace(Film &film, Scene &s, float t, const Settings &o) {
                 }
                 gi[j].param = i.param;
                 gi[j].org = i.org;
-                gi[j].info = simd_make_uint4(i.seed, i.id, 0, 0);
+                gi[j].info = simd_make_uint4(i.seed, i.id, still, uint32_t(d->first[i.mesh]));
             }
             MTLInstanceAccelerationStructureDescriptor *id_ = [MTLInstanceAccelerationStructureDescriptor descriptor];
             id_.instancedAccelerationStructures = d->blas;
@@ -645,6 +699,8 @@ Stats Renderer::trace(Film &film, Scene &s, float t, const Settings &o) {
             for (int a = 0; a < 8; a++) F.bake[a] = d->bkBox[a];
             F.bakeT[0] = d->bkT[0];
             F.bakeT[1] = d->bkT[1];
+            F.live[0] = simd_make_float4(s.live[0], recall || o.learn ? s.patch : 0);
+            F.live[1] = simd_make_float4(s.live[1], Impl::SLOTS);
             id<MTLCommandBuffer> cb = [d->q commandBuffer];
             id<MTLAccelerationStructureCommandEncoder> ae = [cb accelerationStructureCommandEncoder];
             [ae buildAccelerationStructure:d->tlas[k] descriptor:id_ scratchBuffer:d->tScratch[k] scratchBufferOffset:0];
@@ -662,11 +718,14 @@ Stats Renderer::trace(Film &film, Scene &s, float t, const Settings &o) {
             [e setBuffer:d->met offset:0 atIndex:10];
             [e setBuffer:d->who offset:0 atIndex:11];
             [e setBuffer:d->plan offset:0 atIndex:9];
+            if (o.learn) [e setBuffer:d->lesson offset:0 atIndex:12];
+            [e setBuffer:d->memory offset:0 atIndex:13];
+            [e setBuffer:d->prims offset:0 atIndex:14];
             [e setTextures:d->dmg withRange:NSMakeRange(0, 4)];
             [e setTextures:d->bkA withRange:NSMakeRange(4, 8)];
             [e setTextures:d->bkB withRange:NSMakeRange(12, 8)];
             [e setTexture:d->noise atIndex:20];
-            d->run(e, d->pTrace, o.w, o.h);
+            d->run(e, o.learn ? d->pLearn : d->pTrace, o.w, o.h);
             if (at == pilots - 1 && adapt) {
                 GPost P = {};
                 P.size = simd_make_uint4(o.w, o.h, pilots * per, 0);
@@ -680,7 +739,7 @@ Stats Renderer::trace(Film &film, Scene &s, float t, const Settings &o) {
         st.spp = per * slices;
         if (adapt) {  // the rest was prepared meanwhile and waits for its sample counts
             [cbs[pilots - 1] waitUntilCompleted];
-            double left = per;
+            double left = std::max(1., double(o.spp - pilots * per) / (slices - pilots));  // what is left of the samples asked for
             st.noise = d->share((float *)d->plan.contents, tw, th, left, pilots * per, slices - pilots, o.target);
             st.spp = pilots * per + left * (slices - pilots);
             for (int k = pilots; k < slices; k++) [cbs[k] commit];

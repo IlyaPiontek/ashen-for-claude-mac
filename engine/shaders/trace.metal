@@ -225,10 +225,10 @@ struct Pt {
     uint mat;
     const device GInst *I;
 };
-inline Pt pointAt(thread const Isect &h, float3 ro, float3 rd, const device GInst *insts) {
+inline Pt pointAt(thread const Isect &h, float3 ro, float3 rd, const device GInst *insts, const device GPrim *prims) {
     Pt s;
-    const device GPrim &g = *(const device GPrim *)h.primitive_data;
     s.I = insts + h.instance_id;
+    const device GPrim &g = prims[s.I->info.w + h.primitive_id];
     float2 b = h.triangle_barycentric_coord;
     float w = 1.f - b.x - b.y;
     s.p = ro + rd * h.distance;
@@ -269,8 +269,9 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
     instance_acceleration_structure tlas [[buffer(1)]], const device GInst *insts [[buffer(2)]], constant GMat *mats [[buffer(3)]],
     constant GLight *lights [[buffer(4)]], device float4 *acc [[buffer(5)]], device float4 *sqr [[buffer(6)]],
     device float4 *alb [[buffer(7)]], device float4 *nrm [[buffer(8)]], const device float *plan [[buffer(9)]],
-    device float *met [[buffer(10)]], device ushort *who [[buffer(11)]], Marks marks [[texture(0)]], Maps mapA [[texture(4)]],
-    Maps mapB [[texture(12)]], Noise N [[texture(20)]]) {
+    device float *met [[buffer(10)]], device ushort *who [[buffer(11)]], device atomic_uint *learn [[buffer(12), function_constant(LEARN)]],
+    const device uint2 *memory [[buffer(13)]], const device GPrim *prims [[buffer(14)]], Marks marks [[texture(0)]],
+    Maps mapA [[texture(4)]], Maps mapB [[texture(12)]], Noise N [[texture(20)]]) {
     uint W = F.size.x, H = F.size.y, id = px.y * W + px.x, half_ = F.ctl.w & 1u, nl = F.ctl.y;
     Tracer it;
     it.assume_geometry_type(geometry_type::triangle);
@@ -318,12 +319,14 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
         float far = 0, axis = dot(rd, F.fwd.xyz);         // path length to the first thing that is not glass
         float wid = 0, spr = 2.f * F.right.w / float(W);  // how wide the ray has become, how fast it spreads
         bool first = true;
+        uint patch = NOWHERE;  // while learning: the patch this path tells about, and what a unit of light is worth there
+        float unit = 1;
         for (uint b = 0; b < F.ctl.x; b++) {
             Isect h = it.intersect(ray(ro, rd, 0.f, 50.f), tlas, M_ALL);
             rays += 1.f;
             float tm = h.type == intersection_type::none ? 1e6f : h.distance;
             const uint every = SLOW ? 1u : 4u;
-            if (b == 0 && F.fog.x > 0.f) {  // haze: one scattering event on the way in, which is what makes a beam visible
+            if (!LEARN && b == 0 && F.fog.x > 0.f) {  // haze: one scattering event on the way in, which is what makes a beam visible
                 float hl = min(tm, F.fog.w);
                 if ((R.idx & (every - 1u)) == 0u) {  // it is faint and smooth, so one sample in four is plenty
                     float4 v = next4(R);
@@ -383,7 +386,30 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
                 L += T * e;
                 break;
             }
-            Pt P = pointAt(h, ro, rd, insts);
+            // Has this light been asked before?
+            const float cell = F.live[0].w;
+            if (!SLOW && !first && patch == NOWHERE && cell > 0.f && wid + h.distance * spr > cell && h.distance > NEAR * cell) {
+                const device GInst &I = insts[h.instance_id];
+                const device GPrim &g = prims[I.info.w + h.primitive_id];
+                const float3 p = ro + rd * h.distance;
+                if (I.info.z != 0u && (mats[g.mat].tex.z & 1u) == 0u && any(p < F.live[0].xyz || p > F.live[1].xyz)) {
+                    float3 n = normalize(xfV(I.o2w, octDecode(g.ng))), t1, b1;
+                    if (dot(n, rd) > 0.f) n = -n;
+                    basis(n, t1, b1);
+                    const float4 u = next4(R);  // a little beside the point, so that no edge between two patches can show
+                    const uint2 at = patchAt(p + (t1 * (u.x - .5f) + b1 * (u.y - .5f)) * cell, n, g.mat, cell);
+                    float3 l;
+                    if (LEARN) {
+                        patch = claim(learn, at, uint(F.live[1].w));
+                        T = unit = max(max3(T.r, T.g, T.b), 1e-3f);
+                        L = 0;
+                    } else if (recall(memory, at, uint(F.live[1].w), l)) {
+                        L += T * l;
+                        break;
+                    }
+                }
+            }
+            Pt P = pointAt(h, ro, rd, insts, prims);
             constant GMat &m = mats[P.mat];
             Surf S;
             wid += h.distance * spr;
@@ -449,7 +475,7 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
                     rays += 1.f;
                     float3 wt = 1.f;
                     if (g.type != intersection_type::none) {
-                        Pt Q = pointAt(g, o, -ng, insts);
+                        Pt Q = pointAt(g, o, -ng, insts, prims);
                         float3 qn = normalize(xfV(Q.I->o2w, Q.no));
                         float rt = max(length(Q.p - P.p), 1e-7f), rr = max(r, 1e-7f);
                         float3 pr = (exp(-rt / D) + exp(-rt / (3.f * D))) / (8.f * PI * D * rt),
@@ -487,7 +513,7 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
             }
             // The first surface is what the eye sees, and its direct light makes most of the noise: ask several lights there,
             // evenly spread over the odds.
-            const uint ask = b == 0 && !SLOW ? ASK : 1u;
+            const uint ask = LEARN && patch == NOWHERE ? 0u : b == 0 && !SLOW ? ASK : 1u;
             asked = float(ask);
             for (uint j = 0; j < ask && tot > 0.f; j++) {
                 float r = fract(ul.x + float(j) / float(ask)) * tot;
@@ -532,9 +558,14 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
             if (mx < 1e-4f) break;
         }
         if (any(isnan(L)) || any(isinf(L))) L = 0;
+        if (LEARN) {
+            if (patch != NOWHERE) tell(learn, patch, L / unit);
+            continue;
+        }
         sum += L;
         sum2 += L * L;
     }
+    if (LEARN) return;
     if (F.ctl.w & 2u) who[id] = ushort(face);  // asked once, in the middle of the exposure
     // Every slice of the shutter counts the same, however many samples it was given.
     float r = 1.f / float(ns);

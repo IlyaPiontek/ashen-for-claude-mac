@@ -24,7 +24,8 @@ struct GInst {
     float4 w2o[3];
     float4 param;  // film-defined, e.g. crack progress
     float4 org;    // where this piece sat in the whole: added to object space before texturing, w scales first
-    uint4 info;    // x: seed  y: the number this thing keeps in every frame, 0 when it never moves
+    uint4 info;    // x: seed  y: the number this thing keeps in every frame, 0 when it never moves  z: 1 when it stands still
+                   // w: its first triangle in the list of all triangles
 };
 
 struct GMat {
@@ -64,6 +65,7 @@ struct GFrame {
     float4 dmg[2];    // damage maps: object-space x and z of the corner, 1/width, 1/depth, in metres
     float4 bake[8];   // baked maps: corner, 1/extent
     float4 bakeT[2];  // their texels per metre
+    float4 live[2];   // the box where things move · w: size of a patch in the light memory (0: none), its number of slots
     uint4
         plan;  // x: 1 when the tile plan sets the sample count  y: planned slices before this one  z: samples before the plan  w: tiles across
 };
