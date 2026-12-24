@@ -63,6 +63,7 @@ struct Scene {
 struct Camera {
     f3 eye = {0, .1f, 1}, at = {0, 0, 0};
     float roll = 0, focal = 85, sensor = 36, fstop = 4, focus = 1, blades = 9, poly = .3f, cat = .35f, rim = .25f;
+    float tilt = 0;  // tilt lens: 0 focuses on a plane facing the camera, 1 on the horizontal plane through the focus point
 };
 
 class Film {
@@ -86,12 +87,14 @@ struct Settings {
     int w = 1920, h = 1080, spp = 128, slices = 32, bounces = 9;
     uint32_t seed = 1;
     float denoise = 1, target = 0;  // target: noise level at which a frame counts as finished, 0 keeps spp fixed
+    float step = 3;                 // no solid thing jumps further than this many pixels between two moments of one exposure
     bool look = false, adapt = true;
     Camera view;
 };
 struct Stats {
     double trace = 0, post = 0, cpu = 0, rays = 0, spp = 0, noise = 0;
     size_t tris = 0, inst = 0;
+    int slices = 0;  // moments the shutter really saw
 };
 
 class Renderer {

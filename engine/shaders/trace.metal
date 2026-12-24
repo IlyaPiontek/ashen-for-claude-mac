@@ -255,7 +255,7 @@ inline void wounds(Noise N, thread Surf &s, Marks M, constant GFrame &F, float3 
     float2 c = M[k + 2].sample(sm, uv, level(0)).rg;
     s.g += float3(d.x, 0, d.y);
     // varnish breaks white, bare oak is paler and dull, crushed fibre is darker the deeper it lies
-    float3 fresh = float3(.60f, .425f, .25f) * (.88f + .5f * ns(N, q * float3(120.f, 900.f, 2600.f)));
+    float3 fresh = float3(.68f, .50f, .315f) * (.88f + .5f * ns(N, q * float3(120.f, 900.f, 2600.f)));
     s.base = mix(s.base, fresh, c.x);
     s.base *= 1.f - .55f * saturate(-d.z * 1.6f) * (1.f - .6f * c.x);
     s.rough = mix(s.rough, .82f, c.x);
@@ -268,6 +268,9 @@ inline void wounds(Noise N, thread Surf &s, Marks M, constant GFrame &F, float3 
 #endif
 #ifndef STOP
 #define STOP 2
+#endif
+#ifndef GLINT
+#define GLINT .24f
 #endif
 #ifndef KEEP
 #define KEEP 1.f
@@ -314,7 +317,7 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
             lu = fract(lu + float2(.7548777f, .5698403f));
         }
         float3 rd = normalize(F.fwd.xyz + F.right.xyz * (s.x * F.right.w) + F.up.xyz * (s.y * F.up.w));
-        float ft = F.fwd.w / dot(rd, F.fwd.xyz);
+        float ft = F.sharp.w / dot(rd, F.sharp.xyz), sharp = ft;  // where this ray is in focus
         float3 lo = (F.right.xyz * ap.x + F.up.xyz * ap.y) * F.eye.w;
         float3 ro = F.eye.xyz + lo;
         rd = normalize(rd * ft - lo);
@@ -392,7 +395,7 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
             constant GMat &m = mats[P.mat];
             Surf S;
             wid += h.distance * spr;
-            if (b == 0) wid = max(wid, .4f * F.eye.w * abs(h.distance * dot(rd, F.fwd.xyz) / F.fwd.w - 1.f));  // blur hides detail too
+            if (b == 0) wid = max(wid, .4f * F.eye.w * abs(h.distance / sharp - 1.f));  // blur hides detail too
             float ft = wid * 1000.f;
             if (m.tex.w == 0u || !baked(S, m, F, mapA, mapB, P.q, P.no, wid))
                 shade(N, S, m, P.q * P.I->org.w + P.I->org.xyz, P.no, P.a, P.I->param, P.I->info.x, ft);
@@ -417,11 +420,13 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
                 f = 2.f * f / (1.f + f);
                 float4 v = next4(R);
                 float3 hh = n;
-                if (v.x < f) {
+                float pr = b == 0 ? GLINT + (1.f - 1.6f * GLINT) * f : f;  // windows live in that faint mirror image: look there more often
+                if (v.x < pr) {
+                    T *= f / pr;
                     rd = reflect(rd, hh);
                     ro = P.p + ng * 2e-5f;
                 } else {
-                    T *= S.base;
+                    T *= S.base * ((1.f - f) / (1.f - pr));
                     ro = P.p - ng * 2e-5f;
                 }
                 pdf = -1.f;

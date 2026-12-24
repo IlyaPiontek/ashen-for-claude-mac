@@ -1,7 +1,6 @@
 // GABRIEL · command line. One binary per film; `./gabriel` in the repo root builds and calls it.
 #import <Foundation/Foundation.h>
 #include "gabriel.h"
-#include <chrono>
 #include <fstream>
 #include <map>
 #include <sstream>
@@ -12,7 +11,6 @@ using namespace gab;
 #ifndef GAB_ROOT
 #define GAB_ROOT "."
 #endif
-static double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 static bool exists(const std::string &p) {
     struct stat s;
     return stat(p.c_str(), &s) == 0 && s.st_size > 0;
@@ -94,6 +92,7 @@ int main(int argc, char **argv) {
         bool dn = a.f("denoise", 1) > 0;
         o.adapt = a.f("adapt", 1) > 0;
         o.target = a.f("target", 0);
+        o.step = a.f("step", 3);
         if (a.has("eye")) {
             auto v3 = [&](const char *k) {
                 float x = 0, y = 0, z = 0;
@@ -110,7 +109,8 @@ int main(int argc, char **argv) {
         std::string out = a.s("out", std::string(GAB_ROOT) + "/out/" + film->name);
         if (cmd == "help") {
             printf("gabriel %s\n  still <frame ...>   one picture        [--spp N --scale S --denoise 0|1 --out DIR]\n  render             "
-                   " every frame        [--from A --to B] resumes where it stopped\n  movie               grade, sound, encode\n  bench    "
+                   " every frame        [--from A --to B] resumes where it stopped\n  sound               the sound track alone, as WAV\n  "
+                   "movie               grade, sound, encode\n  bench    "
                    "           the fixed speed test [--note TEXT]\n  check               physics, sound and picture checks\n  cast         "
                    "       play the physics many times, rank the takes [--takes N]\n",
                 film->name.c_str());
@@ -122,6 +122,24 @@ int main(int argc, char **argv) {
         double tb = now() - t0;
         if (cmd == "check") return film->check();
         if (cmd == "cast") return film->cast(int(a.f("takes", 64)));
+        if (cmd == "sound") {  // the sound track on its own, as a WAV file
+            mkdirs(out);
+            double s0 = now();
+            std::vector<float> v = film->sound(48000);
+            float peak = 0;
+            std::vector<int16_t> q(v.size());
+            for (size_t i = 0; i < v.size(); i++) {
+                peak = std::max(peak, std::fabs(v[i]));
+                q[i] = int16_t(std::lround(std::clamp(v[i], -1.f, 1.f) * 32767));
+            }
+            uint32_t n = uint32_t(q.size() * 2),
+                     h[11] = {0x46464952, 36 + n, 0x45564157, 0x20746d66, 16, 0x00020001, 48000, 192000, 0x00100004, 0x61746164, n};
+            std::ofstream f(out + "/sound.wav", std::ios::binary);
+            f.write((char *)h, 44);
+            f.write((char *)q.data(), n);
+            printf("%s/sound.wav · %.2f s of sound in %.1f s · peak %.3f\n", out.c_str(), v.size() / 96000.f, now() - s0, peak);
+            return 0;
+        }
         Renderer r;
         double tl = now();
         r.load(s);
@@ -142,8 +160,10 @@ int main(int argc, char **argv) {
                 char b[64];
                 snprintf(b, 64, "/still_%04d%s", int(f), a.s("ext", ".png").c_str());
                 r.png(out + b);
-                printf("frame %g · %.2fs trace, %.3fs lab · %.0f Mrays/s · %.2f rays/sample · %zu triangles, %zu instances → %s\n", f,
-                    st.trace, p1, st.rays / st.trace * 1e-6, st.rays / (double(o.w) * o.h * o.spp), st.tris, st.inst, (out + b).c_str());
+                printf("frame %g · %.2fs trace, %.3fs lab · %.0f Mrays/s · %.0f spp in %d moments · %.2f rays/sample · noise %.4f · %zu "
+                       "triangles, %zu instances → %s\n",
+                    f, st.trace, p1, st.rays / st.trace * 1e-6, st.spp, st.slices, st.rays / (double(o.w) * o.h * st.spp), st.noise,
+                    st.tris, st.inst, (out + b).c_str());
             }
         } else if (cmd == "render") {
             std::string hd = out + "/light";
@@ -173,7 +193,8 @@ int main(int argc, char **argv) {
                 rays += st.rays;
                 peak = std::max(peak, st.tris);
                 char ln[256];
-                snprintf(ln, 256, "%d %.3f %.3f %.0f %zu %zu %d", f, ft, st.trace, st.rays, st.tris, st.inst, o.spp);
+                snprintf(ln, 256, "%d %.3f %.3f %.0f %zu %zu %.2f %d %.4f", f, ft, st.trace, st.rays, st.tris, st.inst, st.spp, st.slices,
+                    st.noise);
                 log << ln << std::endl;
                 if (done % 5 == 1 || f == B)
                     printf("frame %d/%d · %.2fs · %.0f Mrays/s · %.0fs left\n", f, B, ft, st.rays / st.trace * 1e-6,

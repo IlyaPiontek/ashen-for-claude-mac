@@ -52,6 +52,7 @@ struct GFrame {
     float4 right;  // xyz, w tan(half horizontal field)
     float4 up;     // xyz, w tan(half vertical field)
     float4 fwd;    // xyz, w focus distance
+    float4 sharp;  // the plane of focus: normal, and its distance from the lens along that normal
     float4 lens;   // blades, polygon amount, cat's eye amount, rim brightness
     float4 fog;    // density per metre, anisotropy, -, how far along the view ray it is gathered
     float4 fogTint;
@@ -76,7 +77,7 @@ enum { BAKE_NONE = 0, BAKE_PLANE = 1, BAKE_TURNED = 2 };
 struct GPost {
     uint4 size;    // width, height, frame index, flags
     float4 expo;   // exposure, white balance r, g, b
-    float4 bloom;  // amount, halation amount, halation threshold, -
+    float4 bloom;  // share of glow, halation, its threshold, sharpening
     float4 look;   // contrast, saturation, black lift, highlight rolloff
     float4 shadowTint;
     float4 highTint;

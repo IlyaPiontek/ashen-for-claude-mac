@@ -4,14 +4,12 @@
 #import <CoreGraphics/CoreGraphics.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include "gabriel.h"
-#include <chrono>
 #include <numeric>
 
 #ifndef GAB_ROOT
 #define GAB_ROOT "."
 #endif
 namespace gab {
-static double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 static NSString *slurp(const char *p) {
     NSError *e = nil;
     NSString *s = [NSString stringWithContentsOfFile:[NSString stringWithFormat:@"%s/%s", GAB_ROOT, p]
@@ -80,6 +78,7 @@ struct Renderer::Impl {
     id<MTLTexture> dmg[4];
     size_t nMat = 0, tris = 0;
     std::vector<size_t> meshTris;
+    std::vector<f4> ball;  // around each mesh: centre, radius
     double loadT = 0;
     std::vector<id<MTLAccelerationStructure>> tlas;
     std::vector<id<MTLBuffer>> tScratch, tInst, tData;
@@ -108,7 +107,7 @@ struct Renderer::Impl {
     }
     Impl() {
         dev = MTLCreateSystemDefaultDevice();
-        q = [dev newCommandQueue];
+        q = [dev newCommandQueueWithMaxCommandBufferCount:512];  // the default of 64 is a deadlock when a fast frame needs more moments
         NSError *e = nil;
         MTLCompileOptions *o = [MTLCompileOptions new];
         o.mathMode = MTLMathModeFast;
@@ -332,6 +331,7 @@ void Renderer::load(Scene &s) {
         d->blas = [NSMutableArray new];
         d->tris = 0;
         d->meshTris.clear();
+        d->ball.clear();
         std::vector<id<MTLBuffer>> keep;
         id<MTLCommandBuffer> cb = [d->q commandBuffer];
         id<MTLBuffer> sizes = [d->dev newBufferWithLength:std::max<size_t>(8, s.mesh.size() * 8) options:MTLResourceStorageModeShared];
@@ -340,6 +340,11 @@ void Renderer::load(Scene &s) {
             Mesh &m = s.mesh[k];
             size_t n = m.tris();
             d->meshTris.push_back(n);
+            {
+                f3 lo = V(1e9f), hi = V(-1e9f);
+                for (auto &q : m.p) lo = simd_min(lo, q), hi = simd_max(hi, q);
+                d->ball.push_back(simd_make_float4((lo + hi) * .5f, len(hi - lo) * .5f));
+            }
             d->tris += n;
             id<MTLBuffer> vb = [d->dev newBufferWithLength:m.p.size() * 12 options:MTLResourceStorageModeShared],
                           ib = [d->dev newBufferWithBytes:m.i.data() length:m.i.size() * 4 options:MTLResourceStorageModeShared],
@@ -443,6 +448,35 @@ void Renderer::load(Scene &s) {
     }
 }
 
+// How far the fastest solid thing crosses the picture while the shutter is open, in pixels.
+static float travel(Film &film, Scene &s, float t, float open, const Settings &o, const std::vector<f4> &ball) {
+    std::vector<Inst> a;
+    Camera ca, cb;
+    film.pose(s, t - open * .5f);
+    a = s.inst;
+    ca = o.look ? o.view : film.camera(t - open * .5f);
+    film.pose(s, t + open * .5f);
+    cb = o.look ? o.view : film.camera(t + open * .5f);
+    auto see = [&](const Camera &c, f3 p) {
+        f3 f = unit(c.at - c.eye), r = unit(cross(f, V(0, 1, 0))), u = cross(r, f), q = p - c.eye;
+        float z = dot(q, f), k = o.w * c.focal / c.sensor;
+        return z < .02f ? V(1e6f, 1e6f, 0) : V(dot(q, r) / z * k, dot(q, u) / z * k, 1);
+    };
+    float best = 0;
+    for (size_t i = 0; i < std::min(a.size(), s.inst.size()); i++) {
+        const Inst &x = a[i], &y = s.inst[i];
+        const f4 b = ball[x.mesh];
+        if (x.mesh != y.mesh || b.w * len(x.xf.columns[0].xyz) < .003f || !memcmp(&x.xf, &y.xf, sizeof x.xf)) continue;
+        for (int k = 0; k < 7; k++) {
+            f3 o3 = b.xyz;
+            if (k) o3[(k - 1) / 2] += (k & 1 ? 1 : -1) * b.w * .8f;
+            f3 p = see(ca, pt(x.xf, o3)), q = see(cb, pt(y.xf, o3));
+            auto in = [&](f3 v) { return std::fabs(v.x) < o.w * .55f && std::fabs(v.y) < o.h * .55f; };
+            if (in(p) || in(q)) best = std::max(best, std::min(len(V(p.x - q.x, p.y - q.y, 0)), float(o.w)));
+        }
+    }
+    return best;
+}
 Stats Renderer::trace(Film &film, Scene &s, float t, const Settings &o) {
     Stats st;
     @autoreleasepool {
@@ -452,9 +486,13 @@ Stats Renderer::trace(Film &film, Scene &s, float t, const Settings &o) {
         memset(d->sqr.contents, 0, d->sqr.length);
         memset(d->alb.contents, 0, d->alb.length);
         memset(d->nrm.contents, 0, d->nrm.length);
-        int slices = std::max(2, std::min(o.slices, o.spp)) & ~1, per = std::max(1, o.spp / slices);
+        const float open = film.shutter / film.fps;
+        int slices = std::max(2, std::min(o.slices, o.spp)) & ~1;
+        if (o.step > 0 && slices >= 8)
+            slices = std::max(slices, std::min(224, (int(travel(film, s, t, open, o, d->ball) / o.step) + 7) & ~7));
+        const int per = std::max(1, int(std::lround(double(o.spp) / slices)));
+        st.slices = slices;
         NSMutableArray<id<MTLCommandBuffer>> *cbs = [NSMutableArray new];
-        float open = film.shutter / film.fps;
         while (int(d->tInst.size()) < slices) {
             d->tInst.push_back(nil);
             d->tData.push_back(nil);
@@ -532,6 +570,8 @@ Stats Renderer::trace(Film &film, Scene &s, float t, const Settings &o) {
             F.up = simd_make_float4(u2, tx * o.h / o.w);
             F.fwd = simd_make_float4(fw, c.focus);
             F.lens = simd_make_float4(c.blades, c.poly, c.cat, c.rim);
+            f3 pn = unit(mix(fw, V(0, -1, 0), c.tilt));  // tilting the lens swings the plane of focus down onto the table
+            F.sharp = simd_make_float4(pn, dot(pn, fw) * c.focus);
             F.fog = s.fog;
             F.fogTint = s.fogTint;
             for (int a = 0; a < 3; a++) F.env[a] = s.env[a];

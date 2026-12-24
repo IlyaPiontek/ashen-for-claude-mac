@@ -16,15 +16,15 @@ static GMat tx(GMat m, uint32_t tex, uint32_t seed = 1, f4 tp = simd_make_float4
 }
 
 void makeMaterials(Scene &s, Mats &m) {
-    m.oak =
-        s.material(tx(mk(V(.375f, .245f, .148f), .47f, 0, 1.5f, .17f, .34f), TEX_OAK, 11, simd_make_float4(PLANK / MM, 58, 4.6f, .45f), 4));
-    m.ash = s.material(tx(mk(V(.60f, .435f, .275f), .50f, 0, 1.5f, .42f, .22f), TEX_ASH, 4, simd_make_float4(15.5f, 34, 5.2f, 0)));
-    m.steel = s.material(tx(mk(V(.3f), .4f, 1, 1.5f, .22f, .14f), TEX_STEEL, 1));
+    m.oak = s.material(
+        tx(mk(V(.325f, .203f, .116f), .52f, 0, 1.40f, .05f, .34f), TEX_OAK, 11, simd_make_float4(PLANK / MM, 58, 5.4f, .45f), 4));
+    m.ash = s.material(tx(mk(V(.60f, .435f, .275f), .50f, 0, 1.5f, .42f, .22f), TEX_ASH, 4, simd_make_float4(15.5f, 34, 3.6f, 0)));
+    m.steel = s.material(tx(mk(V(.3f), .4f, 1, 1.5f, .08f, .20f), TEX_STEEL, 1));
     m.white = s.material(tx(mk(V(.79f, .78f, .75f), .34f, 0, 1.52f, .85f, .09f), TEX_PORCELAIN, 2, simd_make_float4(0, 0, 0, 0)));
     m.raw = s.material(tx(mk(V(.80f, .785f, .75f), .72f, 0, 1.5f), TEX_PORCELAIN, 3, simd_make_float4(1, 0, 0, 0)));
-    GMat e = tx(mk(V(.735f, .50f, .375f), .44f, 0, 1.46f), TEX_EGG, 1);
+    GMat e = tx(mk(V(.71f, .540f, .455f), .43f, 0, 1.46f), TEX_EGG, 1);
     e.spec.w = .80f;
-    e.sss = simd_make_float4(.00115f, .00055f, .00034f, 0);
+    e.sss = simd_make_float4(.00095f, .00050f, .00034f, 0);
     m.egg = s.material(e);
     m.cab = s.material(tx(mk(V(.070f, .150f, .132f), .36f, 0, 1.5f, .25f, .22f), TEX_PAINT, 5, simd_make_float4(0, 0, 0, 0)));
     m.brass = s.material(tx(mk(V(.80f, .56f, .235f), .24f, 1), TEX_METAL, 6, simd_make_float4(.35f, 0, 1, 0)));

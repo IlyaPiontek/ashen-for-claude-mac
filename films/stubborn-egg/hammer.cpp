@@ -9,7 +9,11 @@ static float lut(const float (*t)[2], int n, float x) {
         if (x <= t[i][0]) return mix(t[i - 1][1], t[i][1], (x - t[i - 1][0]) / (t[i][0] - t[i - 1][0]));
     return t[n - 1][1];
 }
+static float soft(const float (*t)[2], int n, float x, float r) {  // the same profile after a few heats: no crease stays sharp
+    return (lut(t, n, x - r) + 2 * lut(t, n, x - r * .5f) + 2 * lut(t, n, x) + 2 * lut(t, n, x + r * .5f) + lut(t, n, x + r)) / 8;
+}
 #define LUT(t, x) lut(t, int(sizeof t / sizeof *t), x)
+#define SOFT(t, x) soft(t, int(sizeof t / sizeof *t), x, 2.6f)
 static const float AX[][2] = {{-64, 13.6f}, {-62.2f, 15.5f}, {-51, 15.5f}, {-47, 13.4f}, {-41, 11.7f}, {-31, 11.9f}, {-24, 13.8f},
     {-19, 15.2f}, {0, 15.2f}, {14, 14.2f}, {24, 11}};
 static const float AZ[][2] = {{-64, 13.6f}, {-62.2f, 15.5f}, {-51, 15.5f}, {-47, 13.4f}, {-41, 11.7f}, {-31, 11.7f}, {-24, 12.6f},
@@ -38,8 +42,8 @@ static float clawSd(f3 q) {
 }
 float headSdf(f3 p) {
     f3 q = p / MM;
-    float y = q.y, a = LUT(AX, y), b = LUT(AZ, y), c = LUT(BV, y), circ = std::hypot(q.x, q.z) - a, box = sdBevel2(q.x, q.z, a, b, c),
-          d = mix(circ, box, step01(-50, -44, y));
+    float y = q.y, k = step01(-54, -46, y), a = mix(LUT(AX, y), SOFT(AX, y), k), b = mix(LUT(AZ, y), SOFT(AZ, y), k), c = SOFT(BV, y),
+          circ = std::hypot(q.x, q.z) - a, box = sdBevel2(q.x, q.z, a, b, c), d = mix(circ, box, step01(-50, -44, y));
     d = std::max(d, (-64 - y) - .55f * (1 - (q.x * q.x + q.z * q.z) / 200));
     d = std::max(d, y - 17);
     d *= .9f;
@@ -48,7 +52,7 @@ float headSdf(f3 p) {
           sl = (hy - 1) * 13.4f - 1.3f * step01(21.5f, 23.2f, q.x) * (1 - step01(26.2f, 27, q.x));
     sl = std::max(sl, std::max(q.x - 26.8f, 4 - q.x));
     d = smin(d, sl * .9f, 2.6f);
-    return (d + .10f * noise(q * .21f) + .035f * noise(q * .62f)) * MM;  // hammer marks
+    return (d + .17f * noise(q * .19f) + .055f * noise(q * .55f)) * MM;  // hammer marks
 }
 static float handleR(float x, float &rz) {
     static const float Y[][2] = {{-17, 10.0f}, {-15.6f, 11.4f}, {13, 11.6f}, {22, 12.0f}, {25.5f, 13.6f}, {29, 14.9f}, {60, 14.0f},

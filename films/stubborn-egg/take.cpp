@@ -115,7 +115,7 @@ std::shared_ptr<Take> play(const Stage &S, uint32_t seed) {
                 out.y *= .2f;
                 out = unit(out + r.dir() * .002f);
                 float near = std::exp(-dist / .050f), sz = std::cbrt(1 / (k.im * 2450));
-                k.v = k.v * .30f + out * (.32f + 1.05f * near) * r.f(.6f, 1.4f) + V(0, .10f + .62f * r.f() * (.35f + near), 0) +
+                k.v = k.v * .30f + out * (.32f + 1.05f * near) * r.f(.15f, 1.45f) + V(0, .10f + .62f * r.f() * (.35f + near), 0) +
                       r.dir() * .10f;
                 k.w = r.dir() * r.f(7, 22) * std::min(2.4f, .008f / sz);
             };
@@ -271,15 +271,25 @@ Verdict judge(const Stage &S, const Take &K) {
             float L = law.run(k, b, d, ed) * 1000;
             f3 m = k.a + k.side / std::max(1e-6f, k.vt) * (L * .0005f);
             if (L < 1.5f) continue;
-            if (m.x > -.030f && m.x < .036f && m.z > -.003f && m.z < .026f) v.scratch += L;
+            // in the last frame: what counts is one mark that can be read, not the sum of many small ones
+            if (m.x > -.032f && m.x < .036f && m.z > -.004f && m.z < .034f && k.t < CLOCK.sim(CLAW_DROPS)) {
+                float show = L * std::min(1.f, d / .04e-3f);
+                f3 p = V(m.x, .0004f, m.z), to = closeEye() - p;
+                if (show > v.scratch && clear(p, sunDir(), .16f) && clear(p, unit(to), len(to) - .01f))
+                    v.scratch = show, v.mark = m, v.maker = std::hypot(b.x.x - m.x, b.x.z - m.z);
+            }
             if (std::fabs(m.x) < .13f && m.z > -.06f && m.z < .08f) v.far += L;
         }
+    float room = 1;  // nothing may stand in front of the lens when it comes down
+    for (auto &k : W.b)
+        if (k.tag <= 2) room = std::min(room, len(k.x - closeEye()) - k.rad);
     v.ring = K.ring >= 0 ? W.b[K.ring].x : V(0);
     v.claw = K.claw >= 0 ? W.b[K.claw].x : V(0);
     auto band = [](float x, float a, float b, float soft) { return sat(1 - std::max({0.f, a - x, x - b}) / soft); };
     v.score = 30 * v.lit + 30 * v.seen + 12 * band(v.travel, .028f, .044f, .012f) + 8 * band(v.inside, .5f, 1.f, .3f) +
               6 * band(v.ring.x, .035f, .115f, .04f) * band(v.ring.z, -.07f, .05f, .04f) +
               8 * band(v.claw.x, -.135f, -.045f, .04f) * band(v.claw.z, -.07f, .055f, .04f) + 5 * sat(std::min(v.left, v.right) / 6.f) +
-              12 * sat(v.scratch / 20) + 6 * sat(v.far / 180) - 3 * std::min(v.litter, 5);
+              26 * sat(v.scratch / 8) * (v.maker < .035f ? 1.f : .8f) - 20 * sat((.095f - room) / .03f) + 6 * sat(v.far / 180) -
+              3 * std::min(v.litter, 5);
     return v;
 }

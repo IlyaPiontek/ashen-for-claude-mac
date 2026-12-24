@@ -9,7 +9,7 @@
 // The blow lands on frame 42. From there physics runs on its own clock, which nearly stops while the cracks run
 // and is back to real time when the pieces come down, so every landing has its true weight.
 constexpr float FPS = 24, HIT = 42, CLAW_DROPS = 125.2f;
-constexpr int FRAMES = 204;
+constexpr int FRAMES = 216;
 struct Clock {
     std::vector<float> s;
     static constexpr float D = 1 / 40.f;
@@ -58,6 +58,8 @@ struct Verdict {
     float score = 0, lit = 0, seen = 0, travel = 0, inside = 0, scratch = 0,
           far = 0;  // scratch, far: millimetres of it, close up and in the wide frame
     int left = 0, right = 0, litter = 0;
-    f3 ring, claw, egg;
+    f3 ring, claw, egg, mark;  // mark: middle of the best scratch in the last frame
+    float maker = 1;           // how far from it the shard came to rest that made it
 };
 Verdict judge(const Stage &, const Take &);
+std::vector<float> score(const Stage &, const Take &, int rate);  // the sound of it, stereo

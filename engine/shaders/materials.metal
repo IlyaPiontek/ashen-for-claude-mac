@@ -26,7 +26,7 @@ inline float dashes(float2 c, uint sd, float dens) {
     return best;
 }
 struct Wood {
-    float late, pore, fib, fleck, h;
+    float late, early, pore, ray, fib, h, tone;
 };
 // Growth rings around a heart below the board, cut by the surface: cathedrals and straight grain come for free.
 inline float fbl(Noise N, float3 p, int o, float f) {  // fractal noise that stops when its waves get shorter than the footprint
@@ -54,24 +54,29 @@ inline Wood woodAt(Noise N, float3 q, float ac, uint sd, float heart, float ring
               b = exp(-sq(dk / 13.f)) * step(r.y, knots);
         ph = mix(ph, dk / 1.5f, smoothstep(.12f, .8f, b)) + b * 2.2f;
     }
-    ph += .55f * ns(N, float3(ph * .35f, tx * .0009f, 3.3f));
-    float f = fract(ph);
-    w.late = smoothstep(.2f, .86f, f) * (1.f - smoothstep(.94f, 1.f, f));
-    float early = 1.f - smoothstep(.12f, .5f, f);
+    // no two years are alike: rings run wide and narrow, and each has its own tone
+    ph += 1.1f * ns(N, float3(ph * .23f, tx * .0009f, 3.3f)) + .30f * ns(N, float3(ph * .81f, tx * .0021f, 7.7f));
+    float f = fract(ph), yr = h1f(ih(int3(int(floor(ph)), int(sd), 5)));
+    w.tone = yr;
+    w.early = 1.f - smoothstep(.10f, .26f + .22f * yr, f);
+    w.late = smoothstep(.30f, .92f, f) * (1.f - smoothstep(.965f, 1.f, f));
     if (ft > 1.4f) {  // too far away for single pores: their average darkens the springwood
-        w.pore = .24f * (.12f + .62f * early);
+        w.pore = .20f * (.10f + .80f * w.early);
         w.fib = 0;
-        w.fleck = .05f;
+        w.ray = .05f;
         w.h = 0;
-        if (ft > 9.f) w.late = .5f;
+        if (ft > 9.f) w.late = .4f;
         return w;
     }
-    float wob = ac + .5f * ns(N, float3(tx * .012f, ac * .1f, 1.f));
-    w.pore = max(dashes(float2(q.x / 9.f, wob / .46f), sd, .12f + .62f * early),
-        .7f * dashes(float2(q.x / 4.f, wob / .24f), sd + 3u, .1f + .45f * early));
+    float wob = ac + .5f * ns(N, float3(tx * .012f, ac * .1f, 1.f)) + .10f * ns(N, float3(tx * .06f, ac * .5f, 6.f));
+    w.pore = max(dashes(float2(q.x / 8.f, wob / .40f), sd, .05f + .80f * w.early),
+        max(.8f * dashes(float2(q.x / 3.6f, wob / .22f), sd + 3u, .07f + .62f * w.early),
+            .55f * dashes(float2(q.x / 1.9f, wob / .15f), sd + 5u, .16f + .30f * w.early)));
     w.fib = ns(N, float3(tx * .045f, q.y * 1.7f, wob * 4.3f)) + .6f * ns(N, float3(tx * .11f, q.y * 3.f, wob * 11.f));
-    w.fleck = dashes(float2(q.x / 17.f, wob / 1.5f), sd + 9u, .16f);
-    w.h = -.11f * w.pore + .03f * w.late + .016f * w.fib;
+    if (ft < .12f)
+        w.fib += .55f * ns(N, float3(tx * .23f, q.y * 5.f, wob * 23.f + 3.f)) + .30f * ns(N, float3(tx * .9f, q.y * 9.f, wob * 31.f));
+    w.ray = max(dashes(float2(q.x / 15.f, wob / .85f), sd + 9u, .17f), .7f * dashes(float2(q.x / 7.f, wob / .5f), sd + 13u, .13f));
+    w.h = -.10f * w.pore + .012f * w.late + .016f * w.fib - .03f * w.ray;
     return w;
 }
 // Round spots scattered through space. Returns coverage and its slope.
@@ -100,6 +105,57 @@ inline float hair(Noise N, float2 p, float ang, float width, uint sd, float thr)
     float c = cos(ang), s = sin(ang);
     float2 q = float2(c * p.x + s * p.y, -s * p.x + c * p.y);
     return smoothstep(thr, thr + .12f, ns(N, float3(q.x * .03f, q.y / width, float(sd))));
+}
+
+// Seven letters out of straight strokes, three millimetres tall. Returns the distance to the nearest stroke in millimetres
+// and the direction away from it.
+constant float4 STROKE[27] = {float4(1.7f, 2.6f, 1.2f, 3.f), float4(1.2f, 3.f, .5f, 3.f), float4(.5f, 3.f, 0, 2.4f),
+    float4(0, 2.4f, 0, .6f), float4(0, .6f, .5f, 0), float4(.5f, 0, 1.3f, 0), float4(1.3f, 0, 1.75f, .5f), float4(1.75f, .5f, 1.75f, 1.35f),
+    float4(1.75f, 1.35f, 1.0f, 1.35f),                                                       // G
+    float4(2.6f, 0, 3.6f, 3.f), float4(3.6f, 3.f, 4.6f, 0), float4(2.95f, 1.f, 4.25f, 1.f),  // A
+    float4(5.5f, 0, 5.5f, 3.f), float4(5.5f, 3.f, 6.9f, 2.3f), float4(6.9f, 2.3f, 5.5f, 1.6f), float4(5.5f, 1.6f, 7.1f, .8f),
+    float4(7.1f, .8f, 5.5f, 0),                                                                                                // B
+    float4(8.1f, 0, 8.1f, 3.f), float4(8.1f, 3.f, 9.6f, 2.25f), float4(9.6f, 2.25f, 8.1f, 1.5f), float4(8.7f, 1.5f, 9.7f, 0),  // R
+    float4(10.6f, 0, 10.6f, 3.f),                                                                                              // I
+    float4(11.6f, 0, 11.6f, 3.f), float4(11.6f, 3.f, 13.f, 3.f), float4(11.6f, 1.5f, 12.8f, 1.5f), float4(11.6f, 0, 13.f, 0),  // E
+    float4(14.f, 3.f, 14.f, 0)};  // L, and its foot below
+inline float stamp(float2 p, thread float2 &away) {
+    p = p * (15.4f / 17.f) + float2(7.7f, 1.5f);  // seventeen millimetres wide
+    away = 0;
+    if (any(p < float2(-.6f)) || any(p > float2(16.f, 3.6f))) return 9.f;
+    float d = 81.f;
+    float2 v = 0;
+    for (int i = 0; i < 28; i++) {
+        float4 k = i < 27 ? STROKE[i] : float4(14.f, 0, 15.4f, 0);
+        float2 e = k.zw - k.xy, a = p - k.xy, r = a - e * saturate(dot(a, e) / dot(e, e));
+        float l = dot(r, r);
+        if (l < d) {
+            d = l;
+            v = r;
+        }
+    }
+    d = sqrt(d);
+    away = v / max(d, 1e-4f);
+    return d * (17.f / 15.4f);
+}
+
+// Short nicks at any angle: what a tool box does to a tool. Coverage in x, slope across the nick in yz.
+inline float3 nicks(float2 p, float cell, uint sd, float dens) {
+    float2 c = p / cell;
+    int2 b = int2(floor(c - .5f));
+    float3 o = 0;
+    for (int k = 0; k < 4; k++) {
+        int2 I = b + int2(k & 1, k >> 1);
+        uint h = ih(int3(I, int(sd)));
+        if (h1f(h) > dens) continue;
+        float3 z = h3f(pcg(h)), y = h3f(pcg(h + 3u));
+        float an = z.x * 2.f * PI, L = mix(.10f, .62f, y.x * y.x), w = mix(.012f, .034f, y.y);
+        float2 t = float2(cos(an), sin(an)), d = c - (float2(I) + .5f + (z.yz - .5f) * .7f);
+        float u = dot(d, t) / L, v = dot(d, float2(-t.y, t.x)) + .05f * u * u * (y.z - .5f);
+        float r = abs(v) / (w * max(1.f - u * u, 0.f) + 1e-4f);
+        if (r < 1.f && 1.f - r * r > o.x) o = float3(1.f - r * r, float2(-t.y, t.x) * -v / (w * w));
+    }
+    return o;
 }
 
 inline void shade(Noise N, thread Surf &s, constant GMat &m, float3 qm, float3 n, float3 a, float4 ip, uint iseed, float ft) {
@@ -134,11 +190,12 @@ inline void shade(Noise N, thread Surf &s, constant GMat &m, float3 qm, float3 n
         uint ps = pcg(sd + uint(pl + 100));
         Wood w = woodAt(N, lq, ac, ps, m.tp.y, m.tp.z, m.tp.w, ft);
         float3 r = h3f(pcg(ps + 5u));
-        float3 late = s.base * float3(.43f, .365f, .30f), pore = s.base * float3(.12f, .09f, .07f);
-        float3 c = mix(s.base * 1.12f, late, w.late * .92f);
+        float3 late = s.base * float3(.54f, .47f, .40f), pore = s.base * float3(.15f, .115f, .09f);
+        float3 c = mix(s.base * 1.18f, late, w.late * (.40f + .60f * w.tone));
+        c *= mix(float3(1), float3(1.05f, 1.01f, .92f), w.early * .6f);
         c *= 1.f + .20f * w.fib;
-        c = mix(c, c * 1.25f, w.fleck * .4f);
-        c = mix(c, pore, w.pore * .86f);
+        c = mix(c, c * float3(.60f, .55f, .50f), w.ray * .75f);
+        c = mix(c, pore, w.pore * .84f);
         float big = fbl(N, float3(q.x * .004f, e * .011f, float(pl) * 3.1f), 3, ft * .011f),
               mid = fbl(N, float3(q.x * .02f, e * .05f, float(pl) + 40.f), 3, ft * .05f);
         c *= (.80f + .42f * r.x) * (1.f + .62f * big + .34f * mid);
@@ -146,7 +203,7 @@ inline void shade(Noise N, thread Surf &s, constant GMat &m, float3 qm, float3 n
         float edge = W * .5f - abs(e);
         if (m.tex.x == TEX_OAK) c *= mix(.32f, 1.f, smoothstep(.4f, 3.6f, edge + 1.1f * mid));
         s.base = max(c, .004f);
-        s.rough = clamp(s.rough + .14f * w.pore - .05f * w.late + .11f * mid + .1f * big, .2f, .95f);
+        s.rough = clamp(s.rough + .16f * w.pore - .05f * w.late + .10f * mid + .1f * big, .2f, .95f);
         if (fine) {
             float dl = .13f;
             float3 o = top ? float3(0, 0, dl) : float3(0, dl, 0);
@@ -161,10 +218,17 @@ inline void shade(Noise N, thread Surf &s, constant GMat &m, float3 qm, float3 n
     case TEX_ASH: {  // a turned handle along x
         float rad = max(length(q.yz), 1.f), ac = atan2(q.z, q.y) * rad;
         Wood w = woodAt(N, q, ac, sd, m.tp.y, m.tp.z, 0.f, ft);
-        float3 late = s.base * float3(.60f, .50f, .39f);
-        float3 c = mix(s.base, late, w.late * .85f);
-        c *= 1.f + .10f * w.fib;
-        c = mix(c, s.base * float3(.23f, .16f, .11f), w.pore * .72f);
+        float3 late = s.base * float3(.66f, .57f, .46f);
+        float3 c = mix(s.base * 1.02f, late, w.late * (.10f + .60f * w.tone * w.tone));
+        c *= 1.f + .13f * w.fib;
+        if (ft < 1.4f) {  // long open pores, the drawing of the wood
+            float wa = ac + .7f * ns(N, float3(q.x * .02f, ac * .2f, 3.f)),
+                  st = max(
+                      dashes(float2(q.x / 34.f, wa / .62f), sd + 21u, .26f), .7f * dashes(float2(q.x / 15.f, wa / .40f), sd + 25u, .30f));
+            c *= 1.f - float3(.36f, .42f, .46f) * st;
+        }
+        c = mix(c, c * .72f, w.ray * .5f);
+        c = mix(c, s.base * float3(.25f, .175f, .12f), w.pore * .66f);
         float big = fbl(N, float3(q.x * .011f, q.y * .03f, q.z * .03f), 3, ft * .03f);
         c *= 1.f + .3f * big;
         float grip = smoothstep(70.f, 230.f, q.x);
@@ -185,27 +249,44 @@ inline void shade(Noise N, thread Surf &s, constant GMat &m, float3 qm, float3 n
         break;
     }
     case TEX_STEEL: {  // forged head: dark scale, bright wear, dents, scratches. a: wear, crack distance /4 mm, distance from the blow /160 mm
-        float blot = fbl(N, q * .07f + 11.f, 4, ft * .07f), fineb = fbl(N, q * .5f + 5.f, 3, ft * .5f);
+        float blot = fbl(N, q * .085f + 11.f, 4, ft * .085f), fineb = fbl(N, q * .55f + 5.f, 3, ft * .55f);
         float2 pl = abs(n.z) > .6f ? q.xy : abs(n.x) > .6f ? q.zy : q.xz;
         float scr =
-            fine ? max(hair(N, pl, .35f, .10f, 3u, .40f), max(hair(N, pl + 9.f, -.7f, .08f, 5u, .46f), hair(N, pl, 1.35f, .12f, 8u, .47f)))
-                 : .04f;
-        float wear = saturate(a.x * 1.35f - .16f + .5f * blot + .25f * fineb), scale = smoothstep(-.12f, .3f, blot + .35f * fineb - .1f);
-        float3 dark = float3(.115f, .125f, .14f), mid = float3(.30f, .315f, .335f), bare = float3(.60f, .605f, .61f);
-        float3 c = mix(mid, dark, scale * .85f);
-        c = mix(c, bare, max(wear, scr * .55f));
-        float4 pit = fine ? spots(q, 1.5f, 4u, .35f, .10f, .42f) : float4(0);
+            fine ? max(hair(N, pl, .35f, .07f, 3u, .43f), max(hair(N, pl + 9.f, -.7f, .06f, 5u, .47f), hair(N, pl, 1.35f, .09f, 8u, .48f)))
+                 : .03f;
+        float3 nk = 0;
+        if (ft < .5f) {
+            nk = nicks(pl, 4.6f, 1u, .62f);
+            float3 n2 = nicks(pl + 31.f, 2.3f, 2u, .5f);
+            if (n2.x > nk.x) nk = n2;
+        }
+        float wear = saturate(a.x * 1.30f - .20f + .55f * blot + .45f * fineb), scale = smoothstep(-.30f, .36f, blot + .38f * fineb);
+        float3 dark = float3(.070f, .075f, .084f), mid = float3(.205f, .213f, .228f), bare = float3(.58f, .58f, .58f);
+        float3 c = mix(mid, dark, scale * .92f);
+        c = mix(c, bare, max(max(wear * .92f, scr * .38f), smoothstep(.0f, .5f, nk.x) * .85f));
+        float4 pit = fine ? spots(q, 1.5f, 4u, .42f, .10f, .46f) : float4(0);
         c *= 1.f - .6f * pit.x * (1.f - wear);
         float rust = smoothstep(.22f, .5f, fbl(N, q * .11f + 40.f, 4, ft * .11f)) * (1.f - wear);
-        c = mix(c, float3(.21f, .13f, .085f), rust * .42f);
+        c = mix(c, float3(.15f, .095f, .062f), rust * .40f);
         s.base = c;
         s.metal = 1.f - .35f * rust;
-        s.rough = clamp(mix(.44f, .20f, wear) + .16f * fineb + .12f * scale - .10f * scr + .2f * rust, .12f, .8f);
+        s.rough = clamp(mix(.50f, .25f, wear) + .16f * fineb + .06f * scale - .10f * scr + .2f * rust, .16f, .8f);
         if (fine) {
-            float4 d1 = nd(N, q * .16f), d2 = nd(N, q * .42f + 7.f), d3 = nd(N, q * 2.3f + 3.f);
-            s.g = d1.yzw * .16f * .16f + d2.yzw * .42f * .035f + d3.yzw * 2.3f * .0045f + pit.yzw * -.05f * (1.f - .7f * wear);
-            float sa = hair(N, pl + .05f, .35f, .10f, 3u, .40f);
-            s.g += (sa - hair(N, pl, .35f, .10f, 3u, .40f)) * float3(.3f, .3f, .1f);
+            float4 d1 = nd(N, q * .19f), d2 = nd(N, q * .47f + 7.f), d3 = nd(N, q * 2.3f + 3.f);
+            s.g = d1.yzw * .19f * .28f + d2.yzw * .47f * .085f + d3.yzw * 2.3f * .0070f + pit.yzw * -.05f * (1.f - .7f * wear);
+            s.g += (abs(n.z) > .6f ? float3(nk.yz, 0) : abs(n.x) > .6f ? float3(0, nk.z, nk.y) : float3(nk.y, 0, nk.z)) * .0035f;
+            float sa = hair(N, pl + .05f, .35f, .07f, 3u, .43f);
+            s.g += (sa - hair(N, pl, .35f, .07f, 3u, .43f)) * float3(.3f, .3f, .1f);
+        }
+        // the maker's mark, struck into the cheek before the glaze: when the head breaks, so does the name
+        if (n.z > .5f && ft < 1.6f) {
+            float2 e;
+            float k = stamp(q.xy - float2(-.7f, -4.2f), e), w = 1.f - smoothstep(.10f, .30f, k),
+                  rim = smoothstep(.22f, .32f, k) * (1.f - smoothstep(.36f, .60f, k));
+            s.base = mix(mix(s.base, float3(.50f), rim * .8f), float3(.016f, .017f, .019f), w * .88f);
+            s.metal *= 1.f - .6f * w;
+            s.rough = mix(s.rough, .6f, w);
+            s.g += float3(e, 0) * (.55f * smoothstep(.05f, .22f, k) * (1.f - smoothstep(.26f, .50f, k)));
         }
         // porcelain truth: cracks run through the glaze, then the edges chip white
         float dc = a.y * 4.f, reach = ip.x - a.z * 160.f;
@@ -229,26 +310,30 @@ inline void shade(Noise N, thread Surf &s, constant GMat &m, float3 qm, float3 n
             s.base *= float3(.93f, .915f, .905f) * (1.f + float3(.10f, .15f, .18f) * fbl(N, q * .055f + 3.f, 2, ft * .055f));
             break;
         }
-        float3 w = q + .45f * float3(ns(N, q * .9f), ns(N, q * .9f + 5.f), ns(N, q * .9f + 9.f)) +
-                   .10f * float3(ns(N, q * 4.1f), ns(N, q * 4.1f + 5.f), ns(N, q * 4.1f + 9.f));
+        float3 w = q + .62f * float3(ns(N, q * .9f), ns(N, q * .9f + 5.f), ns(N, q * .9f + 9.f)) +
+                   .15f * float3(ns(N, q * 4.1f), ns(N, q * 4.1f + 5.f), ns(N, q * 4.1f + 9.f));
         float big = fb(N, q * .055f + 3.f, 3), mid = fb(N, q * .35f, 3), end = smoothstep(-24.f, 24.f, q.x);
-        float clus = saturate(.62f + 1.5f * ns(N, q * .085f + 21.f) + .40f * end);
-        float4 big1 = spots(w, 4.6f, 1u, .60f * clus, .28f, 1.25f), sm = spots(w, 1.9f, 2u, .80f * clus, .12f, .50f),
-               dust = spots(q, .95f, 3u, .72f * clus, .06f, .19f), pale = spots(w, 3.1f, 6u, .2f, .1f, .4f);
-        float3 c = s.base * (1.f + float3(.10f, .15f, .18f) * big + .05f * mid);
-        c = mix(c, c * float3(1.05f, .93f, .86f), end * .55f);
-        float sp = max(saturate(big1.x * 3.2f), max(saturate(sm.x * 2.6f) * .85f, dust.x * .7f));
-        c = mix(c, float3(.155f, .075f, .042f) * (1.f + .5f * mid), sp * .82f);
+        float clus = saturate(.64f + 2.1f * ns(N, q * .075f + 21.f) + .48f * end), ink = .62f + .75f * ns(N, q * .31f + 50.f);
+        float4 big1 = spots(w, 5.4f, 1u, .62f * clus, .40f, 2.1f), sm = spots(w, 1.7f, 2u, .95f * clus, .14f, .74f),
+               dust = spots(q, .80f, 3u, .15f + .80f * clus, .07f, .24f), pale = spots(w, 3.1f, 6u, .25f, .12f, .5f);
+        float3 c = s.base * (1.f + float3(.09f, .13f, .16f) * big + .05f * mid);
+        c = mix(c, c * float3(1.04f, .93f, .88f), end * .55f);
+        // pigment laid down in two layers: a faint one under the last of the shell, a dark one on top
+        float deep = saturate(spots(w + 3.f, 3.4f, 8u, .55f * clus, .3f, 1.2f).x * 2.2f);
+        c = mix(c, c * float3(.80f, .72f, .70f), deep * .55f);
+        float sp = max(saturate(big1.x * 3.4f), max(saturate(sm.x * 3.f) * .92f, saturate(dust.x * 2.f) * .75f));
+        sp *= saturate(ink);
+        c = mix(c, float3(.112f, .054f, .034f) * (1.f + .5f * mid), sp * .92f);
         c = mix(c, c * 1.22f, pale.x * .5f * (1.f - sp));
         s.base = c;
         s.rough += .10f * mid + .10f * sp;
         s.sss *= 1.f - .6f * sp;
         if (fine) {
-            float4 pore = spots(q, .62f, 9u, .62f, .07f, .17f), pr2 = spots(q, 1.4f, 12u, .3f, .12f, .3f);
+            float4 pore = spots(q, .62f, 9u, .70f, .08f, .19f), pr2 = spots(q, 1.35f, 12u, .55f, .16f, .42f);
             float4 o1 = nd(N, q * 1.15f), o2 = nd(N, q * .33f), o3 = nd(N, q * 3.4f);
-            s.g = pore.yzw * -.012f + pr2.yzw * -.016f + o1.yzw * 1.15f * .0105f + o2.yzw * .33f * .022f + o3.yzw * 3.4f * .0014f +
+            s.g = pore.yzw * -.015f + pr2.yzw * -.030f + o1.yzw * 1.15f * .0105f + o2.yzw * .33f * .022f + o3.yzw * 3.4f * .0014f +
                   sm.yzw * .004f;
-            s.base *= 1.f - .22f * pore.x;
+            s.base *= 1.f - .28f * max(pore.x, pr2.x);
         }
         break;
     }

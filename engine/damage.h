@@ -52,21 +52,47 @@ struct Wounds {
             if (u < 1.9f) q.y = std::min(q.y, t);
         });
     }
+    // The lacquer on top is brittle: it does not bend into the groove, it chips off beside it and shows white where it lifts.
+    void varnish(f3 a, f3 b, float half, float amount, float t) {
+        const float film = .07f;  // mm
+        float hw = half * 1000 + film * (1.2f + 1.6f * amount);
+        each(a, b, hw * .0016f, [&](f4 &q, float o, float c, float X, float Z) {
+            float u = std::hypot(o, c) / (hw * (1 + .55f * noise(V(X * 3.1f, 6, Z * 3.1f)) + .30f * noise(V(X * 9, 2, Z * 9))));
+            if (u >= 1) return;
+            q.z = std::max(q.z, amount * step01(1, .72f, u));
+            q.w = std::max(q.w, amount * .55f * step01(.62f, .86f, u) * step01(1, .92f, u));
+            if (q.x > -film * .5f && u < .85f) q.x = std::min(q.x, -film * .35f * amount);
+            q.y = std::min(q.y, t);
+        });
+    }
     void powder(f3 p, float r, float amount, float t, uint32_t seed) {
         Rng R(seed);
-        int n = 5 + int(amount * 26);
+        int n = 8 + int(amount * 60);
         for (int i = 0; i < n; i++) {
             float a = R.f(0, TAU), k = r * std::sqrt(-std::log(1 - R.f() * .98f)) * .6f;
             f3 c = p + V(std::cos(a) * k, 0, std::sin(a) * k);
-            float s = R.f(.00006f, .00022f);
-            each(c, c, s, [&](f4 &q, float o, float cr, float, float) {
-                float u = std::hypot(o, cr) * .001f / s;
+            float s = std::min(.00030f, .000035f * std::pow(1 - R.f() * .995f, -.45f)), turn = R.f(0, TAU), flat = R.f(.45f, 1.f),
+                  white = R.f(.45f, 1.f);  // many fine grains, few coarse ones, all of them broken: angular, never round
+            each(c, c, s * 1.5f, [&](f4 &q, float o, float cr, float, float) {
+                float x = std::hypot(o, cr) * .001f / s, b = std::atan2(cr, o) + turn, u = 0;
+                for (int e = 0; e < 5; e++) {
+                    float w = e * TAU / 5 + .5f * std::sin(turn * 7 + e * 2.4f);
+                    u = std::max(u, x * std::cos(b - w) / (e & 1 ? flat : 1.f));
+                }
                 if (u < 1) {
-                    q.w = std::max(q.w, (1 - u * u) * R.f(.35f, 1.f));
+                    q.w = std::max(q.w, white * step01(1, .7f, u));
                     q.y = std::min(q.y, t);
                 }
             });
         }
+        each(p, p, r * 1.6f, [&](f4 &q, float o, float cr, float X, float Z) {  // and a breath of dust between them
+            float u = std::hypot(o, cr) * .001f / (r * 1.3f), k = noise(V(X * 6, 4, Z * 6)) * .5f + noise(V(X * 15, 8, Z * 15)) * .5f;
+            float v = amount * .34f * std::exp(-u * u * 2.2f) * step01(-.15f, .5f, k);
+            if (v > .01f) {
+                q.w = std::max(q.w, v);
+                q.y = std::min(q.y, t);
+            }
+        });
     }
     // One plough mark: it bites, runs on the shard's own momentum, turns with its spin, chatters, and fades out.
     void plough(f3 a, f3 way, float L, float turn, float depth, float tan_, float t, uint32_t seed) {
@@ -77,7 +103,11 @@ struct Wounds {
             float u = (i + .5f) / n, bite = step01(0, .10f, u) * std::pow(1 - u, .55f),
                   d = depth * bite * (1 + .45f * noise(V(u * L * 900, ch, 1)) + .25f * noise(V(u * L * 2600, ch, 5)));
             f3 q = p + V(std::cos(ang), 0, std::sin(ang)) * (L / n);
-            if (d > .5e-6f) groove(p, q, d, std::min(d * tan_, .60e-3f), t, .70f + .3f * bite);
+            if (d > .5e-6f) {
+                float half = std::min(d * tan_, .60e-3f);
+                groove(p, q, d, half, t, .70f + .3f * bite);
+                varnish(p, q, half, sat(d / .02e-3f) * bite, t);
+            }
             p = q;
             ang += turn / n;
         }

@@ -24,12 +24,13 @@ float Clock::frame(float t) const {
 const Clock CLOCK;
 
 // Two aiming taps, a breath, the swing. Heights in millimetres above the egg.
-constexpr float ARM = 255 * MM, STRIKE_T = 2.75f, STRIKE_P = 3.1f, TOP = 134;  // wrist to head; the last frames of the swing
+constexpr float ARM = 255 * MM, STRIKE_T = 2.75f, TOP = 108, SPEED = 134 * 3.1f,  // wrist to head; the last frames of the swing
+    STRIKE_P = SPEED / TOP;                                                       // a lower swing that lands just as fast
 static const Track GAP = {
-    {0, 38}, {3, 31}, {8, 5.5f}, {9.5f, 6}, {14, 30}, {18.6f, .5f}, {20.2f, 1.2f}, {25, 33}, {33.5f, 126}, {37, 133.5f}, {39.25f, TOP}};
+    {0, 38}, {3, 31}, {8, 5.5f}, {9.5f, 6}, {14, 30}, {18.6f, .5f}, {20.2f, 1.2f}, {25, 33}, {33.5f, 101.5f}, {37, 107.6f}, {39.25f, TOP}};
 static const Track LIFT = {{0, 0}, {112, 0}, {124, 17}, {131, 20}, {140, 34}, {152, 78}, {168, 150}, {210, 190}},
                    TILT = {{0, 0}, {110, 0}, {122, 9.0f}, {128, 12.5f}, {134, 11.5f}, {146, 15}, {170, 17}};
-float swingSpeed() { return TOP * MM * STRIKE_P / (STRIKE_T / FPS); }
+float swingSpeed() { return 134 * MM * 3.1f / (STRIKE_T / FPS); }
 const float CRUSH = 5.6f * MM;
 m4 hammerPose(float f) {
     float s = CLOCK.sim(f), gap = f < HIT - STRIKE_T ? GAP(f)

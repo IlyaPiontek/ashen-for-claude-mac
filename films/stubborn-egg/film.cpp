@@ -1,21 +1,20 @@
 // The Stubborn Egg · camera, light, and what is where at any moment.
 #include "damage.h"
 #include "take.h"
-#include <chrono>
 #include <mutex>
 
-static double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
-constexpr uint32_t TAKE = 36;  // chosen by `./gabriel cast`
+constexpr uint32_t TAKE = 49;  // chosen by `./gabriel cast`
 
 // ---- camera: one unbroken move, from the whole kitchen down to a dent nine millimetres wide -------
-static const Track LOGD = {{0, 0}, {26, -.036f}, {40, -.041f}, {48, -.100f}, {90, -.236f}, {122, -.345f}, {136, -.440f}, {186, -1.790f},
-                       {204, -1.880f}},
-                   AZ = {{0, 1.5f}, {42, .2f}, {92, -2.5f}, {136, -6.f}, {186, -19.f}, {204, -21.5f}},
-                   EL = {{0, 2.4f}, {42, 2.7f}, {90, 4.2f}, {112, 6.6f}, {136, 10.5f}, {186, 25.5f}, {204, 27.f}},
-                   TX = {{0, .023f}, {42, .021f}, {90, .013f}, {136, .008f}, {186, .0035f}, {204, .0035f}},
-                   TY = {{0, .096f}, {26, .097f}, {37, .109f}, {41, .101f}, {47, .089f}, {90, .063f}, {122, .045f}, {136, .036f},
-                       {186, .0042f}, {204, .0034f}},
-                   TZ = {{0, 0}, {90, 0}, {136, -.006f}, {186, -.0035f}, {204, -.003f}};
+static const Track LOGD = {{0, 0}, {26, -.036f}, {40, -.041f}, {48, -.085f}, {90, -.095f}, {121, -.080f}, {139, -.240f}, {194, -1.560f},
+                       {216, -1.640f}},
+                   AZ = {{0, 1.5f}, {42, .2f}, {92, -2.5f}, {138, -6.f}, {194, -19.f}, {216, -21.5f}},
+                   EL = {{0, 4.2f}, {42, 4.4f}, {90, 5.6f}, {116, 7.0f}, {139, 10.6f}, {194, 27.0f}, {216, 28.5f}},
+                   TX = {{0, .023f}, {42, .021f}, {90, .011f}, {138, .003f}, {194, .0005f}, {216, -.0010f}},
+                   TY = {{0, .094f}, {26, .095f}, {37, .108f}, {41, .100f}, {47, .092f}, {90, .090f}, {112, .097f}, {122, .098f},
+                       {139, .054f}, {194, .0040f}, {216, .0030f}},
+                   TZ = {{0, 0}, {90, 0}, {138, -.003f}, {194, .0040f}, {216, .0052f}};
+constexpr float SINK = .055f;  // the kitchen stands a little lower than the table, so that copper and glass stay in frame
 static f3 target(float f) { return V(TX(f), TY(f), TZ(f)); }
 static f3 eyeAt(float f) {
     float a = AZ(f) * DEG, e = EL(f) * DEG;
@@ -53,7 +52,7 @@ public:
         double t1 = now();
         K = play(S, getenv("GAB_TAKE") ? uint32_t(atoi(getenv("GAB_TAKE"))) : TAKE);
         double t2 = now();
-        Wounds w(-.27f, -.27f + TABLE_Z, .60f, .45f, .15e-3f), near(-.044f, -.030f + TABLE_Z, .088f, .058f, .04e-3f);
+        Wounds w(-.27f, -.27f + TABLE_Z, .60f, .45f, .15e-3f), near(-.046f, -.034f + TABLE_Z, .102f, .080f, .04e-3f);
         for (Wounds *q : {&w, &near}) {
             q->carve(K->W.log, K->W.b, TABLE_Z, 1.35f);
             strikeMarks(*q, S.blow);
@@ -134,19 +133,20 @@ public:
             l.u = simd_make_float4(u * W, 1);
             l.v = simd_make_float4(V(0, H, 0), 0);
             l.n = simd_make_float4(.0080f, c.x, c.y, c.z);
-            l.e = simd_make_float4(V(1.f, .69f, .39f) * 60000.f, 0);
+            l.e = simd_make_float4(V(1.f, .75f, .48f) * 56000.f, 0);
             l.p = simd_make_float4(2, 1, .032f, 0);
             s.light.push_back(l);
         }
         // warm edge from the back right
         rect(V(1.25f, .70f, -1.15f), V(.05f, .10f, 0), .30f, .85f, V(1.f, .66f, .38f) * 6.0f, simd_make_float4(0, 0, 0, .8f), 0);
-        // the room itself, barely there
-        rect(V(.35f, 1.15f, 1.05f), V(0, .05f, 0), 1.0f, .55f, V(.95f, .97f, 1.f) * .40f, simd_make_float4(0, 0, 0, .9f), 0);
+        // a pale wall that hands some of the window back: it draws the steel, which faces away from all the windows
+        rect(V(-1.00f, .52f, .92f), V(0, .08f, 0), .80f, .95f, V(.86f, .95f, 1.08f) * 1.75f, simd_make_float4(0, 0, 0, .9f), 0);
         // a window for the kitchen: the upright glints on glass and steel
-        rect(V(-1.95f, .62f, -1.75f), V(.15f, .18f, -2.75f), .95f, .85f, V(.78f, .92f, 1.12f) * 7.f, simd_make_float4(2, 3, .04f, .35f), 1);
+        rect(V(-1.95f, .62f - SINK, -1.75f), V(.15f, .18f - SINK, -2.75f), .95f, .85f, V(.80f, .93f, 1.10f) * 10.5f,
+            simd_make_float4(2, 3, .04f, .35f), 1);
         for (int k = 0; k < 2; k++) {
             GLight l = {};
-            l.o = simd_make_float4(k ? CANDLE : LAMP, LIGHT_SPHERE);
+            l.o = simd_make_float4((k ? CANDLE : LAMP) - V(0, SINK, 0), LIGHT_SPHERE);
             l.n = simd_make_float4(k ? .0095f : .019f, 0, 0, 0);
             l.e = simd_make_float4(V(1.f, .52f, .185f) * (k ? 420.f : 230.f), 0);
             s.light.push_back(l);
@@ -168,8 +168,8 @@ public:
         bool hit = st >= 0;
         s.put(hit ? iTab[1] : iTab[0], tb);
         s.put(iRest, tb);
-        s.put(iKit);
-        s.put(iGlass, ident(), GLASS);
+        s.put(iKit, move(V(0, -SINK, 0)));
+        s.put(iGlass, move(V(0, -SINK, 0)), GLASS);
         s.put(iEgg, W.poseAt(0, st), SKIN);
         m4 H = hammerPose(f);
         s.put(iHandle, H);
@@ -232,10 +232,11 @@ public:
         }
         f3 egg = K->W.poseAt(0, CLOCK.sim(f)).columns[3].xyz;
         f3 foc = mix(V(0, .024f, .017f), egg + V(-.004f, .002f, .016f), smoother(96, 122, f));  // hammer and egg, then the egg,
-        foc = mix(foc, V(.001f, 0, .0015f), smoother(142, 178, f));                             // then what it leaves behind
+        foc = mix(foc, V(-.002f, 0, .004f), smoother(146, 186, f));                             // then what it leaves behind
         c.focus = dot(foc - c.eye, unit(c.at - c.eye));
         c.focal = 85;
-        c.fstop = mix(mix(5.0f, 6.3f, step01(100, 135, f)), 15.f, step01(140, 186, f));
+        c.fstop = mix(9.f, 14.f, step01(140, 194, f));
+        c.tilt = .80f * smoother(140, 186, f);  // a tilt lens lays the focus along the table: dent, splinter and scratch together
         c.cat = .30f;
         c.rim = .25f;
         c.poly = .25f;
@@ -244,12 +245,12 @@ public:
     GPost look(float t) override {
         GPost p = {};
         float f = t * FPS;
-        p.expo = simd_make_float4(mix(1.30f, 1.12f, step01(140, 186, f)), 1.0f, 1.0f, 1.0f);
-        p.bloom = simd_make_float4(.050f, .15f, 1.7f, 0);
+        p.expo = simd_make_float4(mix(1.48f, 1.22f, step01(144, 194, f)), 1.0f, 1.0f, 1.0f);
+        p.bloom = simd_make_float4(.045f, .15f, 1.7f, .70f);
         p.look = simd_make_float4(1.40f, 1.10f, .0015f, .06f);
         p.shadowTint = simd_make_float4(.92f, 1.0f, 1.08f, 1);
         p.highTint = simd_make_float4(1.03f, 1.0f, .955f, 1);
-        p.film = simd_make_float4(.026f, .62f, .0020f, 0);
+        p.film = simd_make_float4(.017f, .62f, .0020f, 0);
         p.fade.x = 1 - step01(-3, 1.5f, f);
         return p;
     }
@@ -265,17 +266,21 @@ public:
         std::vector<int> o(n);
         for (int i = 0; i < n; i++) o[i] = i;
         std::sort(o.begin(), o.end(), [&](int a, int b) { return v[a].score > v[b].score; });
-        printf("%d takes in %.0fs\n take score  lit seen travel inside L/R near far litter   ring x,z     claw x,z     egg x,z (mm)\n", n,
-            now() - t0);
+        printf("%d takes in %.0fs\n take score  lit seen travel inside L/R mark far litter   ring x,z     claw x,z     egg x,z    mark x,z "
+               " maker (mm)\n",
+            n, now() - t0);
         for (int i = 0; i < std::min(n, 14); i++) {
             const Verdict &q = v[o[i]];
-            printf("%5d %5.1f %4.0f%% %4.0f%% %5.1f %5.0f%% %2d/%-2d %4.0f %4.0f %4d   %5.0f,%-5.0f  %5.0f,%-5.0f  %5.0f,%-5.0f\n",
+            printf("%5d %5.1f %4.0f%% %4.0f%% %5.1f %5.0f%% %2d/%-2d %4.1f %4.0f %4d   %5.0f,%-5.0f  %5.0f,%-5.0f  %5.0f,%-5.0f "
+                   "%5.0f,%-5.0f %4.0f\n",
                 o[i] + 1, q.score, q.lit * 100, q.seen * 100, q.travel * 1e3f, q.inside * 100, q.left, q.right, q.scratch, q.far, q.litter,
-                q.ring.x * 1e3f, q.ring.z * 1e3f, q.claw.x * 1e3f, q.claw.z * 1e3f, q.egg.x * 1e3f, q.egg.z * 1e3f);
+                q.ring.x * 1e3f, q.ring.z * 1e3f, q.claw.x * 1e3f, q.claw.z * 1e3f, q.egg.x * 1e3f, q.egg.z * 1e3f, q.mark.x * 1e3f,
+                q.mark.z * 1e3f, q.maker * 1e3f);
         }
         return 0;
     }
     int check() override;
+    std::vector<float> sound(int rate) override { return score(S, *K, rate); }
 };
 
 int StubbornEgg::check() {
@@ -330,7 +335,7 @@ int StubbornEgg::check() {
     snprintf(b, 256, "nearest piece passes %.0f mm from the lens", near * 1e3f);
     say(near > .025f, "camera path is free");
     snprintf(b, 256, "%.0f%% of the shards rest inside the wide frame, %d left, %d right", v.inside * 100, v.left, v.right);
-    say(v.inside >= .4f && std::min(v.left, v.right) >= 5, "debris frames the egg on both sides");
+    say(v.inside > .45f && std::min(v.left, v.right) >= 5, "debris frames the egg on both sides");
     if (const char *tk = getenv("GAB_TRACK")) {
         int i = atoi(tk);
         printf("  released at %.1f ms, claw is %d, ring is %d\n", W.b[i].release * 1e3f, K->claw, K->ring);

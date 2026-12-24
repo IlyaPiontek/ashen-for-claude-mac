@@ -1,5 +1,6 @@
 // GABRIEL · maths, noise, tracks and threads. Metres, seconds, Y up, the camera looks down -Z.
 #pragma once
+#include <time.h>
 #include <simd/simd.h>
 #include <dispatch/dispatch.h>
 #include <algorithm>
@@ -11,6 +12,8 @@
 #include <vector>
 
 namespace gab {
+// Seconds this Mac has been awake: a render that sleeps through a closed lid does not count the nap as work.
+inline double now() { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) * 1e-9; }
 using f2 = simd_float2;
 using f3 = simd_float3;
 using f4 = simd_float4;
