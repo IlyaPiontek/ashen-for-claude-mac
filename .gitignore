@@ -3,3 +3,4 @@ out/
 bench/*.gbl
 bench/diff_*.png
 .DS_Store
+bench/steady_*.png

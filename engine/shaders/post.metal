@@ -37,7 +37,7 @@ kernel void resolve(uint2 p [[thread_position_in_grid]], constant GPost &P [[buf
     V.write(half4(half3(sqrt(v)), half(sqrt(lum(e)))), p);
     F1.write(half4(half3(alb[i].rgb / n), half(nrm[i].w / n)), p);
     F2.write(half4(half3(nrm[i].xyz / n), 0), p);
-    M.write(half4(half3(P.size.w & 1u ? .5f * (ma + mb) : m), 1), p);
+    if (!(P.size.w & 1u)) M.write(half4(half3(m), 1), p);
 }
 // How restless is a tile? The spread of single samples, judged the way the eye sees it after the tone curve, and the
 // price of a sample there. The host turns this into a sample count.
@@ -62,7 +62,7 @@ kernel void survey(uint2 t [[thread_position_in_grid]], constant GPost &P [[buff
 // so noise never gets to vote for itself and real detail survives.
 kernel void denoise(uint2 p [[thread_position_in_grid]], constant GPost &P [[buffer(0)]], constant float4 &K [[buffer(1)]],
     TexR A [[texture(0)]], TexR B [[texture(1)]], TexR V [[texture(2)]], TexR F1 [[texture(3)]], TexR F2 [[texture(4)]],
-    TexR M [[texture(5)]], TexW O [[texture(6)]]) {
+    TexW O [[texture(5)]]) {
     int2 S = int2(P.size.xy) - 1, c = int2(p);
     int R = int(K.x);
     half3 ai[9], bi[9], vi[9];
@@ -108,9 +108,90 @@ kernel void denoise(uint2 p [[thread_position_in_grid]], constant GPost &P [[buf
     mxa = max(mxa, 1e-3f);
     mxb = max(mxb, 1e-3f);
     float3 fa = (sa + mxa * float3(ai[4])) / (wa + mxa), fb_ = (sb + mxb * float3(bi[4])) / (wb + mxb);
-    O.write(half4(half3(mix(.5f * (fa + fb_) * (float3(f1.rgb) + .04f), float3(M.read(p).rgb), K.z)),
-                half(sqrt(lum(sq(.5f) * (fa - fb_) * (fa - fb_))))),
-        p);
+    const float3 al = float3(f1.rgb) + .04f, raw = .5f * (float3(ai[4]) + float3(bi[4])) * al;
+    O.write(half4(half3(mix(.5f * (fa + fb_) * al, raw, K.z)), half(.5f * length((fa - fb_) * al * float3(.46f, .85f, .27f)))), p);
+}
+// The frames before and after saw the same room with other random numbers. Their samples are pooled before anything is
+// smoothed: every pixel is looked up where the camera path says it was, and a neighbour may only speak where its cleaned
+// picture agrees with ours within the noise. What moved keeps its own samples.
+constexpr sampler pix(coord::pixel, filter::linear, address::clamp_to_edge);
+struct Look {  // Catmull-Rom in nine looks
+    float2 q[3], w[3];
+    Look(float2 x) {
+        float2 c = floor(x - .5f) + .5f, f = x - c, w1 = 1.f + f * f * (-2.5f + 1.5f * f), w2 = f * (.5f + f * (2.f - 1.5f * f));
+        w[0] = f * (-.5f + f * (1.f - .5f * f));
+        w[1] = w1 + w2;
+        w[2] = f * f * (-.5f + .5f * f);
+        q[0] = c - 1.f;
+        q[1] = c + w2 / w[1];
+        q[2] = c + 2.f;
+    }
+    float3 at(TexS T) const {
+        float3 s = 0;
+        for (int j = 0; j < 3; j++)
+            for (int i = 0; i < 3; i++) s += float3(T.sample(pix, float2(q[i].x, q[j].y)).rgb) * (w[i].x * w[j].y);
+        return max(s, 0.f);
+    }
+};
+enum { HOLD = 9 };
+kernel void gather(uint2 p [[thread_position_in_grid]], constant GPost &P [[buffer(0)]], constant GView *cam [[buffer(1)]],
+    constant float4 &K [[buffer(2)]], array<TexS, HOLD> D [[texture(0)]], array<TexS, HOLD> A [[texture(9)]],
+    array<TexS, HOLD> B [[texture(18)]], array<TexS, HOLD> V [[texture(27)]], array<TexS, HOLD> F [[texture(36)]], TexW OA [[texture(45)]],
+    TexW OB [[texture(46)]], TexW OV [[texture(47)]]) {
+    const int2 S = int2(P.size.xy) - 1;
+    const float2 size = float2(P.size.xy);
+    const uint n = P.size.w;
+    const half4 f0 = F[0].read(p);
+    const float z = f0.w;
+    float3 sa = float3(A[0].read(p).rgb), sb = float3(B[0].read(p).rgb), sv = float3(V[0].read(p).rgb);
+    sv *= sv;
+    float ws = 1;
+    if (z > .01f && n > 1u) {
+        float2 s = ((float2(p) + .5f) / size * 2.f - 1.f) * float2(1, -1);
+        float3 at = cam[0].eye.xyz + (cam[0].fwd.xyz + cam[0].right.xyz * (s.x * cam[0].right.w) + cam[0].up.xyz * (s.y * cam[0].up.w)) * z;
+        half3 a[25];
+        float va = 0, ma = 0;
+        for (int i = 0; i < 25; i++) {
+            half4 c = D[0].read(uint2(clamp(int2(p) + int2(i % 5 - 2, i / 5 - 2), int2(0), S)));
+            a[i] = c.rgb;
+            va += float(c.w) * float(c.w);
+            ma += dot(float3(c.rgb) * float3(c.rgb), float3(.3f, .5f, .2f));
+        }
+        for (uint k = 1; k < n; k++) {
+            float3 q = at - cam[k].eye.xyz;
+            float d = dot(q, cam[k].fwd.xyz);
+            if (d < .01f) continue;
+            float2 x = float2(dot(q, cam[k].right.xyz) / cam[k].right.w, -dot(q, cam[k].up.xyz) / cam[k].up.w) / d;
+            if (any(abs(x) > 1.f)) continue;
+            x = (x * .5f + .5f) * size;
+            float e = 0, v = va;
+            for (int i = 0; i < 25; i++) {
+                half4 b = D[k].sample(pix, x + float2(i % 5 - 2, i / 5 - 2));
+                float3 t = float3(a[i]) - float3(b.rgb);
+                e += dot(t * t, float3(.3f, .5f, .2f));
+                v += float(b.w) * float(b.w);
+            }
+            // Same colour and same distance as here? Light is stored apart from the surface it fell on, and what the dark
+            // table received must never be painted onto a white shard that passes in front of it.
+            const float4 f = float4(F[k].sample(pix, x));
+            const float3 df = f.rgb - float3(f0.rgb);
+            const float dz = (f.w - d) / (.10f * d);
+            float w = exp(-K.x * max(0.f, e / (K.y * v + K.z * ma + 1e-9f) - 1.f) - K.w * dot(df, df) - .5f * dz * dz);
+            if (w < .02f) continue;
+            const Look l(x);
+            // Counted in the colours it was seen in. Repainting it with ours would draw a pale rim around every fast flake,
+            // because a pixel that is four percent flake is already a third whiter than the table behind it.
+            const float3 r = (f.rgb + .04f) / (float3(f0.rgb) + .04f);
+            sa += w * r * l.at(A[k]);
+            sb += w * r * l.at(B[k]);
+            float3 u = r * float3(V[k].sample(pix, x).rgb);
+            sv += w * w * u * u;
+            ws += w;
+        }
+    }
+    OA.write(half4(half3(sa / ws), 1), p);
+    OB.write(half4(half3(sb / ws), 1), p);
+    OV.write(half4(half3(sqrt(sv) / ws), half(ws)), p);
 }
 kernel void down(uint2 p [[thread_position_in_grid]], TexS I [[texture(0)]], TexW O [[texture(1)]]) {
     float2 s = 1.f / float2(I.get_width(), I.get_height()), u = (float2(p) + .5f) / float2(O.get_width(), O.get_height());

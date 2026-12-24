@@ -1,4 +1,5 @@
 // The Stubborn Egg · camera, light, and what is where at any moment.
+#include "card.h"
 #include "damage.h"
 #include "take.h"
 #include <mutex>
@@ -28,7 +29,7 @@ class StubbornEgg : public Film {
     std::shared_ptr<Take> K;
     int iTab[2], iRest, iKit, iGlass, iEgg, iHandle, iSpl, iGrain;
     std::vector<int> partMesh, chipMesh_, crumbMesh;
-    std::string report;
+    Facts facts;
 
 public:
     StubbornEgg() {
@@ -84,6 +85,7 @@ public:
         fprintf(stderr,
             "%zu shards, %zu flakes · %zu log lines → %d nicks, %d ploughed scratches up to %.0f mm, %d slide marks, deepest %.2f mm\n",
             S.parts.size(), K->small.size(), K->W.log.size(), w.nicks, w.ploughs, w.longest * 1e3f, w.strokes, w.deepest);
+        facts = {K->W.log.size(), w.nicks, w.ploughs, int(S.parts.size() + K->small.size()), b.dent, 1 / K->W.h};
         fprintf(stderr, "fracture %.1fs, physics %.1fs, carving %.1fs\n", t1 - t0, t2 - t1, t3 - t2);
         buildTable(s, M, {b.dent, b.radius}, iTab[0], iTab[1], iRest);
         buildKitchen(s, M, iKit, iGlass);
@@ -281,6 +283,7 @@ public:
     }
     int check() override;
     std::vector<float> sound(int rate) override { return score(S, *K, rate); }
+    bool card(const Report &r, const std::string &path) override { return drawCard(r, facts, path); }
 };
 
 int StubbornEgg::check() {

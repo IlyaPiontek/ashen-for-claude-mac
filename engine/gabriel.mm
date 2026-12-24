@@ -5,6 +5,7 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include "gabriel.h"
 #include <numeric>
+#include <sstream>
 
 #ifndef GAB_ROOT
 #define GAB_ROOT "."
@@ -66,10 +67,11 @@ static uint32_t pack10(f3 a) {
     return q(a.x) | q(a.y) << 10 | q(a.z) << 20;
 }
 
+enum { HOLD = 9 };  // frames kept for each other, four on either side
 struct Renderer::Impl {
     id<MTLDevice> dev;
     id<MTLCommandQueue> q;
-    id<MTLComputePipelineState> pTrace, pResolve, pDenoise, pDown, pUp, pGrade, pYard, pBake, pShrink, pSurvey, pBlock;
+    id<MTLComputePipelineState> pTrace, pResolve, pDenoise, pGather, pDown, pUp, pGrade, pYard, pBake, pShrink, pSurvey, pBlock;
     id<MTLTexture> noise;
     id<MTLBuffer> plan;
     NSMutableArray<id<MTLAccelerationStructure>> *blas;
@@ -78,15 +80,24 @@ struct Renderer::Impl {
     id<MTLTexture> dmg[4];
     size_t nMat = 0, tris = 0;
     std::vector<size_t> meshTris;
-    std::vector<f4> ball;  // around each mesh: centre, radius
+    std::vector<f3> box;  // around each mesh, two corners
+    std::vector<float> alone;
     double loadT = 0;
     std::vector<id<MTLAccelerationStructure>> tlas;
     std::vector<id<MTLBuffer>> tScratch, tInst, tData;
     size_t tCap = 0;
     int w = 0, h = 0;
     id<MTLBuffer> acc, sqr, alb, nrm;
-    id<MTLTexture> A, B, V, F1, F2, M, HDR, OUT;
+    id<MTLTexture> A, B, V, F1, F2, HDR, OUT;
     std::vector<id<MTLTexture>> pyr, pyu;
+    struct Held {  // a frame that can lend its samples: both halves, their spread, two feature maps, a cleaned look
+        id<MTLTexture> t[6];
+        GView cam;
+        int at = -1;
+    } held[HOLD];
+    // Trust in a neighbour: how fast it falls, what counts as noise, what interpolation alone may cost.
+    // Then twice radius, strength and share of the raw picture: for the finished frame, and for the quick look.
+    float tune[10];
     f4 dmgBox[2];
     id<MTLTexture> bkA[8], bkB[8], none;
     f4 bkBox[8] = {}, bkT[2] = {};
@@ -129,6 +140,7 @@ struct Renderer::Impl {
         pTrace = pipe(l, @"trace");
         pResolve = pipe(l, @"resolve");
         pDenoise = pipe(l, @"denoise");
+        pGather = pipe(l, @"gather");
         pDown = pipe(l, @"down");
         pUp = pipe(l, @"up");
         pGrade = pipe(l, @"grade");
@@ -160,6 +172,28 @@ struct Renderer::Impl {
         d.storageMode = shared ? MTLStorageModeShared : MTLStorageModePrivate;
         return [dev newTextureWithDescriptor:d];
     }
+    void split(id<MTLComputeCommandEncoder> e, id<MTLTexture> const *t, bool denoise) {  // samples into two halves and features
+        GPost P = {};
+        P.size = simd_make_uint4(w, h, 0, denoise ? 1 : 0);
+        [e setBytes:&P length:sizeof P atIndex:0];
+        [e setBuffer:acc offset:0 atIndex:5];
+        [e setBuffer:sqr offset:0 atIndex:6];
+        [e setBuffer:alb offset:0 atIndex:7];
+        [e setBuffer:nrm offset:0 atIndex:8];
+        for (int k = 0; k < 5; k++) [e setTexture:t[k] atIndex:k];
+        [e setTexture:HDR atIndex:5];
+        run(e, pResolve, w, h);
+    }
+    void clean(id<MTLComputeCommandEncoder> e, id<MTLTexture> const *t, id<MTLTexture> to, const float *k) {
+        GPost P = {};
+        P.size = simd_make_uint4(w, h, 0, 1);
+        const f4 K = simd_make_float4(k[0], k[1], k[2], 0);
+        [e setBytes:&P length:sizeof P atIndex:0];
+        [e setBytes:&K length:16 atIndex:1];
+        for (int c = 0; c < 5; c++) [e setTexture:t[c] atIndex:c];
+        [e setTexture:to atIndex:5];
+        run(e, pDenoise, w, h);
+    }
     void size(int W, int H) {
         if (W == w && H == h) return;
         w = W;
@@ -176,7 +210,6 @@ struct Renderer::Impl {
         V = tex(W, H, hf);
         F1 = tex(W, H, hf);
         F2 = tex(W, H, hf);
-        M = tex(W, H, hf, true);
         HDR = tex(W, H, hf, true);
         OUT = tex(W, H, MTLPixelFormatBGRA8Unorm, true);
         pyr.clear();
@@ -259,7 +292,7 @@ struct Renderer::Impl {
                     }
                 size_t i = y * W + x;
                 var[i] = std::max<double>(p[i * 2], v / s);
-                want[i] = std::sqrt(var[i] / std::max(1.f, p[i * 2 + 1])) + 1e-6;
+                want[i] = std::sqrt(var[i] / std::max(1.f, p[i * 2 + 1])) * alone[i] + 1e-6;
             }
         auto fill = [&](double budget, std::vector<double> &n) {  // scale until the mean is right, limits included
             double k = budget / (std::accumulate(want.begin(), want.end(), 0.) / want.size());
@@ -306,7 +339,7 @@ struct Renderer::Impl {
         [e dispatchThreads:MTLSizeMake(W, H, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
     }
 };
-Renderer::Renderer() : d(new Impl) {}
+Renderer::Renderer() : d(new Impl) { tune(""); }
 Renderer::~Renderer() {}
 size_t Renderer::sceneTris() const { return d->tris; }
 std::string Renderer::gpu() const { return d->dev.name.UTF8String; }
@@ -331,7 +364,7 @@ void Renderer::load(Scene &s) {
         d->blas = [NSMutableArray new];
         d->tris = 0;
         d->meshTris.clear();
-        d->ball.clear();
+        d->box.clear();
         std::vector<id<MTLBuffer>> keep;
         id<MTLCommandBuffer> cb = [d->q commandBuffer];
         id<MTLBuffer> sizes = [d->dev newBufferWithLength:std::max<size_t>(8, s.mesh.size() * 8) options:MTLResourceStorageModeShared];
@@ -343,7 +376,8 @@ void Renderer::load(Scene &s) {
             {
                 f3 lo = V(1e9f), hi = V(-1e9f);
                 for (auto &q : m.p) lo = simd_min(lo, q), hi = simd_max(hi, q);
-                d->ball.push_back(simd_make_float4((lo + hi) * .5f, len(hi - lo) * .5f));
+                d->box.push_back(lo);
+                d->box.push_back(hi);
             }
             d->tris += n;
             id<MTLBuffer> vb = [d->dev newBufferWithLength:m.p.size() * 12 options:MTLResourceStorageModeShared],
@@ -448,31 +482,57 @@ void Renderer::load(Scene &s) {
     }
 }
 
-// How far the fastest solid thing crosses the picture while the shutter is open, in pixels.
-static float travel(Film &film, Scene &s, float t, float open, const Settings &o, const std::vector<f4> &ball) {
+static GView viewOf(const Camera &c, int w, int h) {
+    GView v;
+    f3 fw = unit(c.at - c.eye), rt = unit(cross(fw, V(0, 1, 0))), up = cross(rt, fw);
+    float tx = c.sensor * .5f / c.focal;
+    v.eye = simd_make_float4(c.eye, 0);
+    v.right = simd_make_float4(rt * std::cos(c.roll) + up * std::sin(c.roll), tx);
+    v.up = simd_make_float4(up * std::cos(c.roll) - rt * std::sin(c.roll), tx * h / w);
+    v.fwd = simd_make_float4(fw, 0);
+    return v;
+}
+// What moves, and how far? The fastest thing decides how many moments the shutter needs. The tiles that moving things cover
+// are marked: the frames before and after cannot lend them any samples, so they get more of their own.
+static float motion(Film &film, Scene &s, float t, float open, const Settings &o, const std::vector<f3> &box, std::vector<float> &alone) {
+    const int tw = (o.w + TILE - 1) / TILE, th = (o.h + TILE - 1) / TILE;
+    alone.assign(size_t(tw) * th, 1);
     std::vector<Inst> a;
-    Camera ca, cb;
     film.pose(s, t - open * .5f);
     a = s.inst;
-    ca = o.look ? o.view : film.camera(t - open * .5f);
+    const GView va = viewOf(o.look ? o.view : film.camera(t - open * .5f), o.w, o.h);
     film.pose(s, t + open * .5f);
-    cb = o.look ? o.view : film.camera(t + open * .5f);
-    auto see = [&](const Camera &c, f3 p) {
-        f3 f = unit(c.at - c.eye), r = unit(cross(f, V(0, 1, 0))), u = cross(r, f), q = p - c.eye;
-        float z = dot(q, f), k = o.w * c.focal / c.sensor;
-        return z < .02f ? V(1e6f, 1e6f, 0) : V(dot(q, r) / z * k, dot(q, u) / z * k, 1);
+    const GView vb = viewOf(o.look ? o.view : film.camera(t + open * .5f), o.w, o.h);
+    auto see = [&](const GView &v, f3 p) {
+        f3 q = p - v.eye.xyz;
+        float z = dot(q, v.fwd.xyz);
+        if (z < .02f) return V(1e6f, 1e6f, 0);
+        return V((dot(q, v.right.xyz) / (z * v.right.w) * .5f + .5f) * o.w, (.5f - dot(q, v.up.xyz) / (z * v.up.w) * .5f) * o.h, 1);
     };
     float best = 0;
     for (size_t i = 0; i < std::min(a.size(), s.inst.size()); i++) {
         const Inst &x = a[i], &y = s.inst[i];
-        const f4 b = ball[x.mesh];
-        if (x.mesh != y.mesh || b.w * len(x.xf.columns[0].xyz) < .003f || !memcmp(&x.xf, &y.xf, sizeof x.xf)) continue;
-        for (int k = 0; k < 7; k++) {
-            f3 o3 = b.xyz;
-            if (k) o3[(k - 1) / 2] += (k & 1 ? 1 : -1) * b.w * .8f;
-            f3 p = see(ca, pt(x.xf, o3)), q = see(cb, pt(y.xf, o3));
-            auto in = [&](f3 v) { return std::fabs(v.x) < o.w * .55f && std::fabs(v.y) < o.h * .55f; };
-            if (in(p) || in(q)) best = std::max(best, std::min(len(V(p.x - q.x, p.y - q.y, 0)), float(o.w)));
+        if (x.mesh != y.mesh || y.mask == DUST || !memcmp(&x.xf, &y.xf, sizeof x.xf)) continue;
+        const f3 lo = box[x.mesh * 2], hi = box[x.mesh * 2 + 1], e = hi - lo;
+        const int ax = e.x > e.y && e.x > e.z ? 0 : e.y > e.z ? 1 : 2, n = std::clamp(int(e[ax] / (.6f * (len(e) - e[ax]) + 1e-6f)), 1, 10);
+        const bool big = len(e) * len(y.xf.columns[0].xyz) > .006f;
+        for (int k = 0; k < n; k++) {  // long things in pieces, so that a slanted handle does not claim the whole picture
+            f3 l = lo, h = hi;
+            l[ax] = lo[ax] + e[ax] * k / n;
+            h[ax] = lo[ax] + e[ax] * (k + 1) / n;
+            float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f, own = 0;
+            for (int c = 0; c < 8; c++) {
+                f3 q = V(c & 1 ? h.x : l.x, c & 2 ? h.y : l.y, c & 4 ? h.z : l.z), pa = pt(x.xf, q), pb = pt(y.xf, q);
+                f3 u = see(va, pa), v = see(vb, pb), w = see(vb, pa);
+                if (!u.z || !v.z || !w.z) continue;
+                auto in = [&](f3 r) { return r.x > -.05f * o.w && r.x < 1.05f * o.w && r.y > -.05f * o.h && r.y < 1.05f * o.h; };
+                if (big && (in(u) || in(v))) best = std::max(best, std::min(len(u - v), float(o.w)));
+                own = std::max(own, len(w - v));
+                for (f3 r : {u, v}) x0 = std::min(x0, r.x), x1 = std::max(x1, r.x), y0 = std::min(y0, r.y), y1 = std::max(y1, r.y);
+            }
+            if (own < .15f) continue;  // slower than the neighbours can follow anyway
+            for (int ty = std::max(0, int(y0) / TILE); ty <= std::min(th - 1, int(y1) / TILE); ty++)
+                for (int tx = std::max(0, int(x0) / TILE); tx <= std::min(tw - 1, int(x1) / TILE); tx++) alone[ty * tw + tx] = o.alone;
         }
     }
     return best;
@@ -488,8 +548,8 @@ Stats Renderer::trace(Film &film, Scene &s, float t, const Settings &o) {
         memset(d->nrm.contents, 0, d->nrm.length);
         const float open = film.shutter / film.fps;
         int slices = std::max(2, std::min(o.slices, o.spp)) & ~1;
-        if (o.step > 0 && slices >= 8)
-            slices = std::max(slices, std::min(224, (int(travel(film, s, t, open, o, d->ball) / o.step) + 7) & ~7));
+        const float far = motion(film, s, t, open, o, d->box, d->alone);
+        if (o.step > 0 && slices >= 8) slices = std::max(slices, std::min(224, (int(far / o.step) + 7) & ~7));
         const int per = std::max(1, int(std::lround(double(o.spp) / slices)));
         st.slices = slices;
         NSMutableArray<id<MTLCommandBuffer>> *cbs = [NSMutableArray new];
@@ -562,12 +622,11 @@ Stats Renderer::trace(Film &film, Scene &s, float t, const Settings &o) {
                                                      options:MTLResourceStorageModePrivate];
             }
             GFrame F = {};
-            f3 fw = unit(c.at - c.eye), rt = unit(cross(fw, V(0, 1, 0))), up = cross(rt, fw);
-            f3 r2 = rt * std::cos(c.roll) + up * std::sin(c.roll), u2 = up * std::cos(c.roll) - rt * std::sin(c.roll);
-            float tx = c.sensor * .5f / c.focal;
+            const GView view = viewOf(c, o.w, o.h);
+            const f3 fw = view.fwd.xyz;
             F.eye = simd_make_float4(c.eye, c.focal * .0005f / c.fstop);
-            F.right = simd_make_float4(r2, tx);
-            F.up = simd_make_float4(u2, tx * o.h / o.w);
+            F.right = view.right;
+            F.up = view.up;
             F.fwd = simd_make_float4(fw, c.focus);
             F.lens = simd_make_float4(c.blades, c.poly, c.cat, c.rim);
             f3 pn = unit(mix(fw, V(0, -1, 0), c.tilt));  // tilting the lens swings the plane of focus down onto the table
@@ -641,28 +700,76 @@ Stats Renderer::trace(Film &film, Scene &s, float t, const Settings &o) {
 }
 void Renderer::resolve(const Settings &o, bool denoise) {
     @autoreleasepool {
-        GPost P = {};
-        P.size = simd_make_uint4(o.w, o.h, 0, denoise ? 1 : 0);
         id<MTLCommandBuffer> cb = [d->q commandBuffer];
         id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder];
-        [e setBytes:&P length:sizeof P atIndex:0];
-        [e setBuffer:d->acc offset:0 atIndex:5];
-        [e setBuffer:d->sqr offset:0 atIndex:6];
-        [e setBuffer:d->alb offset:0 atIndex:7];
-        [e setBuffer:d->nrm offset:0 atIndex:8];
-        id<MTLTexture> t[] = {d->A, d->B, d->V, d->F1, d->F2, denoise ? d->M : d->HDR};
-        for (int k = 0; k < 6; k++) [e setTexture:t[k] atIndex:k];
-        d->run(e, d->pResolve, o.w, o.h);
-        if (denoise) {
-            f4 K = simd_make_float4(7, .55f, .12f, 0);
-            [e setBytes:&K length:16 atIndex:1];
-            [e setTexture:d->HDR atIndex:6];
-            d->run(e, d->pDenoise, o.w, o.h);
-        }
+        id<MTLTexture> t[5] = {d->A, d->B, d->V, d->F1, d->F2};
+        d->split(e, t, denoise);
+        const float alone[3] = {7, .55f, .12f};  // a frame without neighbours has more noise to remove
+        if (denoise) d->clean(e, t, d->HDR, alone);
         [e endEncoding];
         [cb commit];
         [cb waitUntilCompleted];
     }
+}
+void Renderer::hold(int f, const Camera &c, const Settings &o) {
+    @autoreleasepool {
+        auto &h = d->held[f % HOLD];
+        if (!h.t[0] || int(h.t[0].width) != d->w || int(h.t[0].height) != d->h)
+            for (auto &t : h.t) t = d->tex(d->w, d->h, MTLPixelFormatRGBA16Float);
+        id<MTLCommandBuffer> cb = [d->q commandBuffer];
+        id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder];
+        d->split(e, h.t, true);
+        d->clean(e, h.t, h.t[5], d->tune + 6);  // a quick look, only to judge the neighbours by
+        [e endEncoding];
+        [cb commit];
+        [cb waitUntilCompleted];
+        h.at = f;
+        h.cam = viewOf(c, d->w, d->h);
+    }
+}
+bool Renderer::holds(int f) const { return d->held[f % HOLD].at == f; }
+void Renderer::steady(int f, int reach) {
+    @autoreleasepool {
+        GView v[HOLD];
+        const Impl::Held *h[HOLD];
+        uint32_t n = 0;
+        for (int j = 0; j <= 2 * std::min(reach, (HOLD - 1) / 2); j++) {  // this frame first, then outwards
+            const int g = f + (j & 1 ? (j + 1) / 2 : -j / 2);
+            if (g < 0 || !holds(g)) continue;
+            h[n] = &d->held[g % HOLD];
+            v[n++] = h[n]->cam;
+        }
+        if (!n) return;
+        GPost P = {};
+        P.size = simd_make_uint4(d->w, d->h, 1, n);
+        const f4 K = simd_make_float4(d->tune[0], d->tune[1], d->tune[2], d->tune[9]);
+        id<MTLCommandBuffer> cb = [d->q commandBuffer];
+        id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder];
+        [e setBytes:&P length:sizeof P atIndex:0];
+        [e setBytes:v length:sizeof v atIndex:1];
+        [e setBytes:&K length:16 atIndex:2];
+        for (int k = 0; k < HOLD; k++) {
+            const Impl::Held &q = *h[k < int(n) ? k : 0];
+            [e setTexture:q.t[5] atIndex:k];
+            for (int c = 0; c < 4; c++) [e setTexture:q.t[c] atIndex:HOLD * (c + 1) + k];
+        }
+        [e setTexture:d->A atIndex:HOLD * 5];
+        [e setTexture:d->B atIndex:HOLD * 5 + 1];
+        [e setTexture:d->V atIndex:HOLD * 5 + 2];
+        d->run(e, d->pGather, d->w, d->h);
+        id<MTLTexture> t[5] = {d->A, d->B, d->V, h[0]->t[3], h[0]->t[4]};
+        d->clean(e, t, d->HDR, d->tune + 3);
+        [e endEncoding];
+        [cb commit];
+        [cb waitUntilCompleted];
+    }
+}
+void Renderer::tune(const std::string &s) {
+    static const float usual[10] = {1, 2, 1e-3f, 5, .40f, .12f, 4, .55f, .12f, 60};
+    std::copy(usual, usual + 10, d->tune);
+    std::stringstream q(s);
+    int k = 0;
+    for (std::string v; k < 10 && std::getline(q, v, ',');) d->tune[k++] = strtof(v.c_str(), 0);
 }
 void Renderer::develop(const GPost &look) {
     @autoreleasepool {
@@ -701,6 +808,15 @@ void Renderer::develop(const GPost &look) {
 void Renderer::read(std::vector<uint16_t> &v) {
     v.resize(size_t(d->w) * d->h * 4);
     [d->HDR getBytes:v.data() bytesPerRow:d->w * 8 fromRegion:MTLRegionMake2D(0, 0, d->w, d->h) mipmapLevel:0];
+}
+void Renderer::half(int k, std::vector<uint16_t> &v) {
+    size_t n = size_t(d->w) * d->h;
+    v.resize(n * 4);
+    const float *a = (const float *)d->acc.contents + n * 4 * k;
+    for (size_t i = 0; i < n * 4; i++) {
+        __fp16 x = __fp16(a[i] / std::max(1.f, a[i | 3]));
+        memcpy(&v[i], &x, 2);
+    }
 }
 void Renderer::write(const std::vector<uint16_t> &v, int w, int h) {
     d->size(w, h);

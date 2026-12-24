@@ -66,6 +66,14 @@ struct Camera {
     float tilt = 0;  // tilt lens: 0 focuses on a plane facing the camera, 1 on the horizontal plane through the focus point
 };
 
+struct Report {                                                     // the numbers behind a finished film, read from its logs
+    std::string hero, macro, chip, machine;                         // two large stills; what it was rendered on
+    double seconds = 0, fps = 0, rays = 0, render = 0, encode = 0;  // length of the film; seconds spent on it
+    double before = 0, after = 0, error = 0;                        // seconds for a test frame at the same error, in dB
+    size_t triangles = 0, moments = 0;
+    int frames = 0, w = 0, h = 0, spp = 0, lines = 0;
+};
+
 class Film {
 public:
     std::string name = "film", title = "Film", benchFrames = "0";  // benchFrames: the frames `bench` times
@@ -76,10 +84,10 @@ public:
     virtual void pose(Scene &, float t) = 0;
     virtual Camera camera(float t) = 0;
     virtual GPost look(float t) = 0;
-    virtual std::vector<float> sound(int) { return {}; }  // interleaved stereo
-    virtual int check() { return 0; }                     // number of failed checks
-    virtual int cast(int) { return 0; }                   // play the scene many times, report the best take
-    virtual std::string facts() { return ""; }            // extra key: value lines for the report
+    virtual std::vector<float> sound(int) { return {}; }                      // interleaved stereo
+    virtual int check() { return 0; }                                         // number of failed checks
+    virtual int cast(int) { return 0; }                                       // play the scene many times, report the best take
+    virtual bool card(const Report &, const std::string &) { return false; }  // the numbers on one sheet
 };
 Film *makeFilm();  // every film source provides this
 
@@ -88,6 +96,7 @@ struct Settings {
     uint32_t seed = 1;
     float denoise = 1, target = 0;  // target: noise level at which a frame counts as finished, 0 keeps spp fixed
     float step = 3;                 // no solid thing jumps further than this many pixels between two moments of one exposure
+    float alone = 2;                // how much more the neighbours-cannot-help tiles count when samples are handed out
     bool look = false, adapt = true;
     Camera view;
 };
@@ -106,6 +115,12 @@ public:
     void resolve(const Settings &, bool denoise);             // accumulators to a clean linear picture
     void develop(const GPost &);                              // linear picture to the graded print
     void read(std::vector<uint16_t> &half4);
+    void half(int k, std::vector<uint16_t> &half4);  // the two halves of the samples, each a picture of its own
+    // Frames lend each other their samples: hold a few after tracing, then finish one with the help of its neighbours.
+    void hold(int frame, const Camera &, const Settings &);
+    bool holds(int frame) const;
+    void steady(int frame, int reach);
+    void tune(const std::string &numbers);
     void write(const std::vector<uint16_t> &half4, int w, int h);
     void raw(std::vector<float> &rgb);  // unfiltered mean, for error measurements
     bool png(const std::string &path);

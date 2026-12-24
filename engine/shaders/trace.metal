@@ -263,18 +263,8 @@ inline void wounds(Noise N, thread Surf &s, Marks M, constant GFrame &F, float3 
     s.base = mix(s.base, float3(.76f, .75f, .73f), c.y * .8f);
 }
 
-#ifndef ASK
-#define ASK 2
-#endif
-#ifndef STOP
-#define STOP 2
-#endif
-#ifndef GLINT
-#define GLINT .24f
-#endif
-#ifndef KEEP
-#define KEEP 1.f
-#endif
+constant uint ASK = 2, STOP = 2;  // lights asked at the first surface; bounces before a dim path may be given up
+constant float GLINT = .24f;      // least share of rays that follow the faint mirror image in glass
 kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buffer(0)]],
     instance_acceleration_structure tlas [[buffer(1)]], const device GInst *insts [[buffer(2)]], constant GMat *mats [[buffer(3)]],
     constant GLight *lights [[buffer(4)]], device float4 *acc [[buffer(5)]], device float4 *sqr [[buffer(6)]],
@@ -324,13 +314,14 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
         float3 L = 0, T = 1;
         float w[8], tot = 0, asked = 1;  // what each light was expected to bring at the last surface, and how many were asked
         float pdf = -1.f, rmin = 0;
+        float far = 0, axis = dot(rd, F.fwd.xyz);         // path length to the first thing that is not glass
         float wid = 0, spr = 2.f * F.right.w / float(W);  // how wide the ray has become, how fast it spreads
         bool first = true;
         for (uint b = 0; b < F.ctl.x; b++) {
             Isect h = it.intersect(ray(ro, rd, 0.f, 50.f), tlas, M_ALL);
             rays += 1.f;
             float tm = h.type == intersection_type::none ? 1e6f : h.distance;
-            const uint every = 4u;
+            const uint every = SLOW ? 1u : 4u;
             if (b == 0 && F.fog.x > 0.f) {  // haze: one scattering event on the way in, which is what makes a beam visible
                 float hl = min(tm, F.fog.w);
                 if ((R.idx & (every - 1u)) == 0u) {  // it is faint and smooth, so one sample in four is plenty
@@ -395,9 +386,10 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
             constant GMat &m = mats[P.mat];
             Surf S;
             wid += h.distance * spr;
+            far += h.distance;
             if (b == 0) wid = max(wid, .4f * F.eye.w * abs(h.distance / sharp - 1.f));  // blur hides detail too
-            float ft = wid * 1000.f;
-            if (m.tex.w == 0u || !baked(S, m, F, mapA, mapB, P.q, P.no, wid))
+            float ft = SLOW ? 0.f : wid * 1000.f;
+            if (SLOW || m.tex.w == 0u || !baked(S, m, F, mapA, mapB, P.q, P.no, wid))
                 shade(N, S, m, P.q * P.I->org.w + P.I->org.xyz, P.no, P.a, P.I->param, P.I->info.x, ft);
             if ((m.tex.z & 4u) && ft < 2.f) wounds(N, S, marks, F, P.q);
             float3 no = P.no;
@@ -413,14 +405,15 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
                 first = false;
                 aAlb += mix(S.base, float3(.5f), .35f * S.metal);
                 aN += n;
-                aZ += h.distance;
+                aZ += far * axis;
             }
             if (m.tex.z & 1u) {  // thin glass: mirror or straight through
                 float c = saturate(-dot(rd, n)), f = .04f + .96f * p5(1.f - c);
                 f = 2.f * f / (1.f + f);
                 float4 v = next4(R);
                 float3 hh = n;
-                float pr = b == 0 ? GLINT + (1.f - 1.6f * GLINT) * f : f;  // windows live in that faint mirror image: look there more often
+                float pr = b == 0 && !SLOW ? GLINT + (1.f - 1.6f * GLINT) * f
+                                           : f;  // windows live in that faint mirror image: look there more often
                 if (v.x < pr) {
                     T *= f / pr;
                     rd = reflect(rd, hh);
@@ -485,16 +478,12 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
             // ask one light, chosen by what it is likely to bring
             tot = 0;
             for (uint i = 0; i < nl; i++) {
-#ifdef PLAIN
-                w[i] = b > 0 ? guess(lights[i], p, n) : weigh(lights[i], p, n, B, v, t1, b1);
-#else
-                w[i] = weigh(lights[i], p, n, B, v, t1, b1);
-#endif
+                w[i] = SLOW ? guess(lights[i], p, n) : weigh(lights[i], p, n, B, v, t1, b1);
                 tot += w[i];
             }
             // The first surface is what the eye sees, and its direct light makes most of the noise: ask several lights there,
             // evenly spread over the odds.
-            const uint ask = b == 0 ? ASK : 1u;
+            const uint ask = b == 0 && !SLOW ? ASK : 1u;
             asked = float(ask);
             for (uint j = 0; j < ask && tot > 0.f; j++) {
                 float r = fract(ul.x + float(j) / float(ask)) * tot;
@@ -532,7 +521,7 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
             rmin = max(rmin, al > .5f ? F.clampv.y : al * .5f);
             float mx = max3(T.r, T.g, T.b);
             if (b >= STOP) {
-                float q = min(mx * KEEP, .95f);
+                float q = min(mx, .95f);
                 if (ud.z >= q) break;
                 T /= q;
             }

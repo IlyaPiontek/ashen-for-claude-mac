@@ -67,6 +67,9 @@ struct GFrame {
     uint4
         plan;  // x: 1 when the tile plan sets the sample count  y: planned slices before this one  z: samples before the plan  w: tiles across
 };
+struct GView {                   // one frame's camera, for finding a pixel again in the frames before and after
+    float4 eye, right, up, fwd;  // right and up carry the tangent of the half field in w
+};
 enum { TILE = 16 };  // pixels along the side of a tile in the sampling plan
 struct GPatch {      // one baking job
     uint4 size;      // texels across, down, grid points across, down

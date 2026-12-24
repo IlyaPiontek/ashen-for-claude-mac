@@ -110,11 +110,16 @@ inline float ns(float3 x) {
 // The same noise, asked in advance: one repeating block of it in a volume texture. A material that would hash eight
 // corners for every wave reads one filtered texel instead. Baking uses the exact version.
 constant bool EXACT [[function_constant(0)]];
+#ifdef PLAIN  // everything this engine does to save time, switched off: the other side of `bench --as plain`
+constant bool SLOW = true;
+#else
+constant bool SLOW = false;
+#endif
 constant int BLOCK = 16;  // cells before it repeats
 typedef texture3d<float> Noise;
 constexpr sampler around(coord::normalized, filter::linear, address::repeat);
-inline float4 nd(Noise N, float3 x) { return EXACT ? nd(x) : N.sample(around, fract(x * (1.f / float(BLOCK))), level(0)); }
-inline float ns(Noise N, float3 x) { return EXACT ? ns(x) : N.sample(around, fract(x * (1.f / float(BLOCK))), level(0)).x; }
+inline float4 nd(Noise N, float3 x) { return EXACT || SLOW ? nd(x) : N.sample(around, fract(x * (1.f / float(BLOCK))), level(0)); }
+inline float ns(Noise N, float3 x) { return EXACT || SLOW ? ns(x) : N.sample(around, fract(x * (1.f / float(BLOCK))), level(0)).x; }
 kernel void block(uint3 t [[thread_position_in_grid]], texture3d<float, access::write> o [[texture(0)]]) {
     float3 x = (float3(t) + .5f) * float(BLOCK) / float(o.get_width()), i = floor(x), f = x - i;
     int3 I = int3(i);
