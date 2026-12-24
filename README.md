@@ -19,7 +19,7 @@ You need a Mac with Apple silicon (M3 or later traces rays in hardware) and Appl
 ./gabriel movie        grade, sound, encode → out/stubborn-egg/stubborn-egg.mp4
 ```
 
-The first command builds the engine. That takes about ten seconds, and nothing is downloaded.
+The first command builds the engine in a few seconds. Nothing is downloaded.
 
 ## What makes it different
 
