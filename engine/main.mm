@@ -108,7 +108,8 @@ int main(int argc, char **argv) {
         if (cmd == "help") {
             printf("gabriel %s\n  still <frame ...>   one picture        [--spp N --scale S --denoise 0|1 --out DIR]\n  render             "
                    " every frame        [--from A --to B] resumes where it stopped\n  movie               grade, sound, encode\n  bench    "
-                   "           the fixed speed test [--note TEXT]\n  check               physics, sound and picture checks\n",
+                   "           the fixed speed test [--note TEXT]\n  check               physics, sound and picture checks\n  cast         "
+                   "       play the physics many times, rank the takes [--takes N]\n",
                 film->name.c_str());
             return 0;
         }
@@ -117,6 +118,7 @@ int main(int argc, char **argv) {
         film->build(s);
         double tb = now() - t0;
         if (cmd == "check") return film->check();
+        if (cmd == "cast") return film->cast(int(a.f("takes", 64)));
         Renderer r;
         double tl = now();
         r.load(s);
@@ -217,71 +219,79 @@ int main(int argc, char **argv) {
             std::ofstream(out + "/encode.txt") << now() - m0 << "\n";
             return !ok;
         } else if (cmd == "bench") {
-            // One hard frame, three timed runs, and the error against a long exposure: speed that costs quality does not count.
-            float f = a.f("frame", 64);
+            // Three fixed frames (burst, settled table, close-up), each timed several times, and the error against a long
+            // exposure of the same frame: speed that costs quality does not count.
             std::string dir = std::string(GAB_ROOT) + "/bench";
             mkdirs(dir);
-            std::string rp = dir + "/reference.gbl";
             Settings b = o;
             b.w = 960;
             b.h = 540;
-            std::vector<float> img;
-            std::vector<uint16_t> px;
-            if (a.has("reference") || !exists(rp)) {
-                Settings q = b;
-                q.spp = int(a.f("refspp", 4096));
-                q.slices = 64;
-                q.seed = 99;
-                r.trace(*film, s, T(f), q);
-                r.resolve(q, false);
-                r.read(px);
-                save(rp, px, b.w, b.h);
-                printf("reference exposure: %d samples per pixel\n", q.spp);
+            b.spp = int(a.f("spp", 64));
+            b.slices = int(a.f("slices", 16));
+            std::vector<float> fs;
+            std::stringstream ss(a.s("frames", film->benchFrames));
+            for (std::string q; std::getline(ss, q, ',');) fs.push_back(strtof(q.c_str(), 0));
+            std::vector<uint16_t> px, ref;
+            double total = 0, rays = 0, mr = 0, md = 0;
+            std::string each;
+            for (float f : fs) {
+                char nm[64];
+                snprintf(nm, 64, "/reference_%04d.gbl", int(f));
+                std::string rp = dir + nm;
+                if (a.has("reference") || !exists(rp)) {
+                    Settings q = b;
+                    q.spp = int(a.f("refspp", 2048));
+                    q.slices = 64;
+                    q.seed = 99;
+                    r.trace(*film, s, T(f), q);
+                    r.resolve(q, false);
+                    r.read(px);
+                    save(rp, px, b.w, b.h);
+                }
+                std::vector<double> t;
+                Stats st;
+                for (int k = 0; k < int(a.f("runs", 3)); k++) {
+                    Settings q = b;
+                    q.seed = k + 1;
+                    st = r.trace(*film, s, T(f), q);
+                    t.push_back(st.trace);
+                }
+                std::sort(t.begin(), t.end());
+                int w, h;
+                load(rp, ref, w, h);
+                auto mse = [&](bool d2) {
+                    r.resolve(b, d2);
+                    r.read(px);
+                    double e = 0;
+                    for (size_t i = 0; i < px.size(); i += 4)
+                        for (int c = 0; c < 3; c++) {
+                            __fp16 x, y;
+                            memcpy(&x, &px[i + c], 2);
+                            memcpy(&y, &ref[i + c], 2);
+                            e += std::pow(double(tone(float(x)) - tone(float(y))), 2);
+                        }
+                    return e / (px.size() / 4 * 3);
+                };
+                double e0 = mse(false), e1 = mse(true);
+                mr += e0 / fs.size();
+                md += e1 / fs.size();
+                total += t[t.size() / 2];
+                rays += st.rays;
+                char q[96];
+                snprintf(q, 96, "%s%d: %.2f s, %.1f dB", each.empty() ? "" : " · ", int(f), t[t.size() / 2], -10 * std::log10(e1));
+                each += q;
             }
-            std::vector<double> t;
-            Stats st;
-            for (int k = 0; k < int(a.f("runs", 3)); k++) {
-                Settings q = b;
-                q.seed = k + 1;
-                st = r.trace(*film, s, T(f), q);
-                t.push_back(st.trace);
-            }
-            int w, h;
-            std::vector<uint16_t> ref;
-            load(rp, ref, w, h);
-            auto err = [&](bool d2) {
-                r.resolve(b, d2);
-                r.read(px);
-                double e = 0;
-                size_t n = 0;
-                for (size_t i = 0; i < px.size(); i += 4)
-                    for (int c = 0; c < 3; c++) {
-                        __fp16 x, y;
-                        memcpy(&x, &px[i + c], 2);
-                        memcpy(&y, &ref[i + c], 2);
-                        double q = tone(float(x) * 1.0f) - tone(float(y) * 1.0f);
-                        e += q * q;
-                        n++;
-                    }
-                return -10 * std::log10(e / n);
-            };
-            double raw = err(false), den = err(true);
-            std::sort(t.begin(), t.end());
-            double md = t[t.size() / 2];
-            char ln[512];
-            double mse = std::pow(10, -raw / 10);
-            snprintf(ln, 512, "| %s | %s | %d | %.3f | %.0f | %.2f | %.2f | %.2f | %.2f |",
-                [[NSDate date] descriptionWithLocale:nil].UTF8String ? [[[NSDate date] description] substringToIndex:16].UTF8String : "",
-                a.s("note", "-").c_str(), b.spp, md, st.rays / md * 1e-6, st.rays / (double(b.w) * b.h * b.spp), raw, den,
-                1e6 / (mse * md) * 1e-3);
+            char ln[640];
+            snprintf(ln, 640, "| %s | %.3f | %.0f | %.2f | %.2f | %.2f | %s |", a.s("note", "-").c_str(), total, rays / total * 1e-6,
+                rays / (double(b.w) * b.h * b.spp * fs.size()), -10 * std::log10(mr), -10 * std::log10(md), each.c_str());
             printf("%s\n", ln);
             if (a.has("log")) {
                 std::string lp = dir + "/log.md";
                 bool fresh = !exists(lp);
                 std::ofstream l(lp, std::ios::app);
                 if (fresh)
-                    l << "| time (UTC) | change | samples | seconds | Mrays/s | rays per sample | raw PSNR | denoised PSNR | efficiency "
-                         "|\n|---|---|---|---|---|---|---|---|---|\n";
+                    l << "| change | seconds for all frames | Mrays/s | rays per sample | raw PSNR | denoised PSNR | per frame |\n"
+                         "|---|---|---|---|---|---|---|\n";
                 l << ln << "\n";
             }
         } else {

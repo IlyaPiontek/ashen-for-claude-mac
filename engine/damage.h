@@ -13,8 +13,8 @@ struct Wounds {
     float x0, z0, sx, sz;
     std::vector<f4> px;
     float hardness = 34e6f;
-    int nicks = 0, strokes = 0;
-    float deepest = 0;
+    int nicks = 0, strokes = 0, ploughs = 0;
+    float deepest = 0, longest = 0;
     Wounds(float x0, float z0, float sx, float sz, float texel)
         : w(int(sx / texel)), h(int(sz / texel)), x0(x0), z0(z0), sx(sx), sz(sz), px(size_t(w) * h, simd_make_float4(0, 1e4f, 0, 0)) {}
     float mm() const { return sx / w * 1000; }
@@ -68,25 +68,52 @@ struct Wounds {
             });
         }
     }
+    // One plough mark: it bites, runs on the shard's own momentum, turns with its spin, chatters, and fades out.
+    void plough(f3 a, f3 way, float L, float turn, float depth, float tan_, float t, uint32_t seed) {
+        int n = std::clamp(int(L / .35e-3f), 3, 90);
+        f3 p = a;
+        float ang = std::atan2(way.z, way.x), ch = hash1(int(seed)) * 50;
+        for (int i = 0; i < n; i++) {
+            float u = (i + .5f) / n, bite = step01(0, .10f, u) * std::pow(1 - u, .55f),
+                  d = depth * bite * (1 + .45f * noise(V(u * L * 900, ch, 1)) + .25f * noise(V(u * L * 2600, ch, 5)));
+            f3 q = p + V(std::cos(ang), 0, std::sin(ang)) * (L / n);
+            if (d > .5e-6f) groove(p, q, d, std::min(d * tan_, .60e-3f), t, .70f + .3f * bite);
+            p = q;
+            ang += turn / n;
+        }
+    }
     // Reads the log. `gain` is the one artistic dial: how much deeper than measured hardness would allow.
     void carve(const std::vector<Touch> &log, const std::vector<Body> &b, float dz, float gain) {
+        f3 s = V(0, 0, dz);
         for (auto &k : log) {
             if (k.other != -1 || k.body < 0) continue;
-            float tan_ = b[k.body].edge[k.point], d = std::sqrt(2 * k.force / (hardness * PI * tan_ * tan_)) * gain;
-            d = std::min(d, .55e-3f);
-            if (d < .012e-3f) continue;
-            f3 s = V(0, 0, dz);
-            float half = std::min(d * tan_ * .8f, .75e-3f);
+            const Body &B = b[k.body];
+            float tan_ = B.edge[k.point], d = std::min(bite(k.force, tan_) * gain, .50e-3f);
             if (k.hit) {
+                if (d < .010e-3f) continue;
                 nicks++;
-                f3 v = V(.0004f, 0, .0001f);
-                groove(k.a + s - v * .3f, k.a + s + v * std::min(1.f, d / .2e-3f), d, half * 1.15f, k.t, .95f);
+                float half = std::min(d * tan_ * .8f, .65e-3f);
+                f3 v = V(.0003f, 0, .0001f);
+                groove(k.a + s - v * .3f, k.a + s + v * std::min(1.f, d / .2e-3f), d, half * 1.1f, k.t, .95f);
                 if (k.vn > .25f) powder(k.a + s, .0011f + .0012f * k.vn, sat(k.vn * .55f), k.t, uint32_t(nicks));
-            } else {
+                float L = run(k, B, d, tan_);
+                if (L > .5e-3f) {
+                    ploughs++;
+                    longest = std::max(longest, L);
+                    plough(k.a + s, k.side / k.vt, L, std::clamp(-B.w.y * L / k.vt, -.6f, .6f), d * .62f, tan_, k.t, uint32_t(ploughs));
+                }
+            } else if (d > .006e-3f) {
                 strokes++;
-                groove(k.a + s, k.b + s, d * .8f, half * .8f, k.t, .75f);
+                groove(k.a + s, k.b + s, d * .8f, std::min(d * tan_ * .7f, .5e-3f), k.t, .55f);
             }
         }
+    }
+    float bite(float F, float tan_) const { return std::sqrt(2 * F / (hardness * PI * tan_ * tan_)); }
+    // A shard that lands while it travels ploughs. Its sideways energy pays for the wood it moves, L = E / (H A): a light
+    // touch skates a long way, a hard one digs in and stops. It also cannot outrun its own contact, a few milliseconds long.
+    float run(const Touch &k, const Body &b, float d, float tan_) const {
+        float E = .3f / b.im * k.vt * k.vt, A = sq_(d * .62f) * tan_;
+        return std::min({E / (hardness * A), k.vt * .009f, .028f});
     }
     Damage pack() const {
         Damage o;

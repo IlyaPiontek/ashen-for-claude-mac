@@ -9,11 +9,11 @@
 namespace gab {
 struct Touch {
     float t;
-    f3 a, b;
+    f3 a, b, side;  // a to b is the path of the contact point, side the sideways velocity it arrived with
     float force, vn, vt;
-    int body, point, other;
+    int body, point, other;  // other: -1 ground, -2 kinematic, else a body
     bool hit;
-};  // a to b is the path of the contact point; other: -1 ground, -2 kinematic, else a body
+};
 
 struct Body {
     f3 x = {0, 0, 0}, v = {0, 0, 0}, w = {0, 0, 0};
@@ -29,8 +29,8 @@ struct Body {
     float still = 0;
     int tag = 0;
     bool touched = false;
-    f3 xp, vp, wp;
-    quat qp;
+    f3 xp = {0, 0, 0}, vp = {0, 0, 0}, wp = {0, 0, 0};
+    quat qp = simd_quaternion(0.f, 0.f, 0.f, 1.f);
     struct On {
         float t = -1;
         f3 p;
@@ -41,7 +41,8 @@ struct Body {
         im = 1 / (m.m * scale * scale * scale);
         float k = std::pow(scale, 5.f);
         I = simd_mul(k, m.I);
-        iI = simd_inverse(I);
+        float u = (I.columns[0].x + I.columns[1].y + I.columns[2].z) / 3;  // a flake's inertia is ~1e-14: its determinant would underflow
+        iI = simd_mul(1 / u, simd_inverse(simd_mul(1 / u, I)));
     }
     void points(const std::vector<f3> &p, uint32_t seed, float scale = 1) {
         Rng r(seed);
@@ -79,6 +80,11 @@ struct Rail {
     m4 now, inv, prev;
 };
 
+inline f3 spin(quat to, quat from, float dt) {
+    quat d = simd_mul(to, simd_inverse(from));
+    return d.vector.xyz * ((d.vector.w < 0 ? -2.f : 2.f) / dt);
+}
+
 struct World {
     std::vector<Body> b;
     std::vector<Rail> rails;
@@ -103,7 +109,7 @@ struct World {
         f3 ra, rb, n;
         float ln, vn;
         int pt;
-        f3 p;
+        f3 p, side;
     };
     std::vector<C> cs;
     std::vector<std::pair<int, int>> pairs;
@@ -111,7 +117,7 @@ struct World {
     int tick = 0;
 
     float weight(const Body &k, f3 r, f3 n) const {
-        if (!k.free) return 0;
+        if (!k.free || k.asleep) return 0;
         f3 c = cross(r, n);
         return k.im + dot(c, k.iIw(c));
     }
@@ -119,16 +125,20 @@ struct World {
         f3 ov) {  // push apart, then hold sideways as far as friction allows
         Body &A = b[a];
         Body *B = o >= 0 ? &b[o] : nullptr;
-        float wa = weight(A, ra, n), wb = B ? weight(*B, rb, n) : 0;
-        if (wa + wb <= 0) return;
         f3 p = A.x + ra;
         f3 va = A.vp + cross(A.wp, ra), vb = B ? B->vp + cross(B->wp, rb) : ov;
         float vn = dot(va - vb, n);
-        depth = std::min(depth, (std::max(0.f, -vn) + (o == round || o == -1 ? 3 * PUSH : PUSH)) * h);
+        if (vn < -.05f) {  // a knock wakes a sleeping piece; anything gentler finds it as solid as the table
+            wake(A);
+            if (B) wake(*B);
+        }
+        float wa = weight(A, ra, n), wb = B ? weight(*B, rb, n) : 0;
+        if (wa + wb <= 0) return;
+        depth = std::min(depth, (std::max(0.f, -vn) + PUSH) * h);
         float l = depth / (wa + wb);
-        A.push(ra, n * l);
-        if (B && B->free)
-            B->push(rb, -n * l);  // depth is limited: a contact may stop what is coming in and ease an overlap apart, never fire it out
+        // depth is limited: a contact may stop what is coming in and ease an overlap apart, never fire it out
+        if (wa > 0) A.push(ra, n * l);
+        if (wb > 0) B->push(rb, -n * l);
         f3 a0 = A.xp + simd_act(A.qp, A.inv(ra)), d = (A.x + ra) - a0;
         if (B) {
             f3 b0 = B->xp + simd_act(B->qp, B->inv(rb));
@@ -140,14 +150,27 @@ struct World {
             f3 tn = d / dl;
             float wt = weight(A, ra, tn) + (B ? weight(*B, rb, tn) : 0), lt = dl / wt;
             if (lt < mu * 1.25f * l) {
-                A.push(ra, tn * -lt);
-                if (B && B->free) B->push(rb, tn * lt);
+                if (wa > 0) A.push(ra, tn * -lt);
+                if (wb > 0) B->push(rb, tn * lt);
             }
         }
-        cs.push_back({a, o, ra, B ? rb : ov, n, l, vn, pt, p});
-        if (B && B->asleep && l / h > 2e-6f) {
-            B->asleep = false;
-            B->still = 0;
+        cs.push_back({a, o, ra, B ? rb : ov, n, l, vn, pt, p, (va - vb) - n * vn});
+    }
+    static void wake(Body &k) {
+        k.asleep = false;
+        k.still = 0;
+    }
+    void touchRound(int i) {
+        Body &k = b[i], &E = b[round];
+        f3 dv = k.x - E.x;
+        float rr = k.rad + reach;
+        if (simd_length_squared(dv) >= rr * rr) return;
+        for (size_t j = 0; j < k.pts.size(); j++) {
+            f3 r = k.rotv(k.pts[j]), p = k.x + r, q = E.inv(p - E.x);
+            float d = roundSd(q);
+            if (d >= 0 || d < -5e-3f) continue;
+            wake(k);
+            contact(i, round, r, p - E.x, E.rotv(roundGrad(q)), -d, .22f, int(j), V(0));
         }
     }
     void note(const C &c) {  // one line in the log
@@ -157,13 +180,13 @@ struct World {
         Body::On &o = A.on[c.pt];
         f3 u = A.at(c.ra), tv = u - c.n * dot(u, c.n);
         if (t - o.t > 4 * h) {
-            log.push_back({t, c.p, c.p, F, -c.vn, len(tv), c.a, c.pt, c.o, true});
+            log.push_back({t, c.p, c.p, c.side, F, -c.vn, len(c.side), c.a, c.pt, c.o, true});
             o.p = c.p;
             o.F = F;
         } else {
             o.F = std::max(o.F, F);
             if (len(c.p - o.p) > .10e-3f) {
-                log.push_back({t, o.p, c.p, o.F, 0, len(tv), c.a, c.pt, c.o, false});
+                log.push_back({t, o.p, c.p, tv, o.F, 0, len(tv), c.a, c.pt, c.o, false});
                 o.p = c.p;
                 o.F = F;
             }
@@ -181,20 +204,21 @@ struct World {
         }
         for (auto &k : b) {
             if (!k.free) {
-                if (t < k.release) {
+                if (t < k.release) {  // still carried: it moves, so whatever touches it has to feel that speed
                     m4 m = k.carry(t);
-                    k.x = m.columns[3].xyz;
-                    k.q = simd_quaternion(m);
                     k.xp = k.x;
                     k.qp = k.q;
+                    k.x = m.columns[3].xyz;
+                    k.q = simd_quaternion(m);
+                    k.v = k.vp = (k.x - k.xp) / h;
+                    k.w = k.wp = spin(k.q, k.qp, h);
                     continue;
                 }
                 m4 m = k.carry(t), n = k.carry(t - 1e-4f);
                 k.x = m.columns[3].xyz;
                 k.q = simd_quaternion(m);
                 k.v = (k.x - n.columns[3].xyz) / 1e-4f;
-                quat dq = simd_mul(k.q, simd_inverse(simd_quaternion(n)));
-                k.w = dq.vector.xyz * 2 / 1e-4f * (dq.vector.w < 0 ? -1.f : 1.f);
+                k.w = spin(k.q, simd_quaternion(n), 1e-4f);
                 k.free = true;
                 if (k.onRelease) k.onRelease(k, t);
             }
@@ -211,6 +235,8 @@ struct World {
             k.v.y -= g * h;
             if (k.drag > 0) k.v *= 1 - std::min(.5f, k.drag * len(k.v) * h);
             k.x += k.v * h;
+            float wl = len(k.w), top = .25f / h;  // the gyroscopic term is explicit: beyond a quarter radian a step it would run away
+            if (wl > top) k.w *= top / wl;
             k.w += k.iIw(-cross(k.w, k.Iw(k.w))) * h;
             k.q = simd_normalize(simd_add(k.q, simd_mul(.5f * h, simd_mul(simd_quaternion(k.w.x, k.w.y, k.w.z, 0.f), k.q))));
         }
@@ -218,7 +244,11 @@ struct World {
         const f3 up = V(0, 1, 0);
         for (size_t i = 0; i < b.size(); i++) {
             Body &k = b[i];
-            if (!k.free || k.asleep) continue;
+            if (!k.free) continue;
+            if (k.asleep) {  // a sleeping piece still has to notice the egg rolling into it
+                if (round >= 0 && int(i) != round && !b[round].asleep) touchRound(int(i));
+                continue;
+            }
             if (int(i) == round) {
                 f3 s = roundSupport(k.inv(-up)), r = k.rotv(s), p = k.x + r;
                 float q = std::hypot(p.x, p.z), y = pit(q), e = 1e-5f, sl = (pit(q + e) - pit(std::max(0.f, q - e))) / (2 * e);
@@ -245,17 +275,7 @@ struct World {
                     }
                 }
             }
-            if (round >= 0 && int(i) != round) {
-                Body &E = b[round];
-                f3 dv = k.x - E.x;
-                float rr = k.rad + reach;
-                if (simd_length_squared(dv) < rr * rr)
-                    for (size_t j = 0; j < k.pts.size(); j++) {
-                        f3 r = k.rotv(k.pts[j]), p = k.x + r, q = E.inv(p - E.x);
-                        float d = roundSd(q);
-                        if (d < 0 && d > -5e-3f) contact(int(i), round, r, p - E.x, E.rotv(roundGrad(q)), -d, .22f, int(j), V(0));
-                    }
-            }
+            if (round >= 0 && int(i) != round) touchRound(int(i));
         }
         if (tick % 8 == 1) {
             pairs.clear();
@@ -297,8 +317,7 @@ struct World {
         for (auto &k : b) {
             if (!k.free || k.asleep) continue;
             k.v = (k.x - k.xp) / h;
-            quat dq = simd_mul(k.q, simd_inverse(k.qp));
-            k.w = dq.vector.xyz * (dq.vector.w < 0 ? -2.f : 2.f) / h;
+            k.w = spin(k.q, k.qp, h);
             k.touched = false;
         }
         for (auto &c : cs) {  // sliding friction and bounce
@@ -313,9 +332,10 @@ struct World {
                 if (l < 1e-12f) return;
                 f3 n = dv / l;
                 float w = weight(A, c.ra, n) + (B ? weight(*B, c.rb, n) : 0);
+                if (w <= 0) return;
                 f3 p = dv / w;
-                A.kick(c.ra, p);
-                if (B && B->free) B->kick(c.rb, -p);
+                if (A.free && !A.asleep) A.kick(c.ra, p);
+                if (B && B->free && !B->asleep) B->kick(c.rb, -p);
             };
             if (tl > 1e-7f) {
                 float w = weight(A, c.ra, vt / tl) + (B ? weight(*B, c.rb, vt / tl) : 0);
@@ -376,7 +396,12 @@ struct World {
         int n = int(T / h);
         for (int i = 1; i <= n; i++) {
             step();
-            if (i % every == 0) snap();
+            if (i % every == 0) {
+                snap();
+                bool done = true;
+                for (auto &k : b) done = done && k.free && k.asleep;
+                if (done) break;  // nothing moves any more, and nothing is left to let go
+            }
         }
     }
     m4 poseAt(int i, float s) const {

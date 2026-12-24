@@ -139,7 +139,7 @@ std::vector<Part> breakHead(const Mats &m, int target, uint32_t seed) {
         float s = clawPar(q), a = std::atan2(q.z, q.x) / DEG;
         if (q.x > 13.5f && std::fabs(q.y) < 18) F.group[i] = 0;
         else if (q.y > 15 && s > .16f && q.z > -.5f) F.group[i] = 1;
-        else if (q.y > -61.5f && q.y < -49.5f && (a > -120 && a < 118)) F.group[i] = 2;
+        else if (q.y > -61.5f && q.y < -49.5f && (a > 48 || a < -62)) F.group[i] = 2;
         else F.group[i] = n++;
     }
     F.groups = n;

@@ -1,4 +1,4 @@
 build/
 out/
-bench/reference.gbl
+bench/*.gbl
 .DS_Store

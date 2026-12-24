@@ -191,29 +191,40 @@ inline Pt pointAt(thread const Isect &h, float3 ro, float3 rd, const device GIns
     return s;
 }
 // Marks the physics left behind. r: height in mm, g: film-independent time of the contact, b: fresh wood laid bare, a: porcelain powder.
-inline void wounds(thread Surf &s, texture2d<float> D, constant GFrame &F, float3 q) {
+inline void wounds(thread Surf &s, texture2d<float> wide, texture2d<float> fine, constant GFrame &F, float3 q) {
     constexpr sampler sm(coord::normalized, filter::linear, address::clamp_to_edge);
-    float2 uv = (q.xz - F.dmg.xy) * F.dmg.zw;
-    if (any(uv <= 0.f) || any(uv >= 1.f)) return;
-    float4 d = D.sample(sm, uv, level(0));
+    float2 uw = (q.xz - F.dmg[0].xy) * F.dmg[0].zw, uf = (q.xz - F.dmg[1].xy) * F.dmg[1].zw;
+    bool near = all(uf > .004f) && all(uf < .996f);
+    if (!near && (any(uw <= 0.f) || any(uw >= 1.f))) return;
+    float2 uv = near ? uf : uw,
+           e = 1.f / (near ? float2(fine.get_width(), fine.get_height()) : float2(wide.get_width(), wide.get_height()));
+    float4 d = near ? fine.sample(sm, uv, level(0)) : wide.sample(sm, uv, level(0));
     if (d.g > F.time.y || (abs(d.r) + d.b + d.a) < 1e-4f) return;
-    float2 e = 1.f / float2(D.get_width(), D.get_height());
-    float hx = D.sample(sm, uv + float2(e.x, 0), level(0)).r - D.sample(sm, uv - float2(e.x, 0), level(0)).r,
-          hz = D.sample(sm, uv + float2(0, e.y), level(0)).r - D.sample(sm, uv - float2(0, e.y), level(0)).r;
-    float2 mm = 2.f * e / (F.dmg.zw * .001f);
+    float hx, hz;
+    if (near) {
+        hx = fine.sample(sm, uv + float2(e.x, 0), level(0)).r - fine.sample(sm, uv - float2(e.x, 0), level(0)).r;
+        hz = fine.sample(sm, uv + float2(0, e.y), level(0)).r - fine.sample(sm, uv - float2(0, e.y), level(0)).r;
+    } else {
+        hx = wide.sample(sm, uv + float2(e.x, 0), level(0)).r - wide.sample(sm, uv - float2(e.x, 0), level(0)).r;
+        hz = wide.sample(sm, uv + float2(0, e.y), level(0)).r - wide.sample(sm, uv - float2(0, e.y), level(0)).r;
+    }
+    float2 mm = 2.f * e / ((near ? F.dmg[1].zw : F.dmg[0].zw) * .001f);
     s.g += float3(hx / mm.x, 0, hz / mm.y);
-    float3 fresh = float3(.50f, .335f, .185f) * (.85f + .5f * ns(q * float3(120.f, 900.f, 2600.f)));
-    s.base = mix(s.base, fresh, saturate(d.b));
-    s.base *= 1.f - .55f * saturate(-d.r * 1.6f) * (1.f - .6f * saturate(d.b));
-    s.rough = mix(s.rough, .82f, saturate(d.b));
-    s.coat *= 1.f - saturate(d.b);
+    // varnish breaks white, bare oak is paler and dull, crushed fibre is darker the deeper it lies
+    float bare = saturate(d.b), fib = ns(q * float3(120.f, 900.f, 2600.f));
+    float3 fresh = float3(.60f, .425f, .25f) * (.88f + .5f * fib);
+    s.base = mix(s.base, fresh, bare);
+    s.base *= 1.f - .55f * saturate(-d.r * 1.6f) * (1.f - .6f * bare);
+    s.rough = mix(s.rough, .82f, bare);
+    s.coat *= 1.f - bare;
     s.base = mix(s.base, float3(.76f, .75f, .73f), saturate(d.a) * .8f);
 }
 
 kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buffer(0)]],
     instance_acceleration_structure tlas [[buffer(1)]], const device GInst *insts [[buffer(2)]], constant GMat *mats [[buffer(3)]],
     constant GLight *lights [[buffer(4)]], device float4 *acc [[buffer(5)]], device float4 *sqr [[buffer(6)]],
-    device float4 *alb [[buffer(7)]], device float4 *nrm [[buffer(8)]], texture2d<float> dmg [[texture(0)]]) {
+    device float4 *alb [[buffer(7)]], device float4 *nrm [[buffer(8)]], texture2d<float> dmgW [[texture(0)]],
+    texture2d<float> dmgF [[texture(1)]]) {
     uint W = F.size.x, H = F.size.y, id = px.y * W + px.x, half_ = F.ctl.w & 1u, nl = F.ctl.y;
     Tracer it;
     it.assume_geometry_type(geometry_type::triangle);
@@ -320,8 +331,8 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
             Pt P = pointAt(h, ro, rd, insts);
             constant GMat &m = mats[P.mat];
             Surf S;
-            shade(S, m, P.q, P.no, P.a, P.I->param, P.I->info.x, fine);
-            if (m.tex.z & 4u) wounds(S, dmg, F, P.q);
+            shade(S, m, P.q * P.I->org.w + P.I->org.xyz, P.no, P.a, P.I->param, P.I->info.x, fine);
+            if (m.tex.z & 4u) wounds(S, dmgW, dmgF, F, P.q);
             float3 no = P.no;
             no = normalize(no - (S.g - no * dot(S.g, no)));
             float3 n = normalize(xfV(P.I->o2w, no)), ng = P.ng;

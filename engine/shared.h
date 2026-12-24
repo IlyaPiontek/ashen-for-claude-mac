@@ -23,6 +23,7 @@ struct GInst {
     float4 o2w[3];  // rows, object to world (rigid, uniform scale)
     float4 w2o[3];
     float4 param;  // film-defined, e.g. crack progress
+    float4 org;    // where this piece sat in the whole: added to object space before texturing, w scales first
     uint4 info;    // x: seed  y: flags
 };
 
@@ -58,7 +59,7 @@ struct GFrame {
     uint4 size;     // width, height, samples in this pass, first sample index
     uint4 ctl;      // bounces, light count, seed, flags
     float4 clampv;  // indirect clamp, minimum roughness after a diffuse bounce, -, -
-    float4 dmg;     // damage map: object-space x and z of its corner, 1/width, 1/depth, in metres
+    float4 dmg[2];  // damage maps: object-space x and z of the corner, 1/width, 1/depth, in metres
 };
 
 struct GPost {

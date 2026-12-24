@@ -11,7 +11,7 @@ enum { SOLID = 1, GLASS = 2, SKIN = 4, DUST = 8 };
 struct Inst {
     int mesh = 0;
     m4 xf = ident();
-    f4 param = simd_make_float4(0, 0, 0, 0);
+    f4 param = simd_make_float4(0, 0, 0, 0), org = simd_make_float4(0, 0, 0, 1);  // org: where a broken piece sat in the whole
     uint32_t seed = 0, mask = SOLID;
 };
 
@@ -27,7 +27,7 @@ struct Scene {
     std::vector<GMat> mat;
     std::vector<GLight> light;
     std::vector<Inst> inst;
-    Damage damage;
+    Damage damage[2];  // the whole surface, and a finer patch where the lens gets close
     f4 env[3] = {}, fog = {}, fogTint = {1, 1, 1, 1};
     float simTime = 0;
     int add(Mesh &&m) {
@@ -55,7 +55,7 @@ struct Camera {
 
 class Film {
 public:
-    std::string name = "film", title = "Film";
+    std::string name = "film", title = "Film", benchFrames = "0";  // benchFrames: the frames `bench` times
     int frames = 1;
     float fps = 24, shutter = .5f;
     virtual ~Film() {}
@@ -65,6 +65,7 @@ public:
     virtual GPost look(float t) = 0;
     virtual std::vector<float> sound(int) { return {}; }  // interleaved stereo
     virtual int check() { return 0; }                     // number of failed checks
+    virtual int cast(int) { return 0; }                   // play the scene many times, report the best take
     virtual std::string facts() { return ""; }            // extra key: value lines for the report
 };
 Film *makeFilm();  // every film source provides this

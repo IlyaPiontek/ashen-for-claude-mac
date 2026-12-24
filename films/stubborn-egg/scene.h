@@ -6,8 +6,8 @@
 // One swing, followed through: speed and mass give energy, energy and hardness give the dent, and the tiny
 // distance between the blow and the egg's crown gives the push that makes it roll.
 struct Blow {
-    float speed = 0, energy = 0, dent = 0, radius = 0, force = 0, roll = 0, off = .62f * MM;
-    static constexpr float OAK = 34e6f, HAND = .24f, INTO_WOOD = .27f, EGG = .058f;
+    float speed = 0, energy = 0, dent = 0, radius = 0, force = 0, roll = 0, off = .70f * MM;
+    static constexpr float OAK = 34e6f, HAND = .24f, INTO_WOOD = .40f, EGG = .058f;
     void solve(float head, float v, float eggWidth) {
         speed = v;
         float m = head + HAND;
