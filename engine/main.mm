@@ -148,7 +148,8 @@ int main(int argc, char **argv) {
         o.w = int(1920 * sc) & ~1;
         o.h = int(1080 * sc) & ~1;
         bool dn = a.f("denoise", 1) > 0;
-        const int reach = dn ? std::clamp(int(a.f("steady", cmd == "render" ? 4 : 0)), 0, 4) : 0;  // neighbours lending samples, each side
+        const int reach =
+            dn ? std::clamp(int(a.f("steady", cmd == "render" ? 6 : 0)), 0, (HOLD - 1) / 2) : 0;  // neighbours lending samples, each side
         o.adapt = a.f("adapt", 1) > 0;
         o.target = a.f("target", 0);
         o.step = a.f("step", 3);
@@ -229,13 +230,13 @@ int main(int argc, char **argv) {
                         if (g == int(f)) continue;
                         o.seed = uint32_t(g) + 1;
                         r.trace(*film, s, T(g), o);
-                        r.hold(g, film->camera(T(g)), o);
+                        r.hold(g, *film, s, T(g), o);
                     }
                 o.seed = uint32_t(f) + 1;
                 Stats st = r.trace(*film, s, T(f), o);
                 double p0 = now();
                 if (reach) {
-                    r.hold(int(f), film->camera(T(f)), o);
+                    r.hold(int(f), *film, s, T(f), o);
                     r.steady(int(f), reach);
                 } else r.resolve(o, dn);
                 GPost L = film->look(T(f));
@@ -274,7 +275,7 @@ int main(int argc, char **argv) {
                     o.seed = uint32_t(k) + 1;  // new random numbers every frame, or the neighbours would have nothing to add
                     double t = now();
                     Stats st = r.trace(*film, s, T(k), o);
-                    if (reach) r.hold(k, o.look ? o.view : film->camera(T(k)), o);
+                    if (reach) r.hold(k, *film, s, T(k), o);
                     traced++;
                     rays += st.rays;
                     peak = std::max(peak, st.tris);
@@ -354,7 +355,7 @@ int main(int argc, char **argv) {
             std::stringstream ss(a.s("frames", film->benchFrames));
             for (std::string q; std::getline(ss, q, ',');) fs.push_back(strtof(q.c_str(), 0));
             std::vector<uint16_t> px, ref, ref2;
-            double total = 0, rays = 0, mr = 0, md = 0, ms = 0, mb1 = 0, mb2 = 0, warm = 0;
+            double total = 0, rays = 0, mr = 0, md = 0, ms = 0, mb1 = 0, mb2 = 0, warm = 0, lab = 0;
             const double YARD = a.f("yard", .0313f);  // what the yardstick takes on this Mac when it is cold
             std::string each;
             for (float f : fs) {
@@ -414,7 +415,11 @@ int main(int argc, char **argv) {
                     blotch = blotch * Q * Q / (px.size() / 4 * 3);
                     return e / (px.size() / 4 * 3);
                 };
-                const double e0 = mse(0), e1 = mse(1), b1 = blotch;
+                const double e0 = mse(0);
+                double y = r.yardstick();
+                r.lab();
+                const double e1 = mse(1), b1 = blotch;
+                double tidy = r.lab() * YARD / y;
                 double e2 = 0;
                 mb1 += b1 / fs.size();
                 if (reach) {  // the same frame again, now with the help of its neighbours
@@ -422,18 +427,23 @@ int main(int argc, char **argv) {
                         Settings q = b;
                         q.seed = 100 + g;
                         r.trace(*film, s, T(g), q);
-                        r.hold(g, film->camera(T(g)), b);
+                        r.hold(g, *film, s, T(g), b);
                     }
                     std::stringstream tries(a.s("try", ""));  // other ways to weigh and to smooth, on the same samples
                     for (std::string q; std::getline(tries, q, ';');) {
                         r.tune(q);
-                        for (int n : {reach / 2, reach}) {
+                        for (int n = 2; n <= reach; n += 2) {
                             r.steady(int(f), n);
                             printf("frame %d · %s · reach %d: %.2f dB\n", int(f), q.c_str(), n, -10 * std::log10(mse(2)));
                         }
                         r.tune("");
                     }
+                    y = r.yardstick();
+                    r.lab();
+                    const int again = std::min(film->frames - 1, int(f) + reach);  // its samples are still there: hold it twice, to time it
+                    r.hold(again, *film, s, T(again), b);
                     r.steady(int(f), reach);
+                    tidy = r.lab() * YARD / y;
                     e2 = mse(2);
                     mb2 += blotch / fs.size();
                     ms += e2 / fs.size();
@@ -495,6 +505,7 @@ int main(int argc, char **argv) {
                 mr += e0 / fs.size();
                 md += e1 / fs.size();
                 total += t[t.size() / 2];
+                lab += tidy;
                 rays += st.rays;
                 char q[96];
                 snprintf(q, 96, "%s%d: %.2f s, %.1f dB", each.empty() ? "" : " · ", int(f), t[t.size() / 2], -10 * std::log10(e1));
@@ -505,7 +516,7 @@ int main(int argc, char **argv) {
             snprintf(ln, 640, "| %s | %.3f | %.0f | %.2f | %.2f | %.2f | %s |", a.s("note", "-").c_str(), total, rays / total * 1e-6,
                 rays / (double(b.w) * b.h * b.spp * fs.size()), -10 * std::log10(mr), -10 * std::log10(md), each.c_str());
             printf("%s\n(clock during the test: %.0f%% of full)\n", ln, 100 / warm);
-            printf("stains: %.2f dB\n", -10 * std::log10(mb1));
+            printf("lab: %.3f s\nstains: %.2f dB\n", lab, -10 * std::log10(mb1));
             if (reach)
                 printf("with %d neighbours on each side: %.2f dB, stains %.2f dB\n", reach, -10 * std::log10(ms), -10 * std::log10(mb2));
             if (a.has("as")) {  // one side of the comparison on the stats card: name, seconds a frame, error, samples
@@ -515,8 +526,8 @@ int main(int argc, char **argv) {
                 for (std::string q; std::getline(v, q);)
                     if (q.rfind(me + " ", 0) != 0) keep += q + "\n";
                 v.close();
-                std::ofstream(vp) << keep << me << " " << total / fs.size() << " " << -10 * std::log10(reach ? ms : md) << " " << b.spp
-                                  << "\n";
+                std::ofstream(vp) << keep << me << " " << (total + lab) / fs.size() << " " << -10 * std::log10(reach ? ms : md) << " "
+                                  << b.spp << "\n";
             }
             if (a.has("log")) {
                 std::string lp = dir + "/log.md";

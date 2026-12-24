@@ -9,7 +9,9 @@ The code in this repo was written for it. The ideas have authors.
 - Rough diffuse: Oren and Nayar 1994, in the form of Fujii
 - Light inside the eggshell: Burley's normalised diffusion, Christensen and Burley 2015
 - Haze: single scattering with the phase function of Henyey and Greenstein 1941
-- Random numbers: Sobol with Owen scrambling by hashing, Burley 2020, with Vegdahl's hash; PCG from Jarzynski and Olano 2020
+- Random numbers: Sobol with Joe and Kuo's direction numbers, Owen scrambling by hashing after Burley 2020, with Vegdahl's hash;
+  PCG from Jarzynski and Olano 2020; an integer hash found by Wellons' hash prospector
+- Noise in the materials: Perlin's gradient noise with its exact slope, after Quilez
 - Basis from a normal: Duff et al. 2017
 
 **Fewer samples for the same picture**
@@ -20,7 +22,7 @@ The code in this repo was written for it. The ideas have authors.
 **Matter**
 - Rigid bodies in small steps: Müller et al. 2020, "Detailed Rigid Body Simulation with Extended Position Based Dynamics"
 - Sharp surfaces from distance fields: surface nets, Gibson 1998
-- The egg: Narushin, Romanov and Griffin 2021, "Egg and math"
+- The egg: Hügelschäffer's curve, as given by Narushin, Romanov and Griffin 2021, "Egg and math"
 - Dents and grooves from hardness: classical indentation theory, Tabor 1951
 
 **Engine**

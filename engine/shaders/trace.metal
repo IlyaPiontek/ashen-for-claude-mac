@@ -269,8 +269,8 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
     instance_acceleration_structure tlas [[buffer(1)]], const device GInst *insts [[buffer(2)]], constant GMat *mats [[buffer(3)]],
     constant GLight *lights [[buffer(4)]], device float4 *acc [[buffer(5)]], device float4 *sqr [[buffer(6)]],
     device float4 *alb [[buffer(7)]], device float4 *nrm [[buffer(8)]], const device float *plan [[buffer(9)]],
-    device float *met [[buffer(10)]], Marks marks [[texture(0)]], Maps mapA [[texture(4)]], Maps mapB [[texture(12)]],
-    Noise N [[texture(20)]]) {
+    device float *met [[buffer(10)]], device ushort *who [[buffer(11)]], Marks marks [[texture(0)]], Maps mapA [[texture(4)]],
+    Maps mapB [[texture(12)]], Noise N [[texture(20)]]) {
     uint W = F.size.x, H = F.size.y, id = px.y * W + px.x, half_ = F.ctl.w & 1u, nl = F.ctl.y;
     Tracer it;
     it.assume_geometry_type(geometry_type::triangle);
@@ -279,7 +279,7 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
     sh.accept_any_intersection(true);
     float3 sum = 0, sum2 = 0, aAlb = 0, aN = 0;
     float aZ = 0, rays = 0, seen = 0;
-    uint ns = F.size.z, i0 = F.size.w;
+    uint ns = F.size.z, i0 = F.size.w, face = 0, votes = 0;
     if (F.plan.x) {  // after the pilot slices, every tile gets the number of samples its noise asks for
         float q = plan[px.y / TILE * F.plan.w + px.x / TILE];
         uint a = uint(float(F.plan.y) * q);
@@ -405,6 +405,8 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
             if (first && !(m.tex.z & 1u)) {
                 first = false;
                 seen += 1.f;
+                if (votes == 0u) face = P.I->info.y;  // whose pixel is this? The majority decides
+                votes = face == P.I->info.y ? votes + 1u : votes - 1u;
                 aAlb += mix(S.base, float3(.5f), .35f * S.metal);
                 aN += n;
                 aZ += far * axis;
@@ -533,6 +535,7 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
         sum += L;
         sum2 += L * L;
     }
+    if (F.ctl.w & 2u) who[id] = ushort(face);  // asked once, in the middle of the exposure
     // Every slice of the shutter counts the same, however many samples it was given.
     float r = 1.f / float(ns);
     acc[id + half_ * W * H] += float4(sum * r, 1);

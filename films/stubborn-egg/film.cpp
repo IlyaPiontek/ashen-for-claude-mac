@@ -173,13 +173,17 @@ public:
         s.put(iKit, move(V(0, -SINK, 0)));
         s.put(iGlass, move(V(0, -SINK, 0)), GLASS);
         s.put(iEgg, W.poseAt(0, st), SKIN);
+        s.inst.back().id = 1;
         m4 H = hammerPose(f);
         s.put(iHandle, H);
+        s.inst.back().id = 2;
+        const uint32_t PART = 3, SPLINTER = PART + uint32_t(S.parts.size()), SMALL = SPLINTER + 1;
         float reach = st < 0 ? 0 : st * 17.f / MM + (st > .012f ? 1e3f : 0), open = step01(.0035f, .0075f, st);
         for (size_t i = 0; i < S.parts.size(); i++) {
             int b = K->partBody[i];
             f3 c = S.parts[i].mass.c;
             s.put(partMesh[i], b < 0 || st <= W.b[b].release ? H * move(c) : W.poseAt(b, st));
+            s.inst.back().id = PART + uint32_t(i);
             s.inst.back().org = simd_make_float4(c, 1);  // the forging marks run on across every crack
             s.inst.back().param = simd_make_float4(reach, b == K->claw && st < W.b[b].release ? .55f : open, 0, 0);
         }
@@ -187,6 +191,7 @@ public:
         for (auto &k : K->small)
             if (st > W.b[k.body].release) {
                 s.put(k.mesh >= 0 ? chipMesh_[k.mesh] : crumbMesh[-k.mesh - 1], W.poseAt(k.body, st) * scale(k.scale));
+                s.inst.back().id = SMALL + uint32_t(&k - K->small.data());
                 s.inst.back().org = simd_make_float4(hash1(k.body) * .3f, hash1(k.body + 31) * .3f, 0, k.scale);
             }
         for (size_t i = 0; i < K->grains.size(); i++) {
@@ -197,6 +202,7 @@ public:
             s.inst.back().org.w = g.size;
         }
         s.put(iSpl, splinterPose(st));
+        s.inst.back().id = SPLINTER;
     }
     // The splinter wants to stand up; the egg lies on it. It rises exactly as fast as the egg gets out of its way.
     m4 splinterPose(float st) {

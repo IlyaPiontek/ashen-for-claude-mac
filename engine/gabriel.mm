@@ -67,7 +67,6 @@ static uint32_t pack10(f3 a) {
     return q(a.x) | q(a.y) << 10 | q(a.z) << 20;
 }
 
-enum { HOLD = 9 };  // frames kept for each other, four on either side
 struct Renderer::Impl {
     id<MTLDevice> dev;
     id<MTLCommandQueue> q;
@@ -81,17 +80,18 @@ struct Renderer::Impl {
     size_t nMat = 0, tris = 0;
     std::vector<size_t> meshTris;
     std::vector<f3> box;  // around each mesh, two corners
-    double loadT = 0;
+    double loadT = 0, lab = 0;
     std::vector<id<MTLAccelerationStructure>> tlas;
     std::vector<id<MTLBuffer>> tScratch, tInst, tData;
     size_t tCap = 0;
     int w = 0, h = 0;
-    id<MTLBuffer> acc, sqr, alb, nrm, met;
+    id<MTLBuffer> acc, sqr, alb, nrm, met, who;
     id<MTLTexture> A, B, V, F1, F2, HDR, OUT;
     std::vector<id<MTLTexture>> pyr, pyu;
     struct Held {  // a frame that can lend its samples: both halves, their spread, two feature maps, a cleaned look
         id<MTLTexture> t[6];
         GView cam;
+        std::vector<m4> pose;  // where every numbered thing was
         int at = -1;
     } held[HOLD];
     // Trust in a neighbour: how fast it falls, what counts as noise, what interpolation alone may cost.
@@ -180,6 +180,7 @@ struct Renderer::Impl {
         [e setBuffer:alb offset:0 atIndex:7];
         [e setBuffer:nrm offset:0 atIndex:8];
         [e setBuffer:met offset:0 atIndex:9];
+        [e setBuffer:who offset:0 atIndex:10];
         for (int k = 0; k < 5; k++) [e setTexture:t[k] atIndex:k];
         [e setTexture:HDR atIndex:5];
         run(e, pResolve, w, h);
@@ -205,6 +206,7 @@ struct Renderer::Impl {
         alb = b(n);
         nrm = b(n);
         met = [dev newBufferWithLength:n / 4 options:MTLResourceStorageModeShared];  // share of samples that met a surface
+        who = [dev newBufferWithLength:n / 8 options:MTLResourceStorageModeShared];  // the number of the thing in each pixel
         const auto hf = MTLPixelFormatRGBA16Float;
         A = tex(W, H, hf);
         B = tex(W, H, hf);
@@ -345,6 +347,11 @@ Renderer::~Renderer() {}
 size_t Renderer::sceneTris() const { return d->tris; }
 std::string Renderer::gpu() const { return d->dev.name.UTF8String; }
 double Renderer::loadSeconds() const { return d->loadT; }
+double Renderer::lab() {
+    const double t = d->lab;
+    d->lab = 0;
+    return t;
+}
 double Renderer::yardstick() {
     @autoreleasepool {
         id<MTLBuffer> o = [d->dev newBufferWithLength:16 options:MTLResourceStorageModeShared];
@@ -556,9 +563,11 @@ Stats Renderer::trace(Film &film, Scene &s, float t, const Settings &o) {
         for (int pass = 0; pass < 2; pass++)
             for (int k = 0; k < slices; k++)
                 if ((adapt && k % 8 >= 2) == (pass == 1)) order.push_back(k);
-        int pilots = adapt ? 0 : slices, seen[2] = {0, 0};
+        int pilots = adapt ? 0 : slices, seen[2] = {0, 0}, middle = order[0];
         if (adapt)
             for (int k = 0; k < slices; k++) pilots += k % 8 < 2;
+        for (int k = 0; k < pilots; k++)
+            if (std::abs(2 * order[k] + 1 - slices) < std::abs(2 * middle + 1 - slices)) middle = order[k];
         if (!d->plan || d->plan.length < size_t(tw) * th * 8)
             d->plan = [d->dev newBufferWithLength:size_t(tw) * th * 8 options:MTLResourceStorageModeShared];
         for (int at = 0; at < slices; at++) {
@@ -597,7 +606,7 @@ Stats Renderer::trace(Film &film, Scene &s, float t, const Settings &o) {
                 }
                 gi[j].param = i.param;
                 gi[j].org = i.org;
-                gi[j].info = simd_make_uint4(i.seed, 0, 0, 0);
+                gi[j].info = simd_make_uint4(i.seed, i.id, 0, 0);
             }
             MTLInstanceAccelerationStructureDescriptor *id_ = [MTLInstanceAccelerationStructureDescriptor descriptor];
             id_.instancedAccelerationStructures = d->blas;
@@ -629,7 +638,7 @@ Stats Renderer::trace(Film &film, Scene &s, float t, const Settings &o) {
             F.size = simd_make_uint4(o.w, o.h, per, seen[side] * per);
             F.plan = simd_make_uint4(at >= pilots, seen[side] - pilots / 2, pilots / 2 * per, tw);
             seen[side]++;
-            F.ctl = simd_make_uint4(o.bounces, uint32_t(s.light.size()), o.seed, uint32_t(k & 1));
+            F.ctl = simd_make_uint4(o.bounces, uint32_t(s.light.size()), o.seed, uint32_t(k & 1) | (k == middle ? 2 : 0));
             F.clampv = simd_make_float4(8, .3f, 0, 0);
             F.dmg[0] = d->dmgBox[0];
             F.dmg[1] = d->dmgBox[1];
@@ -651,6 +660,7 @@ Stats Renderer::trace(Film &film, Scene &s, float t, const Settings &o) {
             [e setBuffer:d->alb offset:0 atIndex:7];
             [e setBuffer:d->nrm offset:0 atIndex:8];
             [e setBuffer:d->met offset:0 atIndex:10];
+            [e setBuffer:d->who offset:0 atIndex:11];
             [e setBuffer:d->plan offset:0 atIndex:9];
             [e setTextures:d->dmg withRange:NSMakeRange(0, 4)];
             [e setTextures:d->bkA withRange:NSMakeRange(4, 8)];
@@ -700,9 +710,10 @@ void Renderer::resolve(const Settings &o, bool denoise) {
         [e endEncoding];
         [cb commit];
         [cb waitUntilCompleted];
+        d->lab += cb.GPUEndTime - cb.GPUStartTime;
     }
 }
-void Renderer::hold(int f, const Camera &c, const Settings &o) {
+void Renderer::hold(int f, Film &film, Scene &s, float t, const Settings &o) {
     @autoreleasepool {
         auto &h = d->held[f % HOLD];
         if (!h.t[0] || int(h.t[0].width) != d->w || int(h.t[0].height) != d->h)
@@ -714,8 +725,16 @@ void Renderer::hold(int f, const Camera &c, const Settings &o) {
         [e endEncoding];
         [cb commit];
         [cb waitUntilCompleted];
+        d->lab += cb.GPUEndTime - cb.GPUStartTime;
         h.at = f;
-        h.cam = viewOf(c, d->w, d->h);
+        h.cam = viewOf(o.look ? o.view : film.camera(t), d->w, d->h);
+        h.pose.clear();
+        film.pose(s, t);
+        for (auto &i : s.inst) {
+            if (!i.id) continue;
+            if (h.pose.size() <= i.id) h.pose.resize(i.id + 1, m4{});
+            h.pose[i.id] = i.xf;
+        }
     }
 }
 bool Renderer::holds(int f) const { return d->held[f % HOLD].at == f; }
@@ -731,14 +750,30 @@ void Renderer::steady(int f, int reach) {
             v[n++] = h[n]->cam;
         }
         if (!n) return;
+        // How every numbered thing got from this frame to the others: three rows each. What was not there yet is sent far away.
+        const std::vector<m4> &me = h[0]->pose;
+        const uint32_t N = std::max<uint32_t>(1, uint32_t(me.size()));
+        id<MTLBuffer> path = [d->dev newBufferWithLength:size_t(n) * N * 48 options:MTLResourceStorageModeShared];
+        f4 *row = (f4 *)path.contents;
+        for (uint32_t k = 0; k < n; k++)
+            for (uint32_t i = 0; i < N; i++) {
+                m4 m = ident();
+                if (i) {
+                    const bool both = i < h[k]->pose.size() && h[k]->pose[i].columns[3].w > 0 && me[i].columns[3].w > 0;
+                    m = both ? h[k]->pose[i] * simd_inverse(me[i]) : move(V(1e6f));
+                }
+                m = simd_transpose(m);
+                for (int c = 0; c < 3; c++) *row++ = m.columns[c];
+            }
         GPost P = {};
-        P.size = simd_make_uint4(d->w, d->h, 1, n);
+        P.size = simd_make_uint4(d->w, d->h, N, n);
         const f4 K = simd_make_float4(d->tune[0], d->tune[1], d->tune[2], d->tune[9]);
         id<MTLCommandBuffer> cb = [d->q commandBuffer];
         id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder];
         [e setBytes:&P length:sizeof P atIndex:0];
         [e setBytes:v length:sizeof v atIndex:1];
         [e setBytes:&K length:16 atIndex:2];
+        [e setBuffer:path offset:0 atIndex:3];
         for (int k = 0; k < HOLD; k++) {
             const Impl::Held &q = *h[k < int(n) ? k : 0];
             [e setTexture:q.t[5] atIndex:k];
@@ -747,12 +782,14 @@ void Renderer::steady(int f, int reach) {
         [e setTexture:d->A atIndex:HOLD * 5];
         [e setTexture:d->B atIndex:HOLD * 5 + 1];
         [e setTexture:d->V atIndex:HOLD * 5 + 2];
+        [e setTexture:h[0]->t[4] atIndex:HOLD * 5 + 3];
         d->run(e, d->pGather, d->w, d->h);
         id<MTLTexture> t[5] = {d->A, d->B, d->V, h[0]->t[3], h[0]->t[4]};
         d->clean(e, t, d->HDR, d->tune + 3);
         [e endEncoding];
         [cb commit];
         [cb waitUntilCompleted];
+        d->lab += cb.GPUEndTime - cb.GPUStartTime;
     }
 }
 void Renderer::tune(const std::string &s) {

@@ -24,7 +24,7 @@ struct GInst {
     float4 w2o[3];
     float4 param;  // film-defined, e.g. crack progress
     float4 org;    // where this piece sat in the whole: added to object space before texturing, w scales first
-    uint4 info;    // x: seed  y: flags
+    uint4 info;    // x: seed  y: the number this thing keeps in every frame, 0 when it never moves
 };
 
 struct GMat {
@@ -71,6 +71,7 @@ struct GView {                   // one frame's camera, for finding a pixel agai
     float4 eye, right, up, fwd;  // right and up carry the tangent of the half field in w
 };
 enum { TILE = 16 };  // pixels along the side of a tile in the sampling plan
+enum { HOLD = 13 };  // frames kept for each other, six on either side
 struct GPatch {      // one baking job
     uint4 size;      // texels across, down, grid points across, down
     uint4 what;      // material

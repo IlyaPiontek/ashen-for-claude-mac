@@ -6,8 +6,8 @@ constexpr sampler bil(coord::normalized, filter::linear, address::clamp_to_edge)
 
 kernel void resolve(uint2 p [[thread_position_in_grid]], constant GPost &P [[buffer(0)]], const device float4 *acc [[buffer(5)]],
     const device float4 *sqr [[buffer(6)]], const device float4 *alb [[buffer(7)]], const device float4 *nrm [[buffer(8)]],
-    const device float *met [[buffer(9)]], TexW A [[texture(0)]], TexW B [[texture(1)]], TexW V [[texture(2)]], TexW F1 [[texture(3)]],
-    TexW F2 [[texture(4)]], TexW M [[texture(5)]]) {
+    const device float *met [[buffer(9)]], const device ushort *who [[buffer(10)]], TexW A [[texture(0)]], TexW B [[texture(1)]],
+    TexW V [[texture(2)]], TexW F1 [[texture(3)]], TexW F2 [[texture(4)]], TexW M [[texture(5)]]) {
     uint i = p.y * P.size.x + p.x, N = P.size.x * P.size.y;
     float4 a = acc[i], b = acc[i + N];
     float n = max(a.w + b.w, 1.f);
@@ -37,7 +37,7 @@ kernel void resolve(uint2 p [[thread_position_in_grid]], constant GPost &P [[buf
     B.write(half4(half3(mb / al), 1), p);
     V.write(half4(half3(sqrt(v)), half(sqrt(lum(e)))), p);
     F1.write(half4(half3(alb[i].rgb * k), half(nrm[i].w * k)), p);
-    F2.write(half4(half3(nrm[i].xyz * k), 0), p);
+    F2.write(half4(half3(nrm[i].xyz * k), half(who[i])), p);
     if (!(P.size.w & 1u)) M.write(half4(half3(m), 1), p);
 }
 // How restless is a tile? The spread of single samples, judged the way the eye sees it after the tone curve, and the
@@ -113,8 +113,8 @@ kernel void denoise(uint2 p [[thread_position_in_grid]], constant GPost &P [[buf
     O.write(half4(half3(mix(.5f * (fa + fb_) * al, raw, K.z)), half(.5f * length((fa - fb_) * al * float3(.46f, .85f, .27f)))), p);
 }
 // The frames before and after saw the same room with other random numbers. Their samples are pooled before anything is
-// smoothed: every pixel is looked up where the camera path says it was, and a neighbour may only speak where its cleaned
-// picture agrees with ours within the noise. What moved keeps its own samples.
+// smoothed: every pixel is looked up where the camera path and the thing it shows have been, and a neighbour may only speak
+// where its cleaned picture agrees with ours within the noise.
 constexpr sampler pix(coord::pixel, filter::linear, address::clamp_to_edge);
 struct Look {  // Catmull-Rom in nine looks
     float2 q[3], w[3];
@@ -134,11 +134,11 @@ struct Look {  // Catmull-Rom in nine looks
         return max(s, 0.f);
     }
 };
-enum { HOLD = 9 };
 kernel void gather(uint2 p [[thread_position_in_grid]], constant GPost &P [[buffer(0)]], constant GView *cam [[buffer(1)]],
-    constant float4 &K [[buffer(2)]], array<TexS, HOLD> D [[texture(0)]], array<TexS, HOLD> A [[texture(9)]],
-    array<TexS, HOLD> B [[texture(18)]], array<TexS, HOLD> V [[texture(27)]], array<TexS, HOLD> F [[texture(36)]], TexW OA [[texture(45)]],
-    TexW OB [[texture(46)]], TexW OV [[texture(47)]]) {
+    constant float4 &K [[buffer(2)]], constant float4 *path [[buffer(3)]], array<TexS, HOLD> D [[texture(0)]],
+    array<TexS, HOLD> A [[texture(HOLD)]], array<TexS, HOLD> B [[texture(HOLD * 2)]], array<TexS, HOLD> V [[texture(HOLD * 3)]],
+    array<TexS, HOLD> F [[texture(HOLD * 4)]], TexW OA [[texture(HOLD * 5)]], TexW OB [[texture(HOLD * 5 + 1)]],
+    TexW OV [[texture(HOLD * 5 + 2)]], TexR F2 [[texture(HOLD * 5 + 3)]]) {
     const int2 S = int2(P.size.xy) - 1;
     const float2 size = float2(P.size.xy);
     const uint n = P.size.w;
@@ -151,15 +151,21 @@ kernel void gather(uint2 p [[thread_position_in_grid]], constant GPost &P [[buff
         float2 s = ((float2(p) + .5f) / size * 2.f - 1.f) * float2(1, -1);
         float3 at = cam[0].eye.xyz + (cam[0].fwd.xyz + cam[0].right.xyz * (s.x * cam[0].right.w) + cam[0].up.xyz * (s.y * cam[0].up.w)) * z;
         half3 a[25];
+        bool mine[25];  // what lies beside a thing moves differently and has no say in how well the thing itself fits
         float va = 0, ma = 0;
+        const half me = F2.read(p).w;
         for (int i = 0; i < 25; i++) {
-            half4 c = D[0].read(uint2(clamp(int2(p) + int2(i % 5 - 2, i / 5 - 2), int2(0), S)));
+            const uint2 t = uint2(clamp(int2(p) + int2(i % 5 - 2, i / 5 - 2), int2(0), S));
+            mine[i] = F2.read(t).w == me;
+            if (!mine[i]) continue;
+            half4 c = D[0].read(t);
             a[i] = c.rgb;
             va += float(c.w) * float(c.w);
             ma += dot(float3(c.rgb) * float3(c.rgb), float3(.3f, .5f, .2f));
         }
         for (uint k = 1; k < n; k++) {
-            float3 q = at - cam[k].eye.xyz;
+            constant float4 *m = path + (k * P.size.z + uint(me)) * 3u;
+            float3 q = float3(dot(m[0], float4(at, 1)), dot(m[1], float4(at, 1)), dot(m[2], float4(at, 1))) - cam[k].eye.xyz;
             float d = dot(q, cam[k].fwd.xyz);
             if (d < .01f) continue;
             float2 x = float2(dot(q, cam[k].right.xyz) / cam[k].right.w, -dot(q, cam[k].up.xyz) / cam[k].up.w) / d;
@@ -167,6 +173,7 @@ kernel void gather(uint2 p [[thread_position_in_grid]], constant GPost &P [[buff
             x = (x * .5f + .5f) * size;
             float e = 0, v = va;
             for (int i = 0; i < 25; i++) {
+                if (!mine[i]) continue;
                 half4 b = D[k].sample(pix, x + float2(i % 5 - 2, i / 5 - 2));
                 float3 t = float3(a[i]) - float3(b.rgb);
                 e += dot(t * t, float3(.3f, .5f, .2f));

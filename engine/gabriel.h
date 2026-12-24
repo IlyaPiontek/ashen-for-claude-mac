@@ -13,6 +13,7 @@ struct Inst {
     m4 xf = ident();
     f4 param = simd_make_float4(0, 0, 0, 0), org = simd_make_float4(0, 0, 0, 1);  // org: where a broken piece sat in the whole
     uint32_t seed = 0, mask = SOLID;
+    uint32_t id = 0;  // the same number for the same thing in every frame, so that frames can follow it; 0 when it never moves
 };
 
 // Marks left in a surface by the physics log. shape: slope x, slope z, height in mm, moment of contact (half floats).
@@ -116,7 +117,7 @@ public:
     void read(std::vector<uint16_t> &half4);
     void half(int k, std::vector<uint16_t> &half4);  // the two halves of the samples, each a picture of its own
     // Frames lend each other their samples: hold a few after tracing, then finish one with the help of its neighbours.
-    void hold(int frame, const Camera &, const Settings &);
+    void hold(int frame, Film &, Scene &, float t, const Settings &);
     bool holds(int frame) const;
     void steady(int frame, int reach);
     void tune(const std::string &numbers);
@@ -127,6 +128,7 @@ public:
     size_t sceneTris() const;
     std::string gpu() const;
     double loadSeconds() const;
+    double lab();        // seconds the chip spent on pooling and smoothing since this was last asked
     double yardstick();  // seconds for a fixed piece of arithmetic: the clock the chip is running at right now
 
 private:
