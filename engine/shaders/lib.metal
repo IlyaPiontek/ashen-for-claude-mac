@@ -106,10 +106,32 @@ inline float ns(float3 x) {
           h = dot(gv(I + int3(0, 1, 1)), f - float3(0, 1, 1)), j = dot(gv(I + 1), f - 1.f);
     return mix(mix(mix(a, b, u.x), mix(c, d, u.x), u.y), mix(mix(e, g, u.x), mix(h, j, u.x), u.y), u.z);
 }
-inline float fb(float3 p, int o) {
+
+// The same noise, asked in advance: one repeating block of it in a volume texture. A material that would hash eight
+// corners for every wave reads one filtered texel instead. Baking uses the exact version.
+constant bool EXACT [[function_constant(0)]];
+constant int BLOCK = 16;  // cells before it repeats
+typedef texture3d<float> Noise;
+constexpr sampler around(coord::normalized, filter::linear, address::repeat);
+inline float4 nd(Noise N, float3 x) { return EXACT ? nd(x) : N.sample(around, fract(x * (1.f / float(BLOCK))), level(0)); }
+inline float ns(Noise N, float3 x) { return EXACT ? ns(x) : N.sample(around, fract(x * (1.f / float(BLOCK))), level(0)).x; }
+kernel void block(uint3 t [[thread_position_in_grid]], texture3d<float, access::write> o [[texture(0)]]) {
+    float3 x = (float3(t) + .5f) * float(BLOCK) / float(o.get_width()), i = floor(x), f = x - i;
+    int3 I = int3(i);
+    float3 u = f * f * f * (f * (f * 6.f - 15.f) + 10.f), du = 30.f * f * f * (f * (f - 2.f) + 1.f);
+    float4 r = 0;
+    for (int k = 0; k < 8; k++) {  // corner by corner, with the lattice closed on itself
+        int3 c = int3(k & 1, k >> 1 & 1, k >> 2);
+        float3 g = gv((I + c) & (BLOCK - 1)), d = f - float3(c), w = mix(1.f - u, u, float3(c)), s = mix(-du, du, float3(c));
+        float v = dot(g, d), W = w.x * w.y * w.z;
+        r += float4(v * W, g * W + v * float3(s.x * w.y * w.z, w.x * s.y * w.z, w.x * w.y * s.z));
+    }
+    o.write(r, t);
+}
+inline float fb(Noise N, float3 p, int o) {
     float s = 0, a = .5f;
     for (int i = 0; i < o; i++) {
-        s += a * ns(p);
+        s += a * ns(N, p);
         p = p * 2.03f + float3(17.1f, 3.7f, 9.2f);
         a *= .5f;
     }

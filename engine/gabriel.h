@@ -39,7 +39,7 @@ struct Scene {
     std::vector<GLight> light;
     std::vector<Inst> inst;
     std::vector<Bake> bake;  // slots, in order
-    Damage damage[2];  // the whole surface, and a finer patch where the lens gets close
+    Damage damage[2];        // the whole surface, and a finer patch where the lens gets close
     f4 env[3] = {}, fog = {}, fogTint = {1, 1, 1, 1};
     float simTime = 0;
     int add(Mesh &&m) {
@@ -85,12 +85,12 @@ Film *makeFilm();  // every film source provides this
 struct Settings {
     int w = 1920, h = 1080, spp = 128, slices = 32, bounces = 9;
     uint32_t seed = 1;
-    float denoise = 1;
-    bool look = false;
+    float denoise = 1, target = 0;  // target: noise level at which a frame counts as finished, 0 keeps spp fixed
+    bool look = false, adapt = true;
     Camera view;
 };
 struct Stats {
-    double trace = 0, post = 0, cpu = 0, rays = 0;
+    double trace = 0, post = 0, cpu = 0, rays = 0, spp = 0, noise = 0;
     size_t tris = 0, inst = 0;
 };
 

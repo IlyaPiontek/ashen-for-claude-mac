@@ -30,7 +30,7 @@ kernel void resolve(uint2 p [[thread_position_in_grid]], constant GPost &P [[buf
     }
     // Texture is divided out before filtering and put back afterwards: wood grain is known exactly and must not be blurred.
     float3 al = P.size.w & 1u ? alb[i].rgb / n + .04f : float3(1);
-    float3 v = max(sqr[i].rgb / n - m * m, 0.f) / max(n - 1.f, 1.f) / (al * al);
+    float3 v = max(sqr[i].rgb / n - m * m, 0.f) * alb[i].w / (n * n) / (al * al);
     float3 e = sq(.5f) * (ma - mb) * (ma - mb);
     A.write(half4(half3(ma / al), 1), p);
     B.write(half4(half3(mb / al), 1), p);
@@ -38,6 +38,25 @@ kernel void resolve(uint2 p [[thread_position_in_grid]], constant GPost &P [[buf
     F1.write(half4(half3(alb[i].rgb / n), half(nrm[i].w / n)), p);
     F2.write(half4(half3(nrm[i].xyz / n), 0), p);
     M.write(half4(half3(P.size.w & 1u ? .5f * (ma + mb) : m), 1), p);
+}
+// How restless is a tile? The spread of single samples, judged the way the eye sees it after the tone curve, and the
+// price of a sample there. The host turns this into a sample count.
+kernel void survey(uint2 t [[thread_position_in_grid]], constant GPost &P [[buffer(0)]], const device float4 *acc [[buffer(5)]],
+    const device float4 *sqr [[buffer(6)]], const device float4 *alb [[buffer(7)]], device float2 *o [[buffer(9)]]) {
+    uint W = P.size.x, H = P.size.y, N = W * H;
+    float e = 0, rays = 0, c = 0;
+    for (uint y = t.y * TILE; y < min((t.y + 1u) * TILE, H); y++)
+        for (uint x = t.x * TILE; x < min((t.x + 1u) * TILE, W); x++) {
+            uint i = y * W + x;
+            float4 a = acc[i], b = acc[i + N];
+            float n = max(a.w + b.w, 1.f);
+            float3 m = (a.rgb + b.rgb) / n, v = max(sqr[i].rgb / n - m * m, 0.f);
+            float k = max(lum(m), 0.f);
+            e += lum(v) / pow(k * 1.2f + .012f, 1.1f) / sq(1.f + .35f * k);
+            rays += sqr[i].w / float(P.size.z);
+            c += 1.f;
+        }
+    o[t.y * ((W + TILE - 1u) / TILE) + t.x] = float2(e, rays) / max(c, 1.f);
 }
 // Non-local means across two independent halves of the samples: each half decides how the other is averaged,
 // so noise never gets to vote for itself and real detail survives.

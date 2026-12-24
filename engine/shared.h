@@ -55,18 +55,21 @@ struct GFrame {
     float4 lens;   // blades, polygon amount, cat's eye amount, rim brightness
     float4 fog;    // density per metre, anisotropy, -, how far along the view ray it is gathered
     float4 fogTint;
-    float4 env[3];  // room gradient behind the camera: top, middle, bottom
-    float4 time;    // film seconds, simulation seconds, film-defined, film-defined
-    uint4 size;     // width, height, samples in this pass, first sample index
-    uint4 ctl;      // bounces, light count, seed, flags
-    float4 clampv;  // indirect clamp, minimum roughness after a diffuse bounce, -, -
-    float4 dmg[2];  // damage maps: object-space x and z of the corner, 1/width, 1/depth, in metres
+    float4 env[3];    // room gradient behind the camera: top, middle, bottom
+    float4 time;      // film seconds, simulation seconds, film-defined, film-defined
+    uint4 size;       // width, height, samples in this pass, first sample index
+    uint4 ctl;        // bounces, light count, seed, flags
+    float4 clampv;    // indirect clamp, minimum roughness after a diffuse bounce, -, -
+    float4 dmg[2];    // damage maps: object-space x and z of the corner, 1/width, 1/depth, in metres
     float4 bake[8];   // baked maps: corner, 1/extent
     float4 bakeT[2];  // their texels per metre
+    uint4
+        plan;  // x: 1 when the tile plan sets the sample count  y: planned slices before this one  z: samples before the plan  w: tiles across
 };
-struct GPatch {  // one baking job
-    uint4 size;  // texels across, down, grid points across, down
-    uint4 what;  // material
+enum { TILE = 16 };  // pixels along the side of a tile in the sampling plan
+struct GPatch {      // one baking job
+    uint4 size;      // texels across, down, grid points across, down
+    uint4 what;      // material
 };
 enum { BAKE_NONE = 0, BAKE_PLANE = 1, BAKE_TURNED = 2 };
 

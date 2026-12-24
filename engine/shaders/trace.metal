@@ -241,7 +241,7 @@ inline Pt pointAt(thread const Isect &h, float3 ro, float3 rd, const device GIns
 }
 // Marks the physics left behind. Map 0 or 1: slope, height in mm, moment of contact · map 2 or 3: bare wood, porcelain powder.
 typedef array<texture2d<float>, 4> Marks;
-inline void wounds(thread Surf &s, Marks M, constant GFrame &F, float3 q) {
+inline void wounds(Noise N, thread Surf &s, Marks M, constant GFrame &F, float3 q) {
     constexpr sampler sm(coord::normalized, filter::linear, address::clamp_to_edge);
     float2 uv = (q.xz - F.dmg[1].xy) * F.dmg[1].zw;
     uint k = 1;
@@ -255,7 +255,7 @@ inline void wounds(thread Surf &s, Marks M, constant GFrame &F, float3 q) {
     float2 c = M[k + 2].sample(sm, uv, level(0)).rg;
     s.g += float3(d.x, 0, d.y);
     // varnish breaks white, bare oak is paler and dull, crushed fibre is darker the deeper it lies
-    float3 fresh = float3(.60f, .425f, .25f) * (.88f + .5f * ns(q * float3(120.f, 900.f, 2600.f)));
+    float3 fresh = float3(.60f, .425f, .25f) * (.88f + .5f * ns(N, q * float3(120.f, 900.f, 2600.f)));
     s.base = mix(s.base, fresh, c.x);
     s.base *= 1.f - .55f * saturate(-d.z * 1.6f) * (1.f - .6f * c.x);
     s.rough = mix(s.rough, .82f, c.x);
@@ -263,11 +263,20 @@ inline void wounds(thread Surf &s, Marks M, constant GFrame &F, float3 q) {
     s.base = mix(s.base, float3(.76f, .75f, .73f), c.y * .8f);
 }
 
+#ifndef ASK
+#define ASK 2
+#endif
+#ifndef STOP
+#define STOP 2
+#endif
+#ifndef KEEP
+#define KEEP 1.f
+#endif
 kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buffer(0)]],
     instance_acceleration_structure tlas [[buffer(1)]], const device GInst *insts [[buffer(2)]], constant GMat *mats [[buffer(3)]],
     constant GLight *lights [[buffer(4)]], device float4 *acc [[buffer(5)]], device float4 *sqr [[buffer(6)]],
-    device float4 *alb [[buffer(7)]], device float4 *nrm [[buffer(8)]], Marks marks [[texture(0)]], Maps mapA [[texture(4)]],
-    Maps mapB [[texture(12)]]) {
+    device float4 *alb [[buffer(7)]], device float4 *nrm [[buffer(8)]], const device float *plan [[buffer(9)]], Marks marks [[texture(0)]],
+    Maps mapA [[texture(4)]], Maps mapB [[texture(12)]], Noise N [[texture(20)]]) {
     uint W = F.size.x, H = F.size.y, id = px.y * W + px.x, half_ = F.ctl.w & 1u, nl = F.ctl.y;
     Tracer it;
     it.assume_geometry_type(geometry_type::triangle);
@@ -276,9 +285,17 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
     sh.accept_any_intersection(true);
     float3 sum = 0, sum2 = 0, aAlb = 0, aN = 0;
     float aZ = 0, rays = 0;
-    for (uint k = 0; k < F.size.z; k++) {
+    uint ns = F.size.z, i0 = F.size.w;
+    if (F.plan.x) {  // after the pilot slices, every tile gets the number of samples its noise asks for
+        float q = plan[px.y / TILE * F.plan.w + px.x / TILE];
+        uint a = uint(float(F.plan.y) * q);
+        ns = uint(float(F.plan.y + 1u) * q) - a;
+        i0 = F.plan.z + a;
+        if (ns == 0u) return;
+    }
+    for (uint k = 0; k < ns; k++) {
         Smp R;
-        R.idx = F.size.w + k;
+        R.idx = i0 + k;
         R.seed = mixh(id * 2u + half_ + 1u) ^ mixh(F.ctl.z * 0x9e3779b9u + 77u);
         R.dim = 0;
         R.rnd = mixh(R.seed + R.idx * 0x85ebca6bu);
@@ -302,7 +319,7 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
         float3 ro = F.eye.xyz + lo;
         rd = normalize(rd * ft - lo);
         float3 L = 0, T = 1;
-        float w[8], tot = 0;  // what each light was expected to bring at the last surface
+        float w[8], tot = 0, asked = 1;  // what each light was expected to bring at the last surface, and how many were asked
         float pdf = -1.f, rmin = 0;
         float wid = 0, spr = 2.f * F.right.w / float(W);  // how wide the ray has become, how fast it spreads
         bool first = true;
@@ -355,7 +372,7 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
                 if (any(abs(uv) > 1.f)) continue;
                 float mw = 1.f;
                 if (pdf > 0.f) {
-                    float pl = tot > 0.f ? w[i] / tot * t * t / (c * l.n.w) : 0.f;
+                    float pl = tot > 0.f ? asked * w[i] / tot * t * t / (c * l.n.w) : 0.f;
                     mw = pdf * pdf / (pdf * pdf + pl * pl);
                 }
                 float3 e = T * rectRad(l, uv) * mw;
@@ -378,8 +395,8 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
             if (b == 0) wid = max(wid, .4f * F.eye.w * abs(h.distance * dot(rd, F.fwd.xyz) / F.fwd.w - 1.f));  // blur hides detail too
             float ft = wid * 1000.f;
             if (m.tex.w == 0u || !baked(S, m, F, mapA, mapB, P.q, P.no, wid))
-                shade(S, m, P.q * P.I->org.w + P.I->org.xyz, P.no, P.a, P.I->param, P.I->info.x, ft);
-            if ((m.tex.z & 4u) && ft < 2.f) wounds(S, marks, F, P.q);
+                shade(N, S, m, P.q * P.I->org.w + P.I->org.xyz, P.no, P.a, P.I->param, P.I->info.x, ft);
+            if ((m.tex.z & 4u) && ft < 2.f) wounds(N, S, marks, F, P.q);
             float3 no = P.no;
             no = normalize(no - (S.g - no * dot(S.g, no)));
             float3 n = normalize(xfV(P.I->o2w, no)), ng = P.ng;
@@ -463,20 +480,28 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
             // ask one light, chosen by what it is likely to bring
             tot = 0;
             for (uint i = 0; i < nl; i++) {
+#ifdef PLAIN
+                w[i] = b > 0 ? guess(lights[i], p, n) : weigh(lights[i], p, n, B, v, t1, b1);
+#else
                 w[i] = weigh(lights[i], p, n, B, v, t1, b1);
+#endif
                 tot += w[i];
             }
-            if (tot > 0.f) {
-                float r = ul.x * tot;
+            // The first surface is what the eye sees, and its direct light makes most of the noise: ask several lights there,
+            // evenly spread over the odds.
+            const uint ask = b == 0 ? ASK : 1u;
+            asked = float(ask);
+            for (uint j = 0; j < ask && tot > 0.f; j++) {
+                float r = fract(ul.x + float(j) / float(ask)) * tot;
                 uint i = 0;
                 while (i + 1 < nl && r >= w[i]) {
                     r -= w[i];
                     i++;
                 }
-                LS l = sampleLight(lights[i], p, ul.yz);
+                LS l = sampleLight(lights[i], p, fract(ul.yz + float(j) * float2(.7548777f, .5698403f)));
                 if (l.pdf > 0.f && dot(l.w, ng) > 0.f && any(l.L > 0.f)) {
                     float4 f = evalBsdf(B, v, float3(dot(l.w, t1), dot(l.w, b1), dot(l.w, n)));
-                    float pl = l.pdf * w[i] / tot;
+                    float pl = asked * l.pdf * w[i] / tot;
                     if (any(f.rgb > 0.f)) {
                         rays += 1.f;
                         Isect o = sh.intersect(ray(p, l.w, 0.f, l.t * .9995f), tlas, M_SHADOW);
@@ -501,8 +526,8 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
             spr = max(spr, al > .5f ? .5f : al * al * .6f);
             rmin = max(rmin, al > .5f ? F.clampv.y : al * .5f);
             float mx = max3(T.r, T.g, T.b);
-            if (b >= 2) {
-                float q = min(mx, .95f);
+            if (b >= STOP) {
+                float q = min(mx * KEEP, .95f);
                 if (ud.z >= q) break;
                 T /= q;
             }
@@ -512,8 +537,10 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
         sum += L;
         sum2 += L * L;
     }
-    acc[id + half_ * W * H] += float4(sum, F.size.z);
-    sqr[id] += float4(sum2, rays);
-    alb[id] += float4(aAlb, 0);
-    nrm[id] += float4(aN, aZ);
+    // Every slice of the shutter counts the same, however many samples it was given.
+    float r = 1.f / float(ns);
+    acc[id + half_ * W * H] += float4(sum * r, 1);
+    sqr[id] += float4(sum2 * r, rays);
+    alb[id] += float4(aAlb * r, r);
+    nrm[id] += float4(float4(aN, aZ) * r);
 }

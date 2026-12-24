@@ -72,9 +72,10 @@ static bool load(const std::string &p, std::vector<uint16_t> &v, int &w, int &h)
         for (size_t i = 0; i < n; i++) v[i * 4 + c] = pl[c * n + i];
     return true;
 }
-static float tone(float x) {
-    x = std::max(0.f, x);
-    return x / (1 + x);
+static float tone(float x) {  // scene light to what the viewer sees, so that errors in the shadows count as the eye counts them
+    float y = std::pow(std::max(0.f, x) * 1.2f, 1.4f);
+    y /= y + .4589f;  // the film curve of the lab, middle grey at .165
+    return y < .0031308f ? y * 12.92f : 1.055f * std::pow(y, 1 / 2.4f) - .055f;
 }
 
 int main(int argc, char **argv) {
@@ -91,6 +92,8 @@ int main(int argc, char **argv) {
         o.w = int(1920 * sc) & ~1;
         o.h = int(1080 * sc) & ~1;
         bool dn = a.f("denoise", 1) > 0;
+        o.adapt = a.f("adapt", 1) > 0;
+        o.target = a.f("target", 0);
         if (a.has("eye")) {
             auto v3 = [&](const char *k) {
                 float x = 0, y = 0, z = 0;
