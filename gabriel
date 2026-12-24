@@ -1,0 +1,13 @@
+#!/bin/zsh
+# GABRIEL · build if anything changed, then run. No packages, no downloads: clang, Metal and this repo.
+set -e
+ROOT=${0:A:h}; FILM=${GABRIEL_FILM:-stubborn-egg}; B=$ROOT/build; BIN=$B/$FILM; mkdir -p $B
+SRC=($ROOT/engine/*.mm $ROOT/films/$FILM/*.cpp(N) $ROOT/films/$FILM/*.mm(N)); HDR=($ROOT/engine/*.h $ROOT/films/$FILM/*.h(N))
+FLAGS=(-std=c++20 -O3 -ffast-math -fno-finite-math-only -march=native -fobjc-arc -Wall -Wno-unused-function -DGAB_ROOT="\"$ROOT\"" -I$ROOT/engine)
+objs=(); pids=(); stale=0
+for s in $SRC; do o=$B/${${s:t}//./_}.o; [[ $s == *films* ]] && o=$B/${FILM}_${${s:t}//./_}.o; objs+=$o; need=0; [[ ! -f $o || $s -nt $o ]] && need=1; for h in $HDR; do [[ $h -nt $o ]] && need=1; done
+  if (( need )); then stale=1; clang++ $FLAGS -x objective-c++ -c $s -o $o & pids+=$!; fi; done
+for p in $pids; do wait $p || { echo "build failed" >&2; exit 1; }; done
+if (( stale )) || [[ ! -x $BIN ]]; then clang++ $objs -o $BIN -framework Metal -framework Foundation -framework QuartzCore -framework CoreGraphics -framework ImageIO -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework UniformTypeIdentifiers -framework AudioToolbox -lcompression; fi
+[[ $1 == build ]] && { echo "built $BIN"; exit 0; }
+exec $BIN "$@"
