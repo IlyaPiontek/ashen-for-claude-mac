@@ -5,25 +5,106 @@
 #include "physics.h"
 
 namespace gab {
-inline float dentDepth(float joule, float hardness, float diameter) { return std::sqrt(2 * joule / (hardness * PI * diameter)); }   // ball pressed into a plastic solid
+inline float dentDepth(float joule, float hardness, float diameter) {
+    return std::sqrt(2 * joule / (hardness * PI * diameter));
+}  // ball pressed into a plastic solid
 struct Wounds {
-    int w, h; float x0, z0, sx, sz; std::vector<f4> px; float hardness = 34e6f; int nicks = 0, strokes = 0; float deepest = 0;
-    Wounds(float x0, float z0, float sx, float sz, float texel) : w(int(sx / texel)), h(int(sz / texel)), x0(x0), z0(z0), sx(sx), sz(sz), px(size_t(w) * h, simd_make_float4(0, 1e4f, 0, 0)) {}
+    int w, h;
+    float x0, z0, sx, sz;
+    std::vector<f4> px;
+    float hardness = 34e6f;
+    int nicks = 0, strokes = 0;
+    float deepest = 0;
+    Wounds(float x0, float z0, float sx, float sz, float texel)
+        : w(int(sx / texel)), h(int(sz / texel)), x0(x0), z0(z0), sx(sx), sz(sz), px(size_t(w) * h, simd_make_float4(0, 1e4f, 0, 0)) {}
     float mm() const { return sx / w * 1000; }
-    void each(f3 a, f3 b, float r, const std::function<void(f4 &, float along, float across, float X, float Z)> &f) {   // texels around a segment, coordinates in mm
-        float T = sx / w; f2 A = simd_make_float2(a.x - x0, a.z - z0), B = simd_make_float2(b.x - x0, b.z - z0), D = B - A; float L = simd_length(D); f2 u = L > 1e-7f ? D / L : simd_make_float2(1, 0); int X0 = std::max(0, int((std::min(A.x, B.x) - r) / T)), X1 = std::min(w - 1, int((std::max(A.x, B.x) + r) / T)), Y0 = std::max(0, int((std::min(A.y, B.y) - r) / T)), Y1 = std::min(h - 1, int((std::max(A.y, B.y) + r) / T));
-        for (int y = Y0; y <= Y1; y++) for (int x = X0; x <= X1; x++) { f2 p = simd_make_float2((x + .5f) * T, (y + .5f) * T) - A; float s = simd_dot(p, u), c = p.y * u.x - p.x * u.y, o = s < 0 ? s : s > L ? s - L : 0; f(px[size_t(y) * w + x], o * 1000, c * 1000, (p.x + A.x + x0) * 1000, (p.y + A.y + z0) * 1000); }
+    void each(f3 a, f3 b, float r,
+        const std::function<void(f4 &, float along, float across, float X, float Z)> &f) {  // texels around a segment, coordinates in mm
+        float T = sx / w;
+        f2 A = simd_make_float2(a.x - x0, a.z - z0), B = simd_make_float2(b.x - x0, b.z - z0), D = B - A;
+        float L = simd_length(D);
+        f2 u = L > 1e-7f ? D / L : simd_make_float2(1, 0);
+        int X0 = std::max(0, int((std::min(A.x, B.x) - r) / T)), X1 = std::min(w - 1, int((std::max(A.x, B.x) + r) / T)),
+            Y0 = std::max(0, int((std::min(A.y, B.y) - r) / T)), Y1 = std::min(h - 1, int((std::max(A.y, B.y) + r) / T));
+        for (int y = Y0; y <= Y1; y++)
+            for (int x = X0; x <= X1; x++) {
+                f2 p = simd_make_float2((x + .5f) * T, (y + .5f) * T) - A;
+                float s = simd_dot(p, u), c = p.y * u.x - p.x * u.y, o = s < 0 ? s : s > L ? s - L : 0;
+                f(px[size_t(y) * w + x], o * 1000, c * 1000, (p.x + A.x + x0) * 1000, (p.y + A.y + z0) * 1000);
+            }
     }
     // A point dragged through wood: a groove, a lip pushed up beside it, fibres torn where it crosses the grain (grain runs along x).
     void groove(f3 a, f3 b, float depth, float half, float t, float fresh) {
-        f3 d = b - a; float L = std::hypot(d.x, d.z), cross_ = L > 1e-7f ? std::fabs(d.z) / L : .5f; deepest = std::max(deepest, depth * 1000); float dm = depth * 1000, hw = std::max(half * 1000, mm() * .75f);
-        each(a, b, hw * .0026f + .0004f, [&](f4 &q, float o, float c, float X, float Z) { float tear = 1 + .55f * cross_ * noise(V(X * 1.3f, 3, Z * 7.f)) + .25f * noise(V(X * 5, 9, Z * 5)), u = std::hypot(o, c) / (hw * tear), g = u < 1 ? -dm * (1 - u * u * (1.6f - .6f * u)) : u < 1.9f ? dm * .30f * (1 - sq_((u - 1.4f) / .5f)) * (.6f + .6f * noise(V(X * 2.1f, 1, Z * 6))) : 0; if (g < 0) { if (g < q.x) q.x = g; q.z = std::max(q.z, fresh * step01(1, .45f, u)); } else if (q.x >= 0) q.x = std::max(q.x, g); if (u < 1.9f) q.y = std::min(q.y, t); });
+        f3 d = b - a;
+        float L = std::hypot(d.x, d.z), cross_ = L > 1e-7f ? std::fabs(d.z) / L : .5f;
+        deepest = std::max(deepest, depth * 1000);
+        float dm = depth * 1000, hw = std::max(half * 1000, mm() * .75f);
+        each(a, b, hw * .0026f + .0004f, [&](f4 &q, float o, float c, float X, float Z) {
+            float tear = 1 + .55f * cross_ * noise(V(X * 1.3f, 3, Z * 7.f)) + .25f * noise(V(X * 5, 9, Z * 5)),
+                  u = std::hypot(o, c) / (hw * tear),
+                  g = u < 1      ? -dm * (1 - u * u * (1.6f - .6f * u))
+                      : u < 1.9f ? dm * .30f * (1 - sq_((u - 1.4f) / .5f)) * (.6f + .6f * noise(V(X * 2.1f, 1, Z * 6)))
+                                 : 0;
+            if (g < 0) {
+                if (g < q.x) q.x = g;
+                q.z = std::max(q.z, fresh * step01(1, .45f, u));
+            } else if (q.x >= 0) q.x = std::max(q.x, g);
+            if (u < 1.9f) q.y = std::min(q.y, t);
+        });
     }
-    void powder(f3 p, float r, float amount, float t, uint32_t seed) { Rng R(seed); int n = 5 + int(amount * 26); for (int i = 0; i < n; i++) { float a = R.f(0, TAU), k = r * std::sqrt(-std::log(1 - R.f() * .98f)) * .6f; f3 c = p + V(std::cos(a) * k, 0, std::sin(a) * k); float s = R.f(.00006f, .00022f); each(c, c, s, [&](f4 &q, float o, float cr, float, float) { float u = std::hypot(o, cr) * .001f / s; if (u < 1) { q.w = std::max(q.w, (1 - u * u) * R.f(.35f, 1.f)); q.y = std::min(q.y, t); } }); } }
+    void powder(f3 p, float r, float amount, float t, uint32_t seed) {
+        Rng R(seed);
+        int n = 5 + int(amount * 26);
+        for (int i = 0; i < n; i++) {
+            float a = R.f(0, TAU), k = r * std::sqrt(-std::log(1 - R.f() * .98f)) * .6f;
+            f3 c = p + V(std::cos(a) * k, 0, std::sin(a) * k);
+            float s = R.f(.00006f, .00022f);
+            each(c, c, s, [&](f4 &q, float o, float cr, float, float) {
+                float u = std::hypot(o, cr) * .001f / s;
+                if (u < 1) {
+                    q.w = std::max(q.w, (1 - u * u) * R.f(.35f, 1.f));
+                    q.y = std::min(q.y, t);
+                }
+            });
+        }
+    }
     // Reads the log. `gain` is the one artistic dial: how much deeper than measured hardness would allow.
     void carve(const std::vector<Touch> &log, const std::vector<Body> &b, float dz, float gain) {
-        for (auto &k : log) { if (k.other != -1 || k.body < 0) continue; float tan_ = b[k.body].edge[k.point], d = std::sqrt(2 * k.force / (hardness * PI * tan_ * tan_)) * gain; d = std::min(d, .55e-3f); if (d < .012e-3f) continue; f3 s = V(0, 0, dz); float half = std::min(d * tan_ * .8f, .75e-3f); if (k.hit) { nicks++; f3 v = V(.0004f, 0, .0001f); groove(k.a + s - v * .3f, k.a + s + v * std::min(1.f, d / .2e-3f), d, half * 1.15f, k.t, .95f); if (k.vn > .25f) powder(k.a + s, .0011f + .0012f * k.vn, sat(k.vn * .55f), k.t, uint32_t(nicks)); } else { strokes++; groove(k.a + s, k.b + s, d * .8f, half * .8f, k.t, .75f); } }
+        for (auto &k : log) {
+            if (k.other != -1 || k.body < 0) continue;
+            float tan_ = b[k.body].edge[k.point], d = std::sqrt(2 * k.force / (hardness * PI * tan_ * tan_)) * gain;
+            d = std::min(d, .55e-3f);
+            if (d < .012e-3f) continue;
+            f3 s = V(0, 0, dz);
+            float half = std::min(d * tan_ * .8f, .75e-3f);
+            if (k.hit) {
+                nicks++;
+                f3 v = V(.0004f, 0, .0001f);
+                groove(k.a + s - v * .3f, k.a + s + v * std::min(1.f, d / .2e-3f), d, half * 1.15f, k.t, .95f);
+                if (k.vn > .25f) powder(k.a + s, .0011f + .0012f * k.vn, sat(k.vn * .55f), k.t, uint32_t(nicks));
+            } else {
+                strokes++;
+                groove(k.a + s, k.b + s, d * .8f, half * .8f, k.t, .75f);
+            }
+        }
     }
-    Damage pack() const { Damage o; o.w = w; o.h = h; o.x0 = x0; o.z0 = z0; o.sx = sx; o.sz = sz; o.px.resize(px.size() * 4); parallel(h, [&](size_t y) { for (int x = 0; x < w; x++) { size_t i = y * w + x; __fp16 v[4] = {__fp16(px[i].x), __fp16(std::min(px[i].y, 6e4f)), __fp16(px[i].z), __fp16(px[i].w)}; memcpy((void *)&o.px[i * 4], v, 8); } }); return o; }
+    Damage pack() const {
+        Damage o;
+        o.w = w;
+        o.h = h;
+        o.x0 = x0;
+        o.z0 = z0;
+        o.sx = sx;
+        o.sz = sz;
+        o.px.resize(px.size() * 4);
+        parallel(h, [&](size_t y) {
+            for (int x = 0; x < w; x++) {
+                size_t i = y * w + x;
+                __fp16 v[4] = {__fp16(px[i].x), __fp16(std::min(px[i].y, 6e4f)), __fp16(px[i].z), __fp16(px[i].w)};
+                memcpy((void *)&o.px[i * 4], v, 8);
+            }
+        });
+        return o;
+    }
 };
-} // namespace gab
+}  // namespace gab

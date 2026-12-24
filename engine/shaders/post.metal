@@ -1,55 +1,154 @@
 // GABRIEL · the lab: resolve, denoise, bloom, halation, tone curve, grade, grain.
-typedef texture2d<half, access::sample> TexS; typedef texture2d<half, access::write> TexW; typedef texture2d<half, access::read> TexR;
+typedef texture2d<half, access::sample> TexS;
+typedef texture2d<half, access::write> TexW;
+typedef texture2d<half, access::read> TexR;
 constexpr sampler bil(coord::normalized, filter::linear, address::clamp_to_edge);
 
-kernel void resolve(uint2 p [[thread_position_in_grid]], constant GPost &P [[buffer(0)]], const device float4 *acc [[buffer(5)]], const device float4 *sqr [[buffer(6)]], const device float4 *alb [[buffer(7)]], const device float4 *nrm [[buffer(8)]],
-                    TexW A [[texture(0)]], TexW B [[texture(1)]], TexW V [[texture(2)]], TexW F1 [[texture(3)]], TexW F2 [[texture(4)]], TexW M [[texture(5)]]) {
-    uint i = p.y * P.size.x + p.x, N = P.size.x * P.size.y; float4 a = acc[i], b = acc[i + N]; float n = max(a.w + b.w, 1.f); float3 m = (a.rgb + b.rgb) / n, ma = a.w > 0 ? a.rgb / a.w : m, mb = b.w > 0 ? b.rgb / b.w : m;
-    float3 v = max(sqr[i].rgb / n - m * m, 0.f) / max(n - 1.f, 1.f); float3 e = sq(.5f) * (ma - mb) * (ma - mb);
-    A.write(half4(half3(ma), 1), p); B.write(half4(half3(mb), 1), p); V.write(half4(half3(sqrt(v)), half(sqrt(lum(e)))), p); F1.write(half4(half3(alb[i].rgb / n), half(nrm[i].w / n)), p); F2.write(half4(half3(nrm[i].xyz / n), 0), p); M.write(half4(half3(m), 1), p);
+kernel void resolve(uint2 p [[thread_position_in_grid]], constant GPost &P [[buffer(0)]], const device float4 *acc [[buffer(5)]],
+    const device float4 *sqr [[buffer(6)]], const device float4 *alb [[buffer(7)]], const device float4 *nrm [[buffer(8)]],
+    TexW A [[texture(0)]], TexW B [[texture(1)]], TexW V [[texture(2)]], TexW F1 [[texture(3)]], TexW F2 [[texture(4)]],
+    TexW M [[texture(5)]]) {
+    uint i = p.y * P.size.x + p.x, N = P.size.x * P.size.y;
+    float4 a = acc[i], b = acc[i + N];
+    float n = max(a.w + b.w, 1.f);
+    float3 m = (a.rgb + b.rgb) / n, ma = a.w > 0 ? a.rgb / a.w : m, mb = b.w > 0 ? b.rgb / b.w : m;
+    // A lone hot pixel in one half that the other half has never seen is an outlier, not a glint.
+    if (P.size.w & 1u) {
+        float la = 0, lb = 0;
+        for (int y = -1; y <= 1; y++)
+            for (int x = -1; x <= 1; x++) {
+                if (x == 0 && y == 0) continue;
+                int2 q = clamp(int2(p) + int2(x, y), int2(0), int2(P.size.xy) - 1);
+                uint j = q.y * P.size.x + q.x;
+                float4 u = acc[j], v = acc[j + N];
+                la = max(la, lum(u.rgb) / max(u.w, 1.f));
+                lb = max(lb, lum(v.rgb) / max(v.w, 1.f));
+            }
+        float xa = lum(ma), xb = lum(mb);
+        if (xa > 2.2f * la && xa > 2.5f * xb + .01f) ma = mb;
+        else if (xb > 2.2f * lb && xb > 2.5f * xa + .01f) mb = ma;
+    }
+    // Texture is divided out before filtering and put back afterwards: wood grain is known exactly and must not be blurred.
+    float3 al = P.size.w & 1u ? alb[i].rgb / n + .04f : float3(1);
+    float3 v = max(sqr[i].rgb / n - m * m, 0.f) / max(n - 1.f, 1.f) / (al * al);
+    float3 e = sq(.5f) * (ma - mb) * (ma - mb);
+    A.write(half4(half3(ma / al), 1), p);
+    B.write(half4(half3(mb / al), 1), p);
+    V.write(half4(half3(sqrt(v)), half(sqrt(lum(e)))), p);
+    F1.write(half4(half3(alb[i].rgb / n), half(nrm[i].w / n)), p);
+    F2.write(half4(half3(nrm[i].xyz / n), 0), p);
+    M.write(half4(half3(P.size.w & 1u ? .5f * (ma + mb) : m), 1), p);
 }
 // Non-local means across two independent halves of the samples: each half decides how the other is averaged,
 // so noise never gets to vote for itself and real detail survives.
-kernel void denoise(uint2 p [[thread_position_in_grid]], constant GPost &P [[buffer(0)]], constant float4 &K [[buffer(1)]], TexR A [[texture(0)]], TexR B [[texture(1)]], TexR V [[texture(2)]], TexR F1 [[texture(3)]], TexR F2 [[texture(4)]], TexR M [[texture(5)]], TexW O [[texture(6)]]) {
-    int2 S = int2(P.size.xy) - 1, c = int2(p); int R = int(K.x); half3 ai[9], bi[9], vi[9]; const half k2 = half(K.y * K.y);
-    for (int q = 0; q < 9; q++) { uint2 t = uint2(clamp(c + int2(q % 3 - 1, q / 3 - 1), int2(0), S)); ai[q] = A.read(t).rgb; bi[q] = B.read(t).rgb; vi[q] = V.read(t).rgb; vi[q] *= vi[q] * 2.h; }
-    half4 f1 = F1.read(p), f2 = F2.read(p); float3 sa = 0, sb = 0; float wa = 0, wb = 0, mxa = 0, mxb = 0;
-    for (int y = -R; y <= R; y++) for (int x = -R; x <= R; x++) {
-        if (x == 0 && y == 0) continue; int2 j = c + int2(x, y); if (any(j < 0) || any(j > S)) continue;
-        half4 g1 = F1.read(uint2(j)), g2 = F2.read(uint2(j)); half3 da = f1.rgb - g1.rgb, dn = f2.xyz - g2.xyz; half dz = (f1.w - g1.w) / (.03h * f1.w + 1e-3h); float ff = float(dot(da, da)) * 260.f + float(dot(dn, dn)) * 14.f + float(dz * dz) * .5f; if (ff > 9.f) continue;
-        float ea = 0, eb = 0;
-        for (int q = 0; q < 9; q++) {
-            uint2 t = uint2(clamp(j + int2(q % 3 - 1, q / 3 - 1), int2(0), S)); half3 a = A.read(t).rgb, b = B.read(t).rgb, v = V.read(t).rgb; v *= v * 2.h; half3 den = 1e-6h + k2 * (vi[q] + v) + 1.5e-5h * (ai[q] * ai[q] + bi[q] * bi[q]), can = vi[q] + min(vi[q], v);
-            half3 x1 = ai[q] - a, x2 = bi[q] - b; ea += float(dot((x1 * x1 - can) / den, half3(1))); eb += float(dot((x2 * x2 - can) / den, half3(1)));
-        }
-        float u = exp(-max(ea / 27.f, 0.f) - ff), v = exp(-max(eb / 27.f, 0.f) - ff); sb += u * float3(B.read(uint2(j)).rgb); wb += u; sa += v * float3(A.read(uint2(j)).rgb); wa += v; mxb = max(mxb, u); mxa = max(mxa, v);
+kernel void denoise(uint2 p [[thread_position_in_grid]], constant GPost &P [[buffer(0)]], constant float4 &K [[buffer(1)]],
+    TexR A [[texture(0)]], TexR B [[texture(1)]], TexR V [[texture(2)]], TexR F1 [[texture(3)]], TexR F2 [[texture(4)]],
+    TexR M [[texture(5)]], TexW O [[texture(6)]]) {
+    int2 S = int2(P.size.xy) - 1, c = int2(p);
+    int R = int(K.x);
+    half3 ai[9], bi[9], vi[9];
+    const half k2 = half(K.y * K.y);
+    for (int q = 0; q < 9; q++) {
+        uint2 t = uint2(clamp(c + int2(q % 3 - 1, q / 3 - 1), int2(0), S));
+        ai[q] = A.read(t).rgb;
+        bi[q] = B.read(t).rgb;
+        vi[q] = V.read(t).rgb;
+        vi[q] *= vi[q] * 2.h;
     }
-    mxa = max(mxa, 1e-3f); mxb = max(mxb, 1e-3f); float3 fa = (sa + mxa * float3(ai[4])) / (wa + mxa), fb_ = (sb + mxb * float3(bi[4])) / (wb + mxb);
-    O.write(half4(half3(mix(.5f * (fa + fb_), float3(M.read(p).rgb), K.z)), half(sqrt(lum(sq(.5f) * (fa - fb_) * (fa - fb_))))), p);
+    half4 f1 = F1.read(p), f2 = F2.read(p);
+    float3 sa = 0, sb = 0;
+    float wa = 0, wb = 0, mxa = 0, mxb = 0;
+    for (int y = -R; y <= R; y++)
+        for (int x = -R; x <= R; x++) {
+            if (x == 0 && y == 0) continue;
+            int2 j = c + int2(x, y);
+            if (any(j < 0) || any(j > S)) continue;
+            half4 g1 = F1.read(uint2(j)), g2 = F2.read(uint2(j));
+            half3 da = f1.rgb - g1.rgb, dn = f2.xyz - g2.xyz;
+            half dz = (f1.w - g1.w) / (.03h * f1.w + 1e-3h);
+            float ff = float(dot(da, da)) * 40.f + float(dot(dn, dn)) * 14.f + float(dz * dz) * .5f;
+            if (ff > 9.f) continue;
+            float ea = 0, eb = 0;
+            for (int q = 0; q < 9; q++) {
+                uint2 t = uint2(clamp(j + int2(q % 3 - 1, q / 3 - 1), int2(0), S));
+                half3 a = A.read(t).rgb, b = B.read(t).rgb, v = V.read(t).rgb;
+                v *= v * 2.h;
+                half3 den = 1e-6h + k2 * (vi[q] + v) + 1.5e-5h * (ai[q] * ai[q] + bi[q] * bi[q]), can = vi[q] + min(vi[q], v);
+                half3 x1 = ai[q] - a, x2 = bi[q] - b;
+                ea += float(dot((x1 * x1 - can) / den, half3(1)));
+                eb += float(dot((x2 * x2 - can) / den, half3(1)));
+            }
+            float u = exp(-max(ea / 27.f, 0.f) - ff), v = exp(-max(eb / 27.f, 0.f) - ff);
+            sb += u * float3(B.read(uint2(j)).rgb);
+            wb += u;
+            sa += v * float3(A.read(uint2(j)).rgb);
+            wa += v;
+            mxb = max(mxb, u);
+            mxa = max(mxa, v);
+        }
+    mxa = max(mxa, 1e-3f);
+    mxb = max(mxb, 1e-3f);
+    float3 fa = (sa + mxa * float3(ai[4])) / (wa + mxa), fb_ = (sb + mxb * float3(bi[4])) / (wb + mxb);
+    O.write(half4(half3(mix(.5f * (fa + fb_) * (float3(f1.rgb) + .04f), float3(M.read(p).rgb), K.z)),
+                half(sqrt(lum(sq(.5f) * (fa - fb_) * (fa - fb_))))),
+        p);
 }
 kernel void down(uint2 p [[thread_position_in_grid]], TexS I [[texture(0)]], TexW O [[texture(1)]]) {
-    float2 s = 1.f / float2(I.get_width(), I.get_height()), u = (float2(p) + .5f) / float2(O.get_width(), O.get_height()); half3 c = 0;
-    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) c += I.sample(bil, u + float2(x, y) * 1.6f * s).rgb * half((2 - abs(x)) * (2 - abs(y))); O.write(half4(c / 16.h, 1), p);
+    float2 s = 1.f / float2(I.get_width(), I.get_height()), u = (float2(p) + .5f) / float2(O.get_width(), O.get_height());
+    half3 c = 0;
+    for (int y = -1; y <= 1; y++)
+        for (int x = -1; x <= 1; x++) c += I.sample(bil, u + float2(x, y) * 1.6f * s).rgb * half((2 - abs(x)) * (2 - abs(y)));
+    O.write(half4(c / 16.h, 1), p);
 }
-kernel void up(uint2 p [[thread_position_in_grid]], constant float &g [[buffer(0)]], TexS lo [[texture(0)]], TexR hi [[texture(1)]], TexW O [[texture(2)]]) {
-    float2 s = 1.f / float2(lo.get_width(), lo.get_height()), u = (float2(p) + .5f) / float2(O.get_width(), O.get_height()); half3 c = 0;
-    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) c += lo.sample(bil, u + float2(x, y) * s).rgb * half((2 - abs(x)) * (2 - abs(y))); O.write(half4(mix(hi.read(p).rgb, c / 16.h, half(g)), 1), p);
+kernel void up(uint2 p [[thread_position_in_grid]], constant float &g [[buffer(0)]], TexS lo [[texture(0)]], TexR hi [[texture(1)]],
+    TexW O [[texture(2)]]) {
+    float2 s = 1.f / float2(lo.get_width(), lo.get_height()), u = (float2(p) + .5f) / float2(O.get_width(), O.get_height());
+    half3 c = 0;
+    for (int y = -1; y <= 1; y++)
+        for (int x = -1; x <= 1; x++) c += lo.sample(bil, u + float2(x, y) * s).rgb * half((2 - abs(x)) * (2 - abs(y)));
+    O.write(half4(mix(hi.read(p).rgb, c / 16.h, half(g)), 1), p);
 }
-inline float3 toSRGB(float3 c) { c = saturate(c); return select(1.055f * pow(c, 1.f / 2.4f) - .055f, c * 12.92f, c < .0031308f); }
+inline float3 toSRGB(float3 c) {
+    c = saturate(c);
+    return select(1.055f * pow(c, 1.f / 2.4f) - .055f, c * 12.92f, c < .0031308f);
+}
 // The print: a sigmoid in scene light with a little crosstalk between layers, so bright colours walk towards white the way film does.
 inline float3 film(float3 x, float g, float roll) {
-    const float3x3 in = float3x3(float3(.88f, .055f, .05f), float3(.09f, .89f, .09f), float3(.03f, .055f, .86f)); x = max(in * max(x, 0.f), 1e-6f);
-    float3 y = pow(x, g); float m = pow(.18f, g) * (1.f / .165f - 1.f); y = y / (y + m) * (1.f + roll);
-    const float3x3 out = float3x3(float3(1.147f, -.069f, -.062f), float3(-.114f, 1.138f, -.114f), float3(-.033f, -.069f, 1.176f)); return max(out * y, 0.f);
+    const float3x3 in = float3x3(float3(.88f, .055f, .05f), float3(.09f, .89f, .09f), float3(.03f, .055f, .86f));
+    x = max(in * max(x, 0.f), 1e-6f);
+    float3 y = pow(x, g);
+    float m = pow(.18f, g) * (1.f / .165f - 1.f);
+    y = y / (y + m) * (1.f + roll);
+    const float3x3 out = float3x3(float3(1.147f, -.069f, -.062f), float3(-.114f, 1.138f, -.114f), float3(-.033f, -.069f, 1.176f));
+    return max(out * y, 0.f);
 }
-kernel void grade(uint2 p [[thread_position_in_grid]], constant GPost &P [[buffer(0)]], TexS I [[texture(0)]], TexS B1 [[texture(1)]], TexS B2 [[texture(2)]], TexW O [[texture(3)]]) {
-    float2 R = float2(P.size.xy), u = (float2(p) + .5f) / R, d = u - .5f; float ca = P.film.z * dot(d, d);
+kernel void grade(uint2 p [[thread_position_in_grid]], constant GPost &P [[buffer(0)]], TexS I [[texture(0)]], TexS B1 [[texture(1)]],
+    TexS B2 [[texture(2)]], TexW O [[texture(3)]]) {
+    float2 R = float2(P.size.xy), u = (float2(p) + .5f) / R, d = u - .5f;
+    float ca = P.film.z * dot(d, d);
     float3 c = float3(I.sample(bil, u + d * ca).r, I.read(p).g, I.sample(bil, u - d * ca).b);
-    float3 b = float3(B1.sample(bil, u).rgb), h = float3(B2.sample(bil, u).rgb); c = mix(c, b, P.bloom.x); float hl = max(lum(h) * P.expo.x - P.bloom.z, 0.f) / P.expo.x; c += hl * P.bloom.y * float3(1.f, .30f, .09f);
-    c *= P.expo.x * P.expo.yzw; float v = length(d * float2(1.f, R.y / R.x) * 2.f); c *= mix(1.f, 1.f / sq(1.f + v * v * .55f), P.film.y);
-    c = film(c, P.look.x, P.look.w); float l = lum(c); c = mix(float3(l), c, P.look.y); float sh = 1.f - smoothstep(0.f, .32f, l), hi = smoothstep(.35f, .95f, l); c = c * mix(float3(1), P.highTint.rgb, hi) * mix(float3(1), P.shadowTint.rgb, sh) + P.look.z * P.shadowTint.rgb * .5f * (1.f - l);
-    c *= 1.f - P.fade.x; float3 e = toSRGB(c);
+    float3 b = float3(B1.sample(bil, u).rgb), h = float3(B2.sample(bil, u).rgb);
+    c = mix(c, b, P.bloom.x);
+    float hl = max(lum(h) * P.expo.x - P.bloom.z, 0.f) / P.expo.x;
+    c += hl * P.bloom.y * float3(1.f, .30f, .09f);
+    c *= P.expo.x * P.expo.yzw;
+    float v = length(d * float2(1.f, R.y / R.x) * 2.f);
+    c *= mix(1.f, 1.f / sq(1.f + v * v * .55f), P.film.y);
+    c = film(c, P.look.x, P.look.w);
+    float l = lum(c);
+    c = mix(float3(l), c, P.look.y);
+    float sh = 1.f - smoothstep(0.f, .32f, l), hi = smoothstep(.35f, .95f, l);
+    c = c * mix(float3(1), P.highTint.rgb, hi) * mix(float3(1), P.shadowTint.rgb, sh) + P.look.z * P.shadowTint.rgb * .5f * (1.f - l);
+    c *= 1.f - P.fade.x;
+    float3 e = toSRGB(c);
     // grain sits in the emulsion: strongest in the mids, soft at the pixel scale, a little different per layer
-    float3 g = 0; for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) { uint q = pcg(uint(int(p.x) + x + 8) + 7919u * uint(int(p.y) + y + 8) + 104729u * P.size.z); float3 z = h3f(pcg(q)) + h3f(pcg(q + 1u)) - 1.f; g += mix(float3(z.x), z, .35f) * ((x == 0 ? 1.f : .35f) * (y == 0 ? 1.f : .35f)); }
-    e += g * P.film.x * (.35f + 1.3f * sqrt(saturate(l)) * (1.f - saturate(l))); O.write(half4(half3(saturate(e)), 1), p);
+    float3 g = 0;
+    for (int y = -1; y <= 1; y++)
+        for (int x = -1; x <= 1; x++) {
+            uint q = pcg(uint(int(p.x) + x + 8) + 7919u * uint(int(p.y) + y + 8) + 104729u * P.size.z);
+            float3 z = h3f(pcg(q)) + h3f(pcg(q + 1u)) - 1.f;
+            g += mix(float3(z.x), z, .35f) * ((x == 0 ? 1.f : .35f) * (y == 0 ? 1.f : .35f));
+        }
+    e += g * P.film.x * (.35f + 1.3f * sqrt(saturate(l)) * (1.f - saturate(l)));
+    O.write(half4(half3(saturate(e)), 1), p);
 }

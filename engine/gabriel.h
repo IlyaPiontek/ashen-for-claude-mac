@@ -8,57 +8,111 @@
 namespace gab {
 enum { SOLID = 1, GLASS = 2, SKIN = 4, DUST = 8 };
 
-struct Inst { int mesh = 0; m4 xf = ident(); f4 param = simd_make_float4(0, 0, 0, 0); uint32_t seed = 0, mask = SOLID; };
+struct Inst {
+    int mesh = 0;
+    m4 xf = ident();
+    f4 param = simd_make_float4(0, 0, 0, 0);
+    uint32_t seed = 0, mask = SOLID;
+};
 
 // Marks left in a surface by the physics log: height, moment of contact, bare wood, powder (four half floats a texel).
-struct Damage { int w = 0, h = 0; float x0 = 0, z0 = 0, sx = 1, sz = 1; std::vector<uint16_t> px; };
+struct Damage {
+    int w = 0, h = 0;
+    float x0 = 0, z0 = 0, sx = 1, sz = 1;
+    std::vector<uint16_t> px;
+};
 
 struct Scene {
-    std::vector<Mesh> mesh; std::vector<GMat> mat; std::vector<GLight> light; std::vector<Inst> inst; Damage damage;
-    f4 env[3] = {}, fog = {}, fogTint = {1, 1, 1, 1}; float simTime = 0;
-    int add(Mesh &&m) { mesh.push_back(std::move(m)); return int(mesh.size()) - 1; }
-    int put(int m, const m4 &xf = ident(), uint32_t mask = SOLID, uint32_t seed = 0) { Inst i; i.mesh = m; i.xf = xf; i.mask = mask; i.seed = seed; inst.push_back(i); return int(inst.size()) - 1; }
-    uint8_t material(const GMat &m) { mat.push_back(m); return uint8_t(mat.size() - 1); }
+    std::vector<Mesh> mesh;
+    std::vector<GMat> mat;
+    std::vector<GLight> light;
+    std::vector<Inst> inst;
+    Damage damage;
+    f4 env[3] = {}, fog = {}, fogTint = {1, 1, 1, 1};
+    float simTime = 0;
+    int add(Mesh &&m) {
+        mesh.push_back(std::move(m));
+        return int(mesh.size()) - 1;
+    }
+    int put(int m, const m4 &xf = ident(), uint32_t mask = SOLID, uint32_t seed = 0) {
+        Inst i;
+        i.mesh = m;
+        i.xf = xf;
+        i.mask = mask;
+        i.seed = seed;
+        inst.push_back(i);
+        return int(inst.size()) - 1;
+    }
+    uint8_t material(const GMat &m) {
+        mat.push_back(m);
+        return uint8_t(mat.size() - 1);
+    }
 };
-struct Camera { f3 eye = {0, .1f, 1}, at = {0, 0, 0}; float roll = 0, focal = 85, sensor = 36, fstop = 4, focus = 1, blades = 9, poly = .3f, cat = .35f, rim = .25f; };
+struct Camera {
+    f3 eye = {0, .1f, 1}, at = {0, 0, 0};
+    float roll = 0, focal = 85, sensor = 36, fstop = 4, focus = 1, blades = 9, poly = .3f, cat = .35f, rim = .25f;
+};
 
 class Film {
 public:
-    std::string name = "film", title = "Film"; int frames = 1; float fps = 24, shutter = .5f;
+    std::string name = "film", title = "Film";
+    int frames = 1;
+    float fps = 24, shutter = .5f;
     virtual ~Film() {}
     virtual void build(Scene &) = 0;
     virtual void pose(Scene &, float t) = 0;
     virtual Camera camera(float t) = 0;
     virtual GPost look(float t) = 0;
-    virtual std::vector<float> sound(int) { return {}; }           // interleaved stereo
-    virtual int check() { return 0; }                              // number of failed checks
-    virtual std::string facts() { return ""; }                     // extra key: value lines for the report
+    virtual std::vector<float> sound(int) { return {}; }  // interleaved stereo
+    virtual int check() { return 0; }                     // number of failed checks
+    virtual std::string facts() { return ""; }            // extra key: value lines for the report
 };
-Film *makeFilm();   // every film source provides this
+Film *makeFilm();  // every film source provides this
 
-struct Settings { int w = 1920, h = 1080, spp = 128, slices = 32, bounces = 9; uint32_t seed = 1; float denoise = 1; };
-struct Stats { double trace = 0, post = 0, cpu = 0, rays = 0; size_t tris = 0, inst = 0; };
+struct Settings {
+    int w = 1920, h = 1080, spp = 128, slices = 32, bounces = 9;
+    uint32_t seed = 1;
+    float denoise = 1;
+    bool look = false;
+    Camera view;
+};
+struct Stats {
+    double trace = 0, post = 0, cpu = 0, rays = 0;
+    size_t tris = 0, inst = 0;
+};
 
 class Renderer {
 public:
-    Renderer(); ~Renderer();
-    void load(Scene &);                                            // meshes, materials, damage map to the GPU
-    Stats trace(Film &, Scene &, float t, const Settings &);       // samples into the accumulators
-    void resolve(const Settings &, bool denoise);                  // accumulators to a clean linear picture
-    void develop(const GPost &);                                   // linear picture to the graded print
-    void read(std::vector<uint16_t> &half4); void write(const std::vector<uint16_t> &half4, int w, int h);
-    void raw(std::vector<float> &rgb);                             // unfiltered mean, for error measurements
-    bool png(const std::string &path); void *print();              // the graded texture (id<MTLTexture>)
-    size_t sceneTris() const; std::string gpu() const; double loadSeconds() const;
+    Renderer();
+    ~Renderer();
+    void load(Scene &);                                       // meshes, materials, damage map to the GPU
+    Stats trace(Film &, Scene &, float t, const Settings &);  // samples into the accumulators
+    void resolve(const Settings &, bool denoise);             // accumulators to a clean linear picture
+    void develop(const GPost &);                              // linear picture to the graded print
+    void read(std::vector<uint16_t> &half4);
+    void write(const std::vector<uint16_t> &half4, int w, int h);
+    void raw(std::vector<float> &rgb);  // unfiltered mean, for error measurements
+    bool png(const std::string &path);
+    void *print();  // the graded texture (id<MTLTexture>)
+    size_t sceneTris() const;
+    std::string gpu() const;
+    double loadSeconds() const;
+
 private:
-    struct Impl; std::unique_ptr<Impl> d;
+    struct Impl;
+    std::unique_ptr<Impl> d;
 };
 
-class Movie {   // hardware encoder
+class Movie {  // hardware encoder
 public:
-    Movie(const std::string &path, int w, int h, float fps, bool hevc, double mbit); ~Movie();
-    void frame(void *texture); void audio(const std::vector<float> &stereo, int rate); bool finish();
+    Movie(const std::string &path, int w, int h, float fps, bool hevc, double mbit);
+    ~Movie();
+    void frame(void *texture);
+    void audio(const std::vector<float> &stereo, int rate);
+    bool finish();
+
 private:
-    struct Impl; std::unique_ptr<Impl> d;
+    struct Impl;
+    std::unique_ptr<Impl> d;
 };
-} // namespace gab
+}  // namespace gab

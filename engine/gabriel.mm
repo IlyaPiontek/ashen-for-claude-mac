@@ -11,39 +11,150 @@
 #endif
 namespace gab {
 static double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
-static NSString *slurp(const char *p) { NSError *e = nil; NSString *s = [NSString stringWithContentsOfFile:[NSString stringWithFormat:@"%s/%s", GAB_ROOT, p] encoding:NSUTF8StringEncoding error:&e]; if (!s) { fprintf(stderr, "cannot read %s\n", p); exit(1); } return s; }
-
-static NSString *sobolTable() {   // direction numbers for three more dimensions (Joe and Kuo); the first is a bit reversal
-    struct D { int s; uint32_t a, m[5]; } dim[3] = {{1, 0, {1}}, {2, 1, {1, 3}}, {3, 1, {1, 3, 1}}}; uint32_t v[3][32];
-    for (int d = 0; d < 3; d++) { int s = dim[d].s; for (int i = 0; i < 32; i++) { if (i < s) v[d][i] = dim[d].m[i] << (31 - i); else { v[d][i] = v[d][i - s] ^ (v[d][i - s] >> s); for (int k = 1; k < s; k++) v[d][i] ^= ((dim[d].a >> (s - 1 - k)) & 1) * v[d][i - k]; } } }
-    NSMutableString *o = [NSMutableString stringWithString:@"constant uint3 SOBOL[32] = {"]; for (int i = 0; i < 32; i++) [o appendFormat:@"uint3(%uu,%uu,%uu)%s", v[0][i], v[1][i], v[2][i], i < 31 ? "," : "};\n"]; return o;
+static NSString *slurp(const char *p) {
+    NSError *e = nil;
+    NSString *s = [NSString stringWithContentsOfFile:[NSString stringWithFormat:@"%s/%s", GAB_ROOT, p]
+                                            encoding:NSUTF8StringEncoding
+                                               error:&e];
+    if (!s) {
+        fprintf(stderr, "cannot read %s\n", p);
+        exit(1);
+    }
+    return s;
 }
-static uint32_t oct(f3 n) { n /= std::fabs(n.x) + std::fabs(n.y) + std::fabs(n.z); float x = n.x, y = n.y; if (n.z < 0) { float a = (1 - std::fabs(y)) * (x >= 0 ? 1 : -1), b = (1 - std::fabs(x)) * (y >= 0 ? 1 : -1); x = a; y = b; }
-    return uint32_t(uint16_t(int16_t(std::lround(std::clamp(x, -1.f, 1.f) * 32767)))) | uint32_t(uint16_t(int16_t(std::lround(std::clamp(y, -1.f, 1.f) * 32767)))) << 16; }
-static uint32_t pack10(f3 a) { auto q = [](float x) { return uint32_t(std::lround(sat(x) * 1023)); }; return q(a.x) | q(a.y) << 10 | q(a.z) << 20; }
+
+static NSString *sobolTable() {  // direction numbers for three more dimensions (Joe and Kuo); the first is a bit reversal
+    struct D {
+        int s;
+        uint32_t a, m[5];
+    } dim[3] = {{1, 0, {1}}, {2, 1, {1, 3}}, {3, 1, {1, 3, 1}}};
+    uint32_t v[3][32];
+    for (int d = 0; d < 3; d++) {
+        int s = dim[d].s;
+        for (int i = 0; i < 32; i++) {
+            if (i < s) v[d][i] = dim[d].m[i] << (31 - i);
+            else {
+                v[d][i] = v[d][i - s] ^ (v[d][i - s] >> s);
+                for (int k = 1; k < s; k++) v[d][i] ^= ((dim[d].a >> (s - 1 - k)) & 1) * v[d][i - k];
+            }
+        }
+    }
+    NSMutableString *o = [NSMutableString stringWithString:@"constant uint3 SOBOL[32] = {"];
+    for (int i = 0; i < 32; i++) [o appendFormat:@"uint3(%uu,%uu,%uu)%s", v[0][i], v[1][i], v[2][i], i < 31 ? "," : "};\n"];
+    return o;
+}
+static uint32_t oct(f3 n) {
+    n /= std::fabs(n.x) + std::fabs(n.y) + std::fabs(n.z);
+    float x = n.x, y = n.y;
+    if (n.z < 0) {
+        float a = (1 - std::fabs(y)) * (x >= 0 ? 1 : -1), b = (1 - std::fabs(x)) * (y >= 0 ? 1 : -1);
+        x = a;
+        y = b;
+    }
+    return uint32_t(uint16_t(int16_t(std::lround(std::clamp(x, -1.f, 1.f) * 32767)))) |
+           uint32_t(uint16_t(int16_t(std::lround(std::clamp(y, -1.f, 1.f) * 32767)))) << 16;
+}
+static uint32_t pack10(f3 a) {
+    auto q = [](float x) { return uint32_t(std::lround(sat(x) * 1023)); };
+    return q(a.x) | q(a.y) << 10 | q(a.z) << 20;
+}
 
 struct Renderer::Impl {
-    id<MTLDevice> dev; id<MTLCommandQueue> q; id<MTLComputePipelineState> pTrace, pResolve, pDenoise, pDown, pUp, pGrade;
-    NSMutableArray<id<MTLAccelerationStructure>> *blas; id<MTLResidencySet> live; id<MTLBuffer> mats; id<MTLTexture> dmg; size_t nMat = 0, tris = 0; std::vector<size_t> meshTris; double loadT = 0;
-    std::vector<id<MTLAccelerationStructure>> tlas; std::vector<id<MTLBuffer>> tScratch, tInst, tData; size_t tCap = 0;
-    int w = 0, h = 0; id<MTLBuffer> acc, sqr, alb, nrm; id<MTLTexture> A, B, V, F1, F2, M, HDR, OUT; std::vector<id<MTLTexture>> pyr, pyu; float dmgBox[4] = {0, 0, 1, 1};
+    id<MTLDevice> dev;
+    id<MTLCommandQueue> q;
+    id<MTLComputePipelineState> pTrace, pResolve, pDenoise, pDown, pUp, pGrade;
+    NSMutableArray<id<MTLAccelerationStructure>> *blas;
+    id<MTLResidencySet> live;
+    id<MTLBuffer> mats;
+    id<MTLTexture> dmg;
+    size_t nMat = 0, tris = 0;
+    std::vector<size_t> meshTris;
+    double loadT = 0;
+    std::vector<id<MTLAccelerationStructure>> tlas;
+    std::vector<id<MTLBuffer>> tScratch, tInst, tData;
+    size_t tCap = 0;
+    int w = 0, h = 0;
+    id<MTLBuffer> acc, sqr, alb, nrm;
+    id<MTLTexture> A, B, V, F1, F2, M, HDR, OUT;
+    std::vector<id<MTLTexture>> pyr, pyu;
+    float dmgBox[4] = {0, 0, 1, 1};
 
-    id<MTLComputePipelineState> pipe(id<MTLLibrary> l, NSString *n) { NSError *e = nil; MTLComputePipelineDescriptor *d = [MTLComputePipelineDescriptor new]; d.computeFunction = [l newFunctionWithName:n]; d.threadGroupSizeIsMultipleOfThreadExecutionWidth = NO; auto p = [dev newComputePipelineStateWithDescriptor:d options:0 reflection:nil error:&e]; if (!p) { fprintf(stderr, "pipeline %s: %s\n", n.UTF8String, e.localizedDescription.UTF8String); exit(1); } return p; }
+    id<MTLComputePipelineState> pipe(id<MTLLibrary> l, NSString *n) {
+        NSError *e = nil;
+        MTLComputePipelineDescriptor *d = [MTLComputePipelineDescriptor new];
+        d.computeFunction = [l newFunctionWithName:n];
+        d.threadGroupSizeIsMultipleOfThreadExecutionWidth = NO;
+        auto p = [dev newComputePipelineStateWithDescriptor:d options:0 reflection:nil error:&e];
+        if (!p) {
+            fprintf(stderr, "pipeline %s: %s\n", n.UTF8String, e.localizedDescription.UTF8String);
+            exit(1);
+        }
+        return p;
+    }
     Impl() {
-        dev = MTLCreateSystemDefaultDevice(); q = [dev newCommandQueue]; NSError *e = nil; MTLCompileOptions *o = [MTLCompileOptions new]; o.mathMode = MTLMathModeFast;
-        NSMutableString *s = [NSMutableString stringWithString:@"#include <metal_stdlib>\n#include <metal_raytracing>\nusing namespace metal; using namespace raytracing;\n"]; [s appendString:sobolTable()];
-        for (const char *f : {"engine/shared.h", "engine/shaders/lib.metal", "engine/shaders/materials.metal", "engine/shaders/trace.metal", "engine/shaders/post.metal"}) { [s appendString:slurp(f)]; [s appendString:@"\n"]; }
-        id<MTLLibrary> l = [dev newLibraryWithSource:s options:o error:&e]; if (!l) { fprintf(stderr, "%s\n", e.localizedDescription.UTF8String); exit(1); }
-        pTrace = pipe(l, @"trace"); pResolve = pipe(l, @"resolve"); pDenoise = pipe(l, @"denoise"); pDown = pipe(l, @"down"); pUp = pipe(l, @"up"); pGrade = pipe(l, @"grade");
-        live = [dev newResidencySetWithDescriptor:[MTLResidencySetDescriptor new] error:&e]; [q addResidencySet:live];
+        dev = MTLCreateSystemDefaultDevice();
+        q = [dev newCommandQueue];
+        NSError *e = nil;
+        MTLCompileOptions *o = [MTLCompileOptions new];
+        o.mathMode = MTLMathModeFast;
+        NSMutableString *s = [NSMutableString
+            stringWithString:@"#include <metal_stdlib>\n#include <metal_raytracing>\nusing namespace metal; using namespace raytracing;\n"];
+        [s appendString:sobolTable()];
+        for (const char *f : {"engine/shared.h", "engine/shaders/lib.metal", "engine/shaders/materials.metal", "engine/shaders/trace.metal",
+                 "engine/shaders/post.metal"}) {
+            [s appendString:slurp(f)];
+            [s appendString:@"\n"];
+        }
+        id<MTLLibrary> l = [dev newLibraryWithSource:s options:o error:&e];
+        if (!l) {
+            fprintf(stderr, "%s\n", e.localizedDescription.UTF8String);
+            exit(1);
+        }
+        pTrace = pipe(l, @"trace");
+        pResolve = pipe(l, @"resolve");
+        pDenoise = pipe(l, @"denoise");
+        pDown = pipe(l, @"down");
+        pUp = pipe(l, @"up");
+        pGrade = pipe(l, @"grade");
+        live = [dev newResidencySetWithDescriptor:[MTLResidencySetDescriptor new] error:&e];
+        [q addResidencySet:live];
     }
-    id<MTLTexture> tex(int W, int H, MTLPixelFormat f, bool shared = false) { MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:f width:W height:H mipmapped:NO]; d.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; d.storageMode = shared ? MTLStorageModeShared : MTLStorageModePrivate; return [dev newTextureWithDescriptor:d]; }
+    id<MTLTexture> tex(int W, int H, MTLPixelFormat f, bool shared = false) {
+        MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:f width:W height:H mipmapped:NO];
+        d.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+        d.storageMode = shared ? MTLStorageModeShared : MTLStorageModePrivate;
+        return [dev newTextureWithDescriptor:d];
+    }
     void size(int W, int H) {
-        if (W == w && H == h) return; w = W; h = H; size_t n = size_t(W) * H * 16; auto b = [&](size_t k) { return [dev newBufferWithLength:k options:MTLResourceStorageModeShared]; };
-        acc = b(n * 2); sqr = b(n); alb = b(n); nrm = b(n); const auto hf = MTLPixelFormatRGBA16Float; A = tex(W, H, hf); B = tex(W, H, hf); V = tex(W, H, hf); F1 = tex(W, H, hf); F2 = tex(W, H, hf); M = tex(W, H, hf, true); HDR = tex(W, H, hf, true); OUT = tex(W, H, MTLPixelFormatBGRA8Unorm, true);
-        pyr.clear(); pyu.clear(); for (int k = 1; k <= 8 && (H >> k) >= 4; k++) { pyr.push_back(tex(W >> k, H >> k, hf)); pyu.push_back(tex(W >> k, H >> k, hf)); }
+        if (W == w && H == h) return;
+        w = W;
+        h = H;
+        size_t n = size_t(W) * H * 16;
+        auto b = [&](size_t k) { return [dev newBufferWithLength:k options:MTLResourceStorageModeShared]; };
+        acc = b(n * 2);
+        sqr = b(n);
+        alb = b(n);
+        nrm = b(n);
+        const auto hf = MTLPixelFormatRGBA16Float;
+        A = tex(W, H, hf);
+        B = tex(W, H, hf);
+        V = tex(W, H, hf);
+        F1 = tex(W, H, hf);
+        F2 = tex(W, H, hf);
+        M = tex(W, H, hf, true);
+        HDR = tex(W, H, hf, true);
+        OUT = tex(W, H, MTLPixelFormatBGRA8Unorm, true);
+        pyr.clear();
+        pyu.clear();
+        for (int k = 1; k <= 8 && (H >> k) >= 4; k++) {
+            pyr.push_back(tex(W >> k, H >> k, hf));
+            pyu.push_back(tex(W >> k, H >> k, hf));
+        }
     }
-    void run(id<MTLComputeCommandEncoder> e, id<MTLComputePipelineState> p, int W, int H) { [e setComputePipelineState:p]; [e dispatchThreads:MTLSizeMake(W, H, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)]; }
+    void run(id<MTLComputeCommandEncoder> e, id<MTLComputePipelineState> p, int W, int H) {
+        [e setComputePipelineState:p];
+        [e dispatchThreads:MTLSizeMake(W, H, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+    }
 };
 Renderer::Renderer() : d(new Impl) {}
 Renderer::~Renderer() {}
@@ -53,88 +164,339 @@ double Renderer::loadSeconds() const { return d->loadT; }
 
 void Renderer::load(Scene &s) {
     @autoreleasepool {
-        double t0 = now(); d->blas = [NSMutableArray new]; d->tris = 0; d->meshTris.clear();
-        std::vector<id<MTLBuffer>> keep; id<MTLCommandBuffer> cb = [d->q commandBuffer]; id<MTLBuffer> sizes = [d->dev newBufferWithLength:std::max<size_t>(8, s.mesh.size() * 8) options:MTLResourceStorageModeShared];
+        double t0 = now();
+        d->blas = [NSMutableArray new];
+        d->tris = 0;
+        d->meshTris.clear();
+        std::vector<id<MTLBuffer>> keep;
+        id<MTLCommandBuffer> cb = [d->q commandBuffer];
+        id<MTLBuffer> sizes = [d->dev newBufferWithLength:std::max<size_t>(8, s.mesh.size() * 8) options:MTLResourceStorageModeShared];
         std::vector<id<MTLAccelerationStructure>> big;
         for (size_t k = 0; k < s.mesh.size(); k++) {
-            Mesh &m = s.mesh[k]; size_t n = m.tris(); d->meshTris.push_back(n); d->tris += n;
-            id<MTLBuffer> vb = [d->dev newBufferWithLength:m.p.size() * 12 options:MTLResourceStorageModeShared], ib = [d->dev newBufferWithBytes:m.i.data() length:m.i.size() * 4 options:MTLResourceStorageModeShared], pb = [d->dev newBufferWithLength:n * sizeof(GPrim) options:MTLResourceStorageModeShared];
-            float *v = (float *)vb.contents; for (size_t j = 0; j < m.p.size(); j++) { v[j * 3] = m.p[j].x; v[j * 3 + 1] = m.p[j].y; v[j * 3 + 2] = m.p[j].z; }
-            GPrim *g = (GPrim *)pb.contents; const Mesh *mp = &m;
-            parallel((n + 16383) / 16384, [=](size_t b) { for (size_t j = b * 16384; j < std::min(n, (b + 1) * 16384); j++) { uint32_t a = mp->i[j * 3], c = mp->i[j * 3 + 1], e = mp->i[j * 3 + 2]; f3 ng = unit(cross(mp->p[c] - mp->p[a], mp->p[e] - mp->p[a])); if (dot(ng, mp->n[a] + mp->n[c] + mp->n[e]) < 0) ng = -ng;
-                g[j].ng = oct(ng); g[j].n[0] = oct(mp->n[a]); g[j].n[1] = oct(mp->n[c]); g[j].n[2] = oct(mp->n[e]); g[j].mat = mp->m[j]; g[j].a[0] = pack10(mp->a[a]); g[j].a[1] = pack10(mp->a[c]); g[j].a[2] = pack10(mp->a[e]); } });
-            MTLAccelerationStructureTriangleGeometryDescriptor *t = [MTLAccelerationStructureTriangleGeometryDescriptor descriptor]; t.vertexBuffer = vb; t.vertexStride = 12; t.indexBuffer = ib; t.indexType = MTLIndexTypeUInt32; t.triangleCount = n; t.primitiveDataBuffer = pb; t.primitiveDataStride = sizeof(GPrim); t.primitiveDataElementSize = sizeof(GPrim); t.opaque = YES;
-            MTLPrimitiveAccelerationStructureDescriptor *p = [MTLPrimitiveAccelerationStructureDescriptor descriptor]; p.geometryDescriptors = @[ t ];
-            MTLAccelerationStructureSizes z = [d->dev accelerationStructureSizesWithDescriptor:p]; id<MTLAccelerationStructure> a = [d->dev newAccelerationStructureWithSize:z.accelerationStructureSize]; id<MTLBuffer> sc = [d->dev newBufferWithLength:z.buildScratchBufferSize options:MTLResourceStorageModePrivate];
-            id<MTLAccelerationStructureCommandEncoder> e = [cb accelerationStructureCommandEncoder]; [e buildAccelerationStructure:a descriptor:p scratchBuffer:sc scratchBufferOffset:0]; [e writeCompactedAccelerationStructureSize:a toBuffer:sizes offset:k * 8 sizeDataType:MTLDataTypeULong]; [e endEncoding]; big.push_back(a);
-            keep.push_back(vb); keep.push_back(ib); keep.push_back(pb); keep.push_back(sc);
+            Mesh &m = s.mesh[k];
+            size_t n = m.tris();
+            d->meshTris.push_back(n);
+            d->tris += n;
+            id<MTLBuffer> vb = [d->dev newBufferWithLength:m.p.size() * 12 options:MTLResourceStorageModeShared],
+                          ib = [d->dev newBufferWithBytes:m.i.data() length:m.i.size() * 4 options:MTLResourceStorageModeShared],
+                          pb = [d->dev newBufferWithLength:n * sizeof(GPrim) options:MTLResourceStorageModeShared];
+            float *v = (float *)vb.contents;
+            for (size_t j = 0; j < m.p.size(); j++) {
+                v[j * 3] = m.p[j].x;
+                v[j * 3 + 1] = m.p[j].y;
+                v[j * 3 + 2] = m.p[j].z;
+            }
+            GPrim *g = (GPrim *)pb.contents;
+            const Mesh *mp = &m;
+            parallel((n + 16383) / 16384, [=](size_t b) {
+                for (size_t j = b * 16384; j < std::min(n, (b + 1) * 16384); j++) {
+                    uint32_t a = mp->i[j * 3], c = mp->i[j * 3 + 1], e = mp->i[j * 3 + 2];
+                    f3 ng = unit(cross(mp->p[c] - mp->p[a], mp->p[e] - mp->p[a]));
+                    if (dot(ng, mp->n[a] + mp->n[c] + mp->n[e]) < 0) ng = -ng;
+                    g[j].ng = oct(ng);
+                    g[j].n[0] = oct(mp->n[a]);
+                    g[j].n[1] = oct(mp->n[c]);
+                    g[j].n[2] = oct(mp->n[e]);
+                    g[j].mat = mp->m[j];
+                    g[j].a[0] = pack10(mp->a[a]);
+                    g[j].a[1] = pack10(mp->a[c]);
+                    g[j].a[2] = pack10(mp->a[e]);
+                }
+            });
+            MTLAccelerationStructureTriangleGeometryDescriptor *t = [MTLAccelerationStructureTriangleGeometryDescriptor descriptor];
+            t.vertexBuffer = vb;
+            t.vertexStride = 12;
+            t.indexBuffer = ib;
+            t.indexType = MTLIndexTypeUInt32;
+            t.triangleCount = n;
+            t.primitiveDataBuffer = pb;
+            t.primitiveDataStride = sizeof(GPrim);
+            t.primitiveDataElementSize = sizeof(GPrim);
+            t.opaque = YES;
+            MTLPrimitiveAccelerationStructureDescriptor *p = [MTLPrimitiveAccelerationStructureDescriptor descriptor];
+            p.geometryDescriptors = @[ t ];
+            MTLAccelerationStructureSizes z = [d->dev accelerationStructureSizesWithDescriptor:p];
+            id<MTLAccelerationStructure> a = [d->dev newAccelerationStructureWithSize:z.accelerationStructureSize];
+            id<MTLBuffer> sc = [d->dev newBufferWithLength:z.buildScratchBufferSize options:MTLResourceStorageModePrivate];
+            id<MTLAccelerationStructureCommandEncoder> e = [cb accelerationStructureCommandEncoder];
+            [e buildAccelerationStructure:a descriptor:p scratchBuffer:sc scratchBufferOffset:0];
+            [e writeCompactedAccelerationStructureSize:a toBuffer:sizes offset:k * 8 sizeDataType:MTLDataTypeULong];
+            [e endEncoding];
+            big.push_back(a);
+            keep.push_back(vb);
+            keep.push_back(ib);
+            keep.push_back(pb);
+            keep.push_back(sc);
         }
-        [cb commit]; [cb waitUntilCompleted]; if (cb.error) { fprintf(stderr, "BLAS build: %s\n", cb.error.localizedDescription.UTF8String); exit(1); }
-        cb = [d->q commandBuffer]; id<MTLAccelerationStructureCommandEncoder> e = [cb accelerationStructureCommandEncoder];
-        for (size_t k = 0; k < big.size(); k++) { id<MTLAccelerationStructure> c = [d->dev newAccelerationStructureWithSize:((uint64_t *)sizes.contents)[k]]; [e copyAndCompactAccelerationStructure:big[k] toAccelerationStructure:c]; [d->blas addObject:c]; [d->live addAllocation:c]; }
-        [e endEncoding]; [cb commit]; [cb waitUntilCompleted]; [d->live commit]; [d->live requestResidency];
-        for (auto &m : s.mesh) { m.p = {}; m.n = {}; m.a = {}; m.i = {}; m.m = {}; }
-        d->mats = [d->dev newBufferWithBytes:s.mat.data() length:s.mat.size() * sizeof(GMat) options:MTLResourceStorageModeShared]; d->nMat = s.mat.size();
-        MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float width:std::max(1, s.damage.w) height:std::max(1, s.damage.h) mipmapped:NO]; td.storageMode = MTLStorageModeShared; d->dmg = [d->dev newTextureWithDescriptor:td];
-        if (s.damage.w) { [d->dmg replaceRegion:MTLRegionMake2D(0, 0, s.damage.w, s.damage.h) mipmapLevel:0 withBytes:s.damage.px.data() bytesPerRow:size_t(s.damage.w) * 8]; d->dmgBox[0] = s.damage.x0; d->dmgBox[1] = s.damage.z0; d->dmgBox[2] = 1 / s.damage.sx; d->dmgBox[3] = 1 / s.damage.sz; s.damage.px = {}; }
-        else { uint16_t z[4] = {0, 0, 0, 0}; [d->dmg replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:z bytesPerRow:8]; d->dmgBox[0] = 1e6; d->dmgBox[1] = 1e6; }
+        [cb commit];
+        [cb waitUntilCompleted];
+        if (cb.error) {
+            fprintf(stderr, "BLAS build: %s\n", cb.error.localizedDescription.UTF8String);
+            exit(1);
+        }
+        cb = [d->q commandBuffer];
+        id<MTLAccelerationStructureCommandEncoder> e = [cb accelerationStructureCommandEncoder];
+        for (size_t k = 0; k < big.size(); k++) {
+            id<MTLAccelerationStructure> c = [d->dev newAccelerationStructureWithSize:((uint64_t *)sizes.contents)[k]];
+            [e copyAndCompactAccelerationStructure:big[k] toAccelerationStructure:c];
+            [d->blas addObject:c];
+            [d->live addAllocation:c];
+        }
+        [e endEncoding];
+        [cb commit];
+        [cb waitUntilCompleted];
+        [d->live commit];
+        [d->live requestResidency];
+        for (auto &m : s.mesh) {
+            m.p = {};
+            m.n = {};
+            m.a = {};
+            m.i = {};
+            m.m = {};
+        }
+        d->mats = [d->dev newBufferWithBytes:s.mat.data() length:s.mat.size() * sizeof(GMat) options:MTLResourceStorageModeShared];
+        d->nMat = s.mat.size();
+        MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float
+                                                                                      width:std::max(1, s.damage.w)
+                                                                                     height:std::max(1, s.damage.h)
+                                                                                  mipmapped:NO];
+        td.storageMode = MTLStorageModeShared;
+        d->dmg = [d->dev newTextureWithDescriptor:td];
+        if (s.damage.w) {
+            [d->dmg replaceRegion:MTLRegionMake2D(0, 0, s.damage.w, s.damage.h)
+                      mipmapLevel:0
+                        withBytes:s.damage.px.data()
+                      bytesPerRow:size_t(s.damage.w) * 8];
+            d->dmgBox[0] = s.damage.x0;
+            d->dmgBox[1] = s.damage.z0;
+            d->dmgBox[2] = 1 / s.damage.sx;
+            d->dmgBox[3] = 1 / s.damage.sz;
+            s.damage.px = {};
+        } else {
+            uint16_t z[4] = {0, 0, 0, 0};
+            [d->dmg replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:z bytesPerRow:8];
+            d->dmgBox[0] = 1e6;
+            d->dmgBox[1] = 1e6;
+        }
         d->loadT = now() - t0;
     }
 }
 
 Stats Renderer::trace(Film &film, Scene &s, float t, const Settings &o) {
-    Stats st; @autoreleasepool {
-        d->size(o.w, o.h); double c0 = now(); memset(d->acc.contents, 0, d->acc.length); memset(d->sqr.contents, 0, d->sqr.length); memset(d->alb.contents, 0, d->alb.length); memset(d->nrm.contents, 0, d->nrm.length);
-        int slices = std::max(2, std::min(o.slices, o.spp)) & ~1, per = std::max(1, o.spp / slices); NSMutableArray<id<MTLCommandBuffer>> *cbs = [NSMutableArray new]; float open = film.shutter / film.fps;
-        while (int(d->tInst.size()) < slices) { d->tInst.push_back(nil); d->tData.push_back(nil); d->tlas.push_back(nil); d->tScratch.push_back(nil); }
-        for (int k = 0; k < slices; k++) {
-            float ts = t + open * ((k + .5f) / slices - .5f); film.pose(s, ts); Camera c = film.camera(ts); size_t n = s.inst.size(); if (!k) { st.inst = n; for (auto &i : s.inst) st.tris += d->meshTris[i.mesh]; }
-            if (!d->tInst[k] || d->tInst[k].length < n * sizeof(MTLAccelerationStructureUserIDInstanceDescriptor)) { size_t cap = n + n / 4 + 16; d->tInst[k] = [d->dev newBufferWithLength:cap * sizeof(MTLAccelerationStructureUserIDInstanceDescriptor) options:MTLResourceStorageModeShared]; d->tData[k] = [d->dev newBufferWithLength:cap * sizeof(GInst) options:MTLResourceStorageModeShared]; d->tlas[k] = nil; }
-            auto *di = (MTLAccelerationStructureUserIDInstanceDescriptor *)d->tInst[k].contents; auto *gi = (GInst *)d->tData[k].contents;
-            for (size_t j = 0; j < n; j++) {
-                const Inst &i = s.inst[j]; auto &x = di[j]; for (int c2 = 0; c2 < 4; c2++) x.transformationMatrix.columns[c2] = MTLPackedFloat3Make(i.xf.columns[c2].x, i.xf.columns[c2].y, i.xf.columns[c2].z);
-                x.options = MTLAccelerationStructureInstanceOptionOpaque | MTLAccelerationStructureInstanceOptionDisableTriangleCulling; x.mask = i.mask; x.intersectionFunctionTableOffset = 0; x.accelerationStructureIndex = i.mesh; x.userID = uint32_t(j);
-                m4 r = simd_transpose(i.xf), v = simd_transpose(simd_inverse(i.xf)); for (int a = 0; a < 3; a++) { gi[j].o2w[a] = r.columns[a]; gi[j].w2o[a] = v.columns[a]; } gi[j].param = i.param; gi[j].info = simd_make_uint4(i.seed, 0, 0, 0);
-            }
-            MTLInstanceAccelerationStructureDescriptor *id_ = [MTLInstanceAccelerationStructureDescriptor descriptor]; id_.instancedAccelerationStructures = d->blas; id_.instanceCount = n; id_.instanceDescriptorBuffer = d->tInst[k]; id_.instanceDescriptorType = MTLAccelerationStructureInstanceDescriptorTypeUserID; id_.instanceDescriptorStride = sizeof(MTLAccelerationStructureUserIDInstanceDescriptor);
-            MTLAccelerationStructureSizes z = [d->dev accelerationStructureSizesWithDescriptor:id_]; if (!d->tlas[k] || d->tlas[k].size < z.accelerationStructureSize || d->tScratch[k].length < z.buildScratchBufferSize) { d->tlas[k] = [d->dev newAccelerationStructureWithSize:z.accelerationStructureSize * 5 / 4]; d->tScratch[k] = [d->dev newBufferWithLength:std::max<size_t>(16, z.buildScratchBufferSize * 5 / 4) options:MTLResourceStorageModePrivate]; }
-            GFrame F = {}; f3 fw = unit(c.at - c.eye), rt = unit(cross(fw, V(0, 1, 0))), up = cross(rt, fw); f3 r2 = rt * std::cos(c.roll) + up * std::sin(c.roll), u2 = up * std::cos(c.roll) - rt * std::sin(c.roll); float tx = c.sensor * .5f / c.focal;
-            F.eye = simd_make_float4(c.eye, c.focal * .0005f / c.fstop); F.right = simd_make_float4(r2, tx); F.up = simd_make_float4(u2, tx * o.h / o.w); F.fwd = simd_make_float4(fw, c.focus); F.lens = simd_make_float4(c.blades, c.poly, c.cat, c.rim); F.fog = s.fog; F.fogTint = s.fogTint; for (int a = 0; a < 3; a++) F.env[a] = s.env[a];
-            F.time = simd_make_float4(ts, s.simTime, 0, 0); F.size = simd_make_uint4(o.w, o.h, per, (k / 2) * per); F.ctl = simd_make_uint4(o.bounces, uint32_t(s.light.size()), o.seed, uint32_t(k & 1)); F.clampv = simd_make_float4(12, .3f, 0, 0); F.dmg = simd_make_float4(d->dmgBox[0], d->dmgBox[1], d->dmgBox[2], d->dmgBox[3]);
-            id<MTLCommandBuffer> cb = [d->q commandBuffer]; id<MTLAccelerationStructureCommandEncoder> ae = [cb accelerationStructureCommandEncoder]; [ae buildAccelerationStructure:d->tlas[k] descriptor:id_ scratchBuffer:d->tScratch[k] scratchBufferOffset:0]; [ae endEncoding];
-            id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder]; [e setBytes:&F length:sizeof F atIndex:0]; [e setAccelerationStructure:d->tlas[k] atBufferIndex:1]; [e setBuffer:d->tData[k] offset:0 atIndex:2]; [e setBuffer:d->mats offset:0 atIndex:3]; [e setBytes:s.light.data() length:s.light.size() * sizeof(GLight) atIndex:4];
-            [e setBuffer:d->acc offset:0 atIndex:5]; [e setBuffer:d->sqr offset:0 atIndex:6]; [e setBuffer:d->alb offset:0 atIndex:7]; [e setBuffer:d->nrm offset:0 atIndex:8]; [e setTexture:d->dmg atIndex:0]; d->run(e, d->pTrace, o.w, o.h); [e endEncoding]; [cb commit]; [cbs addObject:cb];
+    Stats st;
+    @autoreleasepool {
+        d->size(o.w, o.h);
+        double c0 = now();
+        memset(d->acc.contents, 0, d->acc.length);
+        memset(d->sqr.contents, 0, d->sqr.length);
+        memset(d->alb.contents, 0, d->alb.length);
+        memset(d->nrm.contents, 0, d->nrm.length);
+        int slices = std::max(2, std::min(o.slices, o.spp)) & ~1, per = std::max(1, o.spp / slices);
+        NSMutableArray<id<MTLCommandBuffer>> *cbs = [NSMutableArray new];
+        float open = film.shutter / film.fps;
+        while (int(d->tInst.size()) < slices) {
+            d->tInst.push_back(nil);
+            d->tData.push_back(nil);
+            d->tlas.push_back(nil);
+            d->tScratch.push_back(nil);
         }
-        st.cpu = now() - c0; [cbs.lastObject waitUntilCompleted]; for (id<MTLCommandBuffer> cb in cbs) { if (cb.error) { fprintf(stderr, "trace: %s\n", cb.error.localizedDescription.UTF8String); exit(1); } }
-        st.trace = cbs.lastObject.GPUEndTime - cbs.firstObject.GPUStartTime; const float *r = (const float *)d->sqr.contents; for (size_t i = 0, n = size_t(o.w) * o.h; i < n; i++) st.rays += r[i * 4 + 3];
+        for (int k = 0; k < slices; k++) {
+            float ts = t + open * ((k + .5f) / slices - .5f);
+            film.pose(s, ts);
+            Camera c = o.look ? o.view : film.camera(ts);
+            size_t n = s.inst.size();
+            if (!k) {
+                st.inst = n;
+                for (auto &i : s.inst) st.tris += d->meshTris[i.mesh];
+            }
+            if (!d->tInst[k] || d->tInst[k].length < n * sizeof(MTLAccelerationStructureUserIDInstanceDescriptor)) {
+                size_t cap = n + n / 4 + 16;
+                d->tInst[k] = [d->dev newBufferWithLength:cap * sizeof(MTLAccelerationStructureUserIDInstanceDescriptor)
+                                                  options:MTLResourceStorageModeShared];
+                d->tData[k] = [d->dev newBufferWithLength:cap * sizeof(GInst) options:MTLResourceStorageModeShared];
+                d->tlas[k] = nil;
+            }
+            auto *di = (MTLAccelerationStructureUserIDInstanceDescriptor *)d->tInst[k].contents;
+            auto *gi = (GInst *)d->tData[k].contents;
+            for (size_t j = 0; j < n; j++) {
+                const Inst &i = s.inst[j];
+                auto &x = di[j];
+                for (int c2 = 0; c2 < 4; c2++)
+                    x.transformationMatrix.columns[c2] = MTLPackedFloat3Make(i.xf.columns[c2].x, i.xf.columns[c2].y, i.xf.columns[c2].z);
+                x.options = MTLAccelerationStructureInstanceOptionOpaque | MTLAccelerationStructureInstanceOptionDisableTriangleCulling;
+                x.mask = i.mask;
+                x.intersectionFunctionTableOffset = 0;
+                x.accelerationStructureIndex = i.mesh;
+                x.userID = uint32_t(j);
+                m4 r = simd_transpose(i.xf), v = simd_transpose(simd_inverse(i.xf));
+                for (int a = 0; a < 3; a++) {
+                    gi[j].o2w[a] = r.columns[a];
+                    gi[j].w2o[a] = v.columns[a];
+                }
+                gi[j].param = i.param;
+                gi[j].info = simd_make_uint4(i.seed, 0, 0, 0);
+            }
+            MTLInstanceAccelerationStructureDescriptor *id_ = [MTLInstanceAccelerationStructureDescriptor descriptor];
+            id_.instancedAccelerationStructures = d->blas;
+            id_.instanceCount = n;
+            id_.instanceDescriptorBuffer = d->tInst[k];
+            id_.instanceDescriptorType = MTLAccelerationStructureInstanceDescriptorTypeUserID;
+            id_.instanceDescriptorStride = sizeof(MTLAccelerationStructureUserIDInstanceDescriptor);
+            MTLAccelerationStructureSizes z = [d->dev accelerationStructureSizesWithDescriptor:id_];
+            if (!d->tlas[k] || d->tlas[k].size < z.accelerationStructureSize || d->tScratch[k].length < z.buildScratchBufferSize) {
+                d->tlas[k] = [d->dev newAccelerationStructureWithSize:z.accelerationStructureSize * 5 / 4];
+                d->tScratch[k] = [d->dev newBufferWithLength:std::max<size_t>(16, z.buildScratchBufferSize * 5 / 4)
+                                                     options:MTLResourceStorageModePrivate];
+            }
+            GFrame F = {};
+            f3 fw = unit(c.at - c.eye), rt = unit(cross(fw, V(0, 1, 0))), up = cross(rt, fw);
+            f3 r2 = rt * std::cos(c.roll) + up * std::sin(c.roll), u2 = up * std::cos(c.roll) - rt * std::sin(c.roll);
+            float tx = c.sensor * .5f / c.focal;
+            F.eye = simd_make_float4(c.eye, c.focal * .0005f / c.fstop);
+            F.right = simd_make_float4(r2, tx);
+            F.up = simd_make_float4(u2, tx * o.h / o.w);
+            F.fwd = simd_make_float4(fw, c.focus);
+            F.lens = simd_make_float4(c.blades, c.poly, c.cat, c.rim);
+            F.fog = s.fog;
+            F.fogTint = s.fogTint;
+            for (int a = 0; a < 3; a++) F.env[a] = s.env[a];
+            F.time = simd_make_float4(ts, s.simTime, 0, 0);
+            F.size = simd_make_uint4(o.w, o.h, per, (k / 2) * per);
+            F.ctl = simd_make_uint4(o.bounces, uint32_t(s.light.size()), o.seed, uint32_t(k & 1));
+            F.clampv = simd_make_float4(8, .3f, 0, 0);
+            F.dmg = simd_make_float4(d->dmgBox[0], d->dmgBox[1], d->dmgBox[2], d->dmgBox[3]);
+            id<MTLCommandBuffer> cb = [d->q commandBuffer];
+            id<MTLAccelerationStructureCommandEncoder> ae = [cb accelerationStructureCommandEncoder];
+            [ae buildAccelerationStructure:d->tlas[k] descriptor:id_ scratchBuffer:d->tScratch[k] scratchBufferOffset:0];
+            [ae endEncoding];
+            id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder];
+            [e setBytes:&F length:sizeof F atIndex:0];
+            [e setAccelerationStructure:d->tlas[k] atBufferIndex:1];
+            [e setBuffer:d->tData[k] offset:0 atIndex:2];
+            [e setBuffer:d->mats offset:0 atIndex:3];
+            [e setBytes:s.light.data() length:s.light.size() * sizeof(GLight) atIndex:4];
+            [e setBuffer:d->acc offset:0 atIndex:5];
+            [e setBuffer:d->sqr offset:0 atIndex:6];
+            [e setBuffer:d->alb offset:0 atIndex:7];
+            [e setBuffer:d->nrm offset:0 atIndex:8];
+            [e setTexture:d->dmg atIndex:0];
+            d->run(e, d->pTrace, o.w, o.h);
+            [e endEncoding];
+            [cb commit];
+            [cbs addObject:cb];
+        }
+        st.cpu = now() - c0;
+        [cbs.lastObject waitUntilCompleted];
+        for (id<MTLCommandBuffer> cb in cbs) {
+            if (cb.error) {
+                fprintf(stderr, "trace: %s\n", cb.error.localizedDescription.UTF8String);
+                exit(1);
+            }
+        }
+        st.trace = cbs.lastObject.GPUEndTime - cbs.firstObject.GPUStartTime;
+        const float *r = (const float *)d->sqr.contents;
+        for (size_t i = 0, n = size_t(o.w) * o.h; i < n; i++) st.rays += r[i * 4 + 3];
     }
     return st;
 }
 void Renderer::resolve(const Settings &o, bool denoise) {
     @autoreleasepool {
-        GPost P = {}; P.size = simd_make_uint4(o.w, o.h, 0, 0); id<MTLCommandBuffer> cb = [d->q commandBuffer]; id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder]; [e setBytes:&P length:sizeof P atIndex:0]; [e setBuffer:d->acc offset:0 atIndex:5]; [e setBuffer:d->sqr offset:0 atIndex:6]; [e setBuffer:d->alb offset:0 atIndex:7]; [e setBuffer:d->nrm offset:0 atIndex:8];
-        id<MTLTexture> t[] = {d->A, d->B, d->V, d->F1, d->F2, denoise ? d->M : d->HDR}; for (int k = 0; k < 6; k++) [e setTexture:t[k] atIndex:k]; d->run(e, d->pResolve, o.w, o.h);
-        if (denoise) { f4 K = simd_make_float4(7, .55f, .12f, 0); [e setBytes:&K length:16 atIndex:1]; [e setTexture:d->HDR atIndex:6]; d->run(e, d->pDenoise, o.w, o.h); } [e endEncoding]; [cb commit]; [cb waitUntilCompleted];
+        GPost P = {};
+        P.size = simd_make_uint4(o.w, o.h, 0, denoise ? 1 : 0);
+        id<MTLCommandBuffer> cb = [d->q commandBuffer];
+        id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder];
+        [e setBytes:&P length:sizeof P atIndex:0];
+        [e setBuffer:d->acc offset:0 atIndex:5];
+        [e setBuffer:d->sqr offset:0 atIndex:6];
+        [e setBuffer:d->alb offset:0 atIndex:7];
+        [e setBuffer:d->nrm offset:0 atIndex:8];
+        id<MTLTexture> t[] = {d->A, d->B, d->V, d->F1, d->F2, denoise ? d->M : d->HDR};
+        for (int k = 0; k < 6; k++) [e setTexture:t[k] atIndex:k];
+        d->run(e, d->pResolve, o.w, o.h);
+        if (denoise) {
+            f4 K = simd_make_float4(7, .55f, .12f, 0);
+            [e setBytes:&K length:16 atIndex:1];
+            [e setTexture:d->HDR atIndex:6];
+            d->run(e, d->pDenoise, o.w, o.h);
+        }
+        [e endEncoding];
+        [cb commit];
+        [cb waitUntilCompleted];
     }
 }
 void Renderer::develop(const GPost &look) {
     @autoreleasepool {
-        GPost P = look; P.size.x = d->w; P.size.y = d->h; id<MTLCommandBuffer> cb = [d->q commandBuffer]; id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder]; auto &D = d->pyr; auto &U = d->pyu; int n = int(D.size());
-        for (int k = 0; k < n; k++) { [e setTexture:k ? D[k - 1] : d->HDR atIndex:0]; [e setTexture:D[k] atIndex:1]; d->run(e, d->pDown, int(D[k].width), int(D[k].height)); }
-        for (int k = n - 2; k >= 0; k--) { float g = .62f; [e setBytes:&g length:4 atIndex:0]; [e setTexture:k == n - 2 ? D[n - 1] : U[k + 1] atIndex:0]; [e setTexture:D[k] atIndex:1]; [e setTexture:U[k] atIndex:2]; d->run(e, d->pUp, int(U[k].width), int(U[k].height)); }
-        [e setBytes:&P length:sizeof P atIndex:0]; [e setTexture:d->HDR atIndex:0]; [e setTexture:U[0] atIndex:1]; [e setTexture:D[std::min(2, n - 1)] atIndex:2]; [e setTexture:d->OUT atIndex:3]; d->run(e, d->pGrade, d->w, d->h); [e endEncoding]; [cb commit]; [cb waitUntilCompleted];
+        GPost P = look;
+        P.size.x = d->w;
+        P.size.y = d->h;
+        id<MTLCommandBuffer> cb = [d->q commandBuffer];
+        id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder];
+        auto &D = d->pyr;
+        auto &U = d->pyu;
+        int n = int(D.size());
+        for (int k = 0; k < n; k++) {
+            [e setTexture:k ? D[k - 1] : d->HDR atIndex:0];
+            [e setTexture:D[k] atIndex:1];
+            d->run(e, d->pDown, int(D[k].width), int(D[k].height));
+        }
+        for (int k = n - 2; k >= 0; k--) {
+            float g = .62f;
+            [e setBytes:&g length:4 atIndex:0];
+            [e setTexture:k == n - 2 ? D[n - 1] : U[k + 1] atIndex:0];
+            [e setTexture:D[k] atIndex:1];
+            [e setTexture:U[k] atIndex:2];
+            d->run(e, d->pUp, int(U[k].width), int(U[k].height));
+        }
+        [e setBytes:&P length:sizeof P atIndex:0];
+        [e setTexture:d->HDR atIndex:0];
+        [e setTexture:U[0] atIndex:1];
+        [e setTexture:D[std::min(2, n - 1)] atIndex:2];
+        [e setTexture:d->OUT atIndex:3];
+        d->run(e, d->pGrade, d->w, d->h);
+        [e endEncoding];
+        [cb commit];
+        [cb waitUntilCompleted];
     }
 }
-void Renderer::read(std::vector<uint16_t> &v) { v.resize(size_t(d->w) * d->h * 4); [d->HDR getBytes:v.data() bytesPerRow:d->w * 8 fromRegion:MTLRegionMake2D(0, 0, d->w, d->h) mipmapLevel:0]; }
-void Renderer::write(const std::vector<uint16_t> &v, int w, int h) { d->size(w, h); [d->HDR replaceRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0 withBytes:v.data() bytesPerRow:w * 8]; }
-void Renderer::raw(std::vector<float> &v) { size_t n = size_t(d->w) * d->h; v.resize(n * 3); const float *a = (const float *)d->acc.contents, *b = a + n * 4; for (size_t i = 0; i < n; i++) { float k = 1 / std::max(1.f, a[i * 4 + 3] + b[i * 4 + 3]); for (int c = 0; c < 3; c++) v[i * 3 + c] = (a[i * 4 + c] + b[i * 4 + c]) * k; } }
+void Renderer::read(std::vector<uint16_t> &v) {
+    v.resize(size_t(d->w) * d->h * 4);
+    [d->HDR getBytes:v.data() bytesPerRow:d->w * 8 fromRegion:MTLRegionMake2D(0, 0, d->w, d->h) mipmapLevel:0];
+}
+void Renderer::write(const std::vector<uint16_t> &v, int w, int h) {
+    d->size(w, h);
+    [d->HDR replaceRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0 withBytes:v.data() bytesPerRow:w * 8];
+}
+void Renderer::raw(std::vector<float> &v) {
+    size_t n = size_t(d->w) * d->h;
+    v.resize(n * 3);
+    const float *a = (const float *)d->acc.contents, *b = a + n * 4;
+    for (size_t i = 0; i < n; i++) {
+        float k = 1 / std::max(1.f, a[i * 4 + 3] + b[i * 4 + 3]);
+        for (int c = 0; c < 3; c++) v[i * 3 + c] = (a[i * 4 + c] + b[i * 4 + c]) * k;
+    }
+}
 void *Renderer::print() { return (__bridge void *)d->OUT; }
 bool Renderer::png(const std::string &path) {
     @autoreleasepool {
-        std::vector<uint8_t> px(size_t(d->w) * d->h * 4); [d->OUT getBytes:px.data() bytesPerRow:d->w * 4 fromRegion:MTLRegionMake2D(0, 0, d->w, d->h) mipmapLevel:0]; CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-        CGContextRef c = CGBitmapContextCreate(px.data(), d->w, d->h, 8, d->w * 4, cs, uint32_t(kCGImageAlphaNoneSkipFirst) | uint32_t(kCGBitmapByteOrder32Little)); CGImageRef im = CGBitmapContextCreateImage(c); bool jpg = path.size() > 4 && path.substr(path.size() - 4) == ".jpg";
-        CGImageDestinationRef de = CGImageDestinationCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:@(path.c_str())], (__bridge CFStringRef)(jpg ? UTTypeJPEG : UTTypePNG).identifier, 1, NULL); bool ok = false; if (de) { CGImageDestinationAddImage(de, im, (__bridge CFDictionaryRef) @{(id)kCGImageDestinationLossyCompressionQuality : @.92}); ok = CGImageDestinationFinalize(de); CFRelease(de); }
-        CGImageRelease(im); CGContextRelease(c); CGColorSpaceRelease(cs); return ok;
+        std::vector<uint8_t> px(size_t(d->w) * d->h * 4);
+        [d->OUT getBytes:px.data() bytesPerRow:d->w * 4 fromRegion:MTLRegionMake2D(0, 0, d->w, d->h) mipmapLevel:0];
+        CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        CGContextRef c = CGBitmapContextCreate(
+            px.data(), d->w, d->h, 8, d->w * 4, cs, uint32_t(kCGImageAlphaNoneSkipFirst) | uint32_t(kCGBitmapByteOrder32Little));
+        CGImageRef im = CGBitmapContextCreateImage(c);
+        bool jpg = path.size() > 4 && path.substr(path.size() - 4) == ".jpg";
+        CGImageDestinationRef de = CGImageDestinationCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:@(path.c_str())],
+            (__bridge CFStringRef)(jpg ? UTTypeJPEG : UTTypePNG).identifier, 1, NULL);
+        bool ok = false;
+        if (de) {
+            CGImageDestinationAddImage(de, im, (__bridge CFDictionaryRef) @{(id)kCGImageDestinationLossyCompressionQuality : @.92});
+            ok = CGImageDestinationFinalize(de);
+            CFRelease(de);
+        }
+        CGImageRelease(im);
+        CGContextRelease(c);
+        CGColorSpaceRelease(cs);
+        return ok;
     }
 }
-} // namespace gab
+}  // namespace gab
