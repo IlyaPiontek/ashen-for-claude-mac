@@ -152,3 +152,11 @@ kernel void grade(uint2 p [[thread_position_in_grid]], constant GPost &P [[buffe
     e += g * P.film.x * (.35f + 1.3f * sqrt(saturate(l)) * (1.f - saturate(l)));
     O.write(half4(half3(saturate(e)), 1), p);
 }
+
+// A fixed piece of arithmetic. Timing it tells how fast the chip is running at this moment, so that a warm laptop and a
+// cold one can be compared.
+kernel void yardstick(uint2 p [[thread_position_in_grid]], device float *o [[buffer(0)]]) {
+    float3 x = float3(float2(p) * .013f, 1.f);
+    for (int i = 0; i < 90; i++) x += nd(x).yzw * .1f;
+    if (x.x > 1e9f) o[0] = x.y;
+}

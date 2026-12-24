@@ -218,6 +218,8 @@ int main(int argc, char **argv) {
             printf("%s · %d frames · sound %.1fs, picture %.1fs\n", mp.c_str(), n, ms, now() - m0 - ms);
             std::ofstream(out + "/encode.txt") << now() - m0 << "\n";
             return !ok;
+        } else if (cmd == "yard") {
+            for (int k = 0; k < 6; k++) printf("yardstick %.4f s\n", r.yardstick());
         } else if (cmd == "bench") {
             // Three fixed frames (burst, settled table, close-up), each timed several times, and the error against a long
             // exposure of the same frame: speed that costs quality does not count.
@@ -232,7 +234,8 @@ int main(int argc, char **argv) {
             std::stringstream ss(a.s("frames", film->benchFrames));
             for (std::string q; std::getline(ss, q, ',');) fs.push_back(strtof(q.c_str(), 0));
             std::vector<uint16_t> px, ref;
-            double total = 0, rays = 0, mr = 0, md = 0;
+            double total = 0, rays = 0, mr = 0, md = 0, warm = 0;
+            const double YARD = a.f("yard", .0313f);  // what the yardstick takes on this Mac when it is cold
             std::string each;
             for (float f : fs) {
                 char nm[64];
@@ -253,8 +256,11 @@ int main(int argc, char **argv) {
                 for (int k = 0; k < int(a.f("runs", 3)); k++) {
                     Settings q = b;
                     q.seed = k + 1;
+                    double y0 = r.yardstick();
                     st = r.trace(*film, s, T(f), q);
-                    t.push_back(st.trace);
+                    double y1 = r.yardstick();
+                    t.push_back(st.trace * YARD / (.5 * (y0 + y1)));  // seconds at full clock
+                    warm += .5 * (y0 + y1) / YARD / (fs.size() * a.f("runs", 3));
                 }
                 std::sort(t.begin(), t.end());
                 int w, h;
@@ -273,6 +279,29 @@ int main(int argc, char **argv) {
                     return e / (px.size() / 4 * 3);
                 };
                 double e0 = mse(false), e1 = mse(true);
+                if (a.has("diff")) {  // where and how the picture departs from the reference: mid grey is no difference
+                    r.resolve(b, a.f("diff", 1) > 1);
+                    r.read(px);
+                    double me[3] = {}, mr_[3] = {};
+                    for (size_t i = 0; i < px.size(); i += 4)
+                        for (int c = 0; c < 3; c++) {
+                            __fp16 x, y;
+                            memcpy(&x, &px[i + c], 2);
+                            memcpy(&y, &ref[i + c], 2);
+                            me[c] += x;
+                            mr_[c] += y;
+                            __fp16 z = __fp16(.18f + 4 * (tone(float(x)) - tone(float(y))));
+                            memcpy(&px[i + c], &z, 2);
+                        }
+                    printf("frame %d · mean new/reference: r %.4f g %.4f b %.4f\n", int(f), me[0] / mr_[0], me[1] / mr_[1], me[2] / mr_[2]);
+                    r.write(px, b.w, b.h);
+                    GPost L = {};
+                    L.expo = simd_make_float4(1, 1, 1, 1);
+                    L.look = simd_make_float4(1, 1, 0, 0);
+                    L.shadowTint = L.highTint = simd_make_float4(1, 1, 1, 1);
+                    r.develop(L);
+                    r.png(dir + "/diff_" + std::to_string(int(f)) + ".png");
+                }
                 mr += e0 / fs.size();
                 md += e1 / fs.size();
                 total += t[t.size() / 2];
@@ -284,13 +313,13 @@ int main(int argc, char **argv) {
             char ln[640];
             snprintf(ln, 640, "| %s | %.3f | %.0f | %.2f | %.2f | %.2f | %s |", a.s("note", "-").c_str(), total, rays / total * 1e-6,
                 rays / (double(b.w) * b.h * b.spp * fs.size()), -10 * std::log10(mr), -10 * std::log10(md), each.c_str());
-            printf("%s\n", ln);
+            printf("%s\n(clock during the test: %.0f%% of full)\n", ln, 100 / warm);
             if (a.has("log")) {
                 std::string lp = dir + "/log.md";
                 bool fresh = !exists(lp);
                 std::ofstream l(lp, std::ios::app);
                 if (fresh)
-                    l << "| change | seconds for all frames | Mrays/s | rays per sample | raw PSNR | denoised PSNR | per frame |\n"
+                    l << "| change | seconds at full clock | Mrays/s | rays per sample | raw PSNR | denoised PSNR | per frame |\n"
                          "|---|---|---|---|---|---|---|\n";
                 l << ln << "\n";
             }

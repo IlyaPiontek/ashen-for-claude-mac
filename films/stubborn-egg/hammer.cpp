@@ -65,6 +65,17 @@ float handleSdf(f3 p) {
     float u = std::pow(std::pow(std::fabs(y) / ry, n) + std::pow(std::fabs(q.z) / rz, n), 1 / n);
     return std::max((u - 1) * std::min(ry, rz), std::max(-16.8f - q.x, q.x - 335)) * MM;
 }
+f3 handlePoint(float x, float turn, f3 &n) {
+    auto at = [](float x, float t) {
+        float rz, ry = handleR(x, rz), e = mix(3.6f, 2.2f, step01(20, 28, x)), a = std::atan2(std::sin(t) * ry, std::cos(t) * rz),
+                  c = std::cos(a), s = std::sin(a), k = std::pow(std::pow(std::fabs(c), e) + std::pow(std::fabs(s), e), -1 / e);
+        return V(x, handleBend(x) + ry * k * c, rz * k * s) * MM;
+    };
+    n = unit(cross(at(x, turn + .02f) - at(x, turn - .02f), at(x + .5f, turn) - at(x - .5f, turn)));
+    f3 p = at(x, turn);
+    if (n.y * p.y + n.z * p.z < 0) n = -n;
+    return p;
+}
 Mesh handleMesh(const Mats &m) {
     Mesh h;
     h.name = "handle";

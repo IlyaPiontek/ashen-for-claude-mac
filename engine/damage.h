@@ -115,6 +115,8 @@ struct Wounds {
         float E = .3f / b.im * k.vt * k.vt, A = sq_(d * .62f) * tan_;
         return std::min({E / (hardness * A), k.vt * .009f, .028f});
     }
+    // Heights become slopes here, once, instead of at every hit. The moment of each mark spreads one texel outwards so
+    // that its edge appears together with it.
     Damage pack() const {
         Damage o;
         o.w = w;
@@ -123,12 +125,22 @@ struct Wounds {
         o.z0 = z0;
         o.sx = sx;
         o.sz = sz;
-        o.px.resize(px.size() * 4);
+        o.shape.resize(px.size() * 4);
+        o.tint.resize(px.size() * 2);
+        float k = 1 / (2 * mm());
         parallel(h, [&](size_t y) {
+            size_t u = y ? y - 1 : y, d = std::min<size_t>(h - 1, y + 1);
             for (int x = 0; x < w; x++) {
+                int l = std::max(0, x - 1), r = std::min(w - 1, x + 1);
                 size_t i = y * w + x;
-                __fp16 v[4] = {__fp16(px[i].x), __fp16(std::min(px[i].y, 6e4f)), __fp16(px[i].z), __fp16(px[i].w)};
-                memcpy((void *)&o.px[i * 4], v, 8);
+                float t = 6e4f;
+                for (size_t b : {u, y, d})
+                    for (int a : {l, x, r}) t = std::min(t, px[b * w + a].y);
+                __fp16 v[4] = {__fp16((px[y * w + r].x - px[y * w + l].x) * k), __fp16((px[d * w + x].x - px[u * w + x].x) * k),
+                    __fp16(px[i].x), __fp16(t)};
+                memcpy((void *)&o.shape[i * 4], v, 8);
+                o.tint[i * 2] = uint8_t(sat(px[i].z) * 255 + .5f);
+                o.tint[i * 2 + 1] = uint8_t(sat(px[i].w) * 255 + .5f);
             }
         });
         return o;

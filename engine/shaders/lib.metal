@@ -58,7 +58,7 @@ inline float4 next4(thread Smp &s) {
     s.dim++;
     uint i = owen(s.idx, sd) & 0xffffu;
     uint3 x = 0;
-    for (uint b = 0; b < 16u; b++) x ^= select(uint3(0), SOBOL[b], bool3((i >> b) & 1u));
+    x = SOBOL8[i & 255u] ^ SOBOL8[256u + (i >> 8)];
     uint4 v = uint4(reverse_bits(i), x);
     v.x = owen(v.x, mixh(sd ^ 0xa511e9b3u));
     v.y = owen(v.y, mixh(sd ^ 0x63d83595u));

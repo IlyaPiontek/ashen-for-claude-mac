@@ -34,6 +34,7 @@ struct GMat {
     float4 sss;   // rgb mean free path in metres, anisotropy
     float4 tp;    // texture parameters
     uint4 tex;    // x: texture function  y: seed  z: flags (1 thin glass, 2 emission is for the eye only, 4 takes damage from contacts)
+                  // w: baked maps, kind + 16 * first slot (BAKE_PLANE has three slots from fine to coarse, BAKE_TURNED one)
 };
 
 enum { LIGHT_RECT = 0, LIGHT_SUN = 1, LIGHT_SPHERE = 2 };
@@ -60,7 +61,14 @@ struct GFrame {
     uint4 ctl;      // bounces, light count, seed, flags
     float4 clampv;  // indirect clamp, minimum roughness after a diffuse bounce, -, -
     float4 dmg[2];  // damage maps: object-space x and z of the corner, 1/width, 1/depth, in metres
+    float4 bake[8];   // baked maps: corner, 1/extent
+    float4 bakeT[2];  // their texels per metre
 };
+struct GPatch {  // one baking job
+    uint4 size;  // texels across, down, grid points across, down
+    uint4 what;  // material
+};
+enum { BAKE_NONE = 0, BAKE_PLANE = 1, BAKE_TURNED = 2 };
 
 struct GPost {
     uint4 size;    // width, height, frame index, flags

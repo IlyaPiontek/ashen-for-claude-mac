@@ -119,6 +119,55 @@ inline float guess(constant GLight &l, float3 p, float3 n) {
     float cl = -dot(d, l.n.xyz) * i;
     return cl <= 0.f ? 0.f : lum(l.e.rgb) * l.n.w * (cl + .05f) * c / max(d2, .3f * l.n.w);
 }
+// The same question for a surface whose reflection is known: diffuse light by the guess above, gloss by looking at the
+// point of the light that lies closest to the mirror direction. Small bright lamps in a varnished table are found this way.
+inline float weigh(constant GLight &l, float3 p, float3 n, thread const Bsdf &B, float3 v, float3 t1, float3 b1) {
+    float g = guess(l, p, n);
+    if (g <= 0.f) return 0;
+    float w = g * (lum(B.dif) * .318f + .01f);
+    if (B.ps + B.pc <= 0.f) return w;
+    int type = int(l.o.w + .5f);
+    float3 d;
+    float om, rad;
+    if (type == LIGHT_SUN) {
+        d = l.o.xyz;
+        rad = l.n.x;
+        om = PI * rad * rad;
+    } else {
+        d = l.o.xyz - p;
+        if (type == LIGHT_RECT) {
+            float3 r = -t1 * v.x - b1 * v.y + n * v.z;
+            float dn = dot(r, l.n.xyz), t = dot(d, l.n.xyz) / (abs(dn) > 1e-4f ? dn : 1e-4f);
+            if (t > 0.f) {
+                float3 q = r * t - d;
+                d += l.u.xyz * clamp(dot(q, l.u.xyz) / dot(l.u.xyz, l.u.xyz), -1.f, 1.f) +
+                     l.v.xyz * clamp(dot(q, l.v.xyz) / dot(l.v.xyz, l.v.xyz), -1.f, 1.f);
+            }
+        }
+        float d2 = dot(d, d);
+        d *= rsqrt(d2);
+        if (type == LIGHT_RECT) {
+            om = min(l.n.w * abs(dot(d, l.n.xyz)) / d2, 4.f);
+            rad = .5f * sqrt(om * .318f);
+        } else {
+            om = PI * l.n.x * l.n.x / d2;
+            rad = sqrt(om * .318f);
+        }
+    }
+    float3 o = float3(dot(d, t1), dot(d, b1), dot(d, n));
+    if (o.z <= 0.f) return w;
+    float3 h = normalize(v + o);
+    float k = p5(1.f - saturate(dot(v, h))), f0 = lum(B.f0), s = 0;
+    if (B.ps > 0.f) {
+        float a = sq(min(1.f, B.a + rad));
+        s = (f0 + (1.f - f0) * k) * ggxD(h.z, a) * smithV(o.z, v.z, a);
+    }
+    if (B.coat > 0.f) {
+        float a = sq(min(1.f, B.ac + rad));
+        s += B.coat * (.04f + .96f * k) * ggxD(h.z, a) * smithV(o.z, v.z, a);
+    }
+    return w + lum(l.e.rgb) * om * o.z * s;
+}
 struct LS {
     float3 w, L;
     float t, pdf;
@@ -190,41 +239,35 @@ inline Pt pointAt(thread const Isect &h, float3 ro, float3 rd, const device GIns
     s.q = xfP(s.I->w2o, s.p);
     return s;
 }
-// Marks the physics left behind. r: height in mm, g: film-independent time of the contact, b: fresh wood laid bare, a: porcelain powder.
-inline void wounds(thread Surf &s, texture2d<float> wide, texture2d<float> fine, constant GFrame &F, float3 q) {
+// Marks the physics left behind. Map 0 or 1: slope, height in mm, moment of contact · map 2 or 3: bare wood, porcelain powder.
+typedef array<texture2d<float>, 4> Marks;
+inline void wounds(thread Surf &s, Marks M, constant GFrame &F, float3 q) {
     constexpr sampler sm(coord::normalized, filter::linear, address::clamp_to_edge);
-    float2 uw = (q.xz - F.dmg[0].xy) * F.dmg[0].zw, uf = (q.xz - F.dmg[1].xy) * F.dmg[1].zw;
-    bool near = all(uf > .004f) && all(uf < .996f);
-    if (!near && (any(uw <= 0.f) || any(uw >= 1.f))) return;
-    float2 uv = near ? uf : uw,
-           e = 1.f / (near ? float2(fine.get_width(), fine.get_height()) : float2(wide.get_width(), wide.get_height()));
-    float4 d = near ? fine.sample(sm, uv, level(0)) : wide.sample(sm, uv, level(0));
-    if (d.g > F.time.y || (abs(d.r) + d.b + d.a) < 1e-4f) return;
-    float hx, hz;
-    if (near) {
-        hx = fine.sample(sm, uv + float2(e.x, 0), level(0)).r - fine.sample(sm, uv - float2(e.x, 0), level(0)).r;
-        hz = fine.sample(sm, uv + float2(0, e.y), level(0)).r - fine.sample(sm, uv - float2(0, e.y), level(0)).r;
-    } else {
-        hx = wide.sample(sm, uv + float2(e.x, 0), level(0)).r - wide.sample(sm, uv - float2(e.x, 0), level(0)).r;
-        hz = wide.sample(sm, uv + float2(0, e.y), level(0)).r - wide.sample(sm, uv - float2(0, e.y), level(0)).r;
+    float2 uv = (q.xz - F.dmg[1].xy) * F.dmg[1].zw;
+    uint k = 1;
+    if (!(all(uv > .004f) && all(uv < .996f))) {
+        k = 0;
+        uv = (q.xz - F.dmg[0].xy) * F.dmg[0].zw;
+        if (any(uv <= 0.f) || any(uv >= 1.f)) return;
     }
-    float2 mm = 2.f * e / ((near ? F.dmg[1].zw : F.dmg[0].zw) * .001f);
-    s.g += float3(hx / mm.x, 0, hz / mm.y);
+    float4 d = M[k].sample(sm, uv, level(0));
+    if (d.w > F.time.y) return;
+    float2 c = M[k + 2].sample(sm, uv, level(0)).rg;
+    s.g += float3(d.x, 0, d.y);
     // varnish breaks white, bare oak is paler and dull, crushed fibre is darker the deeper it lies
-    float bare = saturate(d.b), fib = ns(q * float3(120.f, 900.f, 2600.f));
-    float3 fresh = float3(.60f, .425f, .25f) * (.88f + .5f * fib);
-    s.base = mix(s.base, fresh, bare);
-    s.base *= 1.f - .55f * saturate(-d.r * 1.6f) * (1.f - .6f * bare);
-    s.rough = mix(s.rough, .82f, bare);
-    s.coat *= 1.f - bare;
-    s.base = mix(s.base, float3(.76f, .75f, .73f), saturate(d.a) * .8f);
+    float3 fresh = float3(.60f, .425f, .25f) * (.88f + .5f * ns(q * float3(120.f, 900.f, 2600.f)));
+    s.base = mix(s.base, fresh, c.x);
+    s.base *= 1.f - .55f * saturate(-d.z * 1.6f) * (1.f - .6f * c.x);
+    s.rough = mix(s.rough, .82f, c.x);
+    s.coat *= 1.f - c.x;
+    s.base = mix(s.base, float3(.76f, .75f, .73f), c.y * .8f);
 }
 
 kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buffer(0)]],
     instance_acceleration_structure tlas [[buffer(1)]], const device GInst *insts [[buffer(2)]], constant GMat *mats [[buffer(3)]],
     constant GLight *lights [[buffer(4)]], device float4 *acc [[buffer(5)]], device float4 *sqr [[buffer(6)]],
-    device float4 *alb [[buffer(7)]], device float4 *nrm [[buffer(8)]], texture2d<float> dmgW [[texture(0)]],
-    texture2d<float> dmgF [[texture(1)]]) {
+    device float4 *alb [[buffer(7)]], device float4 *nrm [[buffer(8)]], Marks marks [[texture(0)]], Maps mapA [[texture(4)]],
+    Maps mapB [[texture(12)]]) {
     uint W = F.size.x, H = F.size.y, id = px.y * W + px.x, half_ = F.ctl.w & 1u, nl = F.ctl.y;
     Tracer it;
     it.assume_geometry_type(geometry_type::triangle);
@@ -258,40 +301,46 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
         float3 lo = (F.right.xyz * ap.x + F.up.xyz * ap.y) * F.eye.w;
         float3 ro = F.eye.xyz + lo;
         rd = normalize(rd * ft - lo);
-        float3 L = 0, T = 1, pp = 0, pn = 0;
+        float3 L = 0, T = 1;
+        float w[8], tot = 0;  // what each light was expected to bring at the last surface
         float pdf = -1.f, rmin = 0;
-        bool fine = true, first = true;
+        float wid = 0, spr = 2.f * F.right.w / float(W);  // how wide the ray has become, how fast it spreads
+        bool first = true;
         for (uint b = 0; b < F.ctl.x; b++) {
             Isect h = it.intersect(ray(ro, rd, 0.f, 50.f), tlas, M_ALL);
             rays += 1.f;
             float tm = h.type == intersection_type::none ? 1e6f : h.distance;
+            const uint every = 4u;
             if (b == 0 && F.fog.x > 0.f) {  // haze: one scattering event on the way in, which is what makes a beam visible
-                float4 v = next4(R);
-                float len = min(tm, F.fog.w), t = v.x * len;
-                float3 p = ro + rd * t;
-                float w[8], tot = 0;
-                for (uint i = 0; i < nl; i++) {
-                    w[i] = guess(lights[i], p, float3(0));
-                    tot += w[i];
-                }
-                if (tot > 0.f) {
-                    float r = v.y * tot;
-                    uint i = 0;
-                    while (i + 1 < nl && r >= w[i]) {
-                        r -= w[i];
-                        i++;
+                float hl = min(tm, F.fog.w);
+                if ((R.idx & (every - 1u)) == 0u) {  // it is faint and smooth, so one sample in four is plenty
+                    float4 v = next4(R);
+                    float len = min(tm, F.fog.w), t = v.x * len;
+                    float3 p = ro + rd * t;
+                    float w[8], tot = 0;
+                    for (uint i = 0; i < nl; i++) {
+                        w[i] = guess(lights[i], p, float3(0));
+                        tot += w[i];
                     }
-                    LS l = sampleLight(lights[i], p, v.zw);
-                    if (l.pdf > 0.f && any(l.L > 0.f)) {
-                        rays += 1.f;
-                        Isect o = sh.intersect(ray(p, l.w, 0.f, l.t * .9995f), tlas, M_SHADOW);
-                        if (o.type == intersection_type::none) {
-                            float g = F.fog.y, c = dot(rd, l.w), ph = (1.f - g * g) / (4.f * PI * pow(1.f + g * g - 2.f * g * c, 1.5f));
-                            L += F.fogTint.rgb * l.L * (F.fog.x * len * ph * exp(-F.fog.x * t) * tot / (w[i] * l.pdf));
+                    if (tot > 0.f) {
+                        float r = v.y * tot;
+                        uint i = 0;
+                        while (i + 1 < nl && r >= w[i]) {
+                            r -= w[i];
+                            i++;
+                        }
+                        LS l = sampleLight(lights[i], p, v.zw);
+                        if (l.pdf > 0.f && any(l.L > 0.f)) {
+                            rays += 1.f;
+                            Isect o = sh.intersect(ray(p, l.w, 0.f, l.t * .9995f), tlas, M_SHADOW);
+                            if (o.type == intersection_type::none) {
+                                float g = F.fog.y, c = dot(rd, l.w), ph = (1.f - g * g) / (4.f * PI * pow(1.f + g * g - 2.f * g * c, 1.5f));
+                                L += F.fogTint.rgb * l.L * (float(every) * F.fog.x * len * ph * exp(-F.fog.x * t) * tot / (w[i] * l.pdf));
+                            }
                         }
                     }
                 }
-                T *= exp(-F.fog.x * len);
+                T *= exp(-F.fog.x * hl);
             }
             // area lights live outside the geometry; a path that runs into one is weighed against having asked for it
             for (uint i = 0; i < nl; i++) {
@@ -306,13 +355,7 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
                 if (any(abs(uv) > 1.f)) continue;
                 float mw = 1.f;
                 if (pdf > 0.f) {
-                    float tot = 0, me = 0;
-                    for (uint j = 0; j < nl; j++) {
-                        float g = guess(lights[j], pp, pn);
-                        tot += g;
-                        if (j == i) me = g;
-                    }
-                    float pl = tot > 0.f ? me / tot * t * t / (c * l.n.w) : 0.f;
+                    float pl = tot > 0.f ? w[i] / tot * t * t / (c * l.n.w) : 0.f;
                     mw = pdf * pdf / (pdf * pdf + pl * pl);
                 }
                 float3 e = T * rectRad(l, uv) * mw;
@@ -331,8 +374,12 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
             Pt P = pointAt(h, ro, rd, insts);
             constant GMat &m = mats[P.mat];
             Surf S;
-            shade(S, m, P.q * P.I->org.w + P.I->org.xyz, P.no, P.a, P.I->param, P.I->info.x, fine);
-            if (m.tex.z & 4u) wounds(S, dmgW, dmgF, F, P.q);
+            wid += h.distance * spr;
+            if (b == 0) wid = max(wid, .4f * F.eye.w * abs(h.distance * dot(rd, F.fwd.xyz) / F.fwd.w - 1.f));  // blur hides detail too
+            float ft = wid * 1000.f;
+            if (m.tex.w == 0u || !baked(S, m, F, mapA, mapB, P.q, P.no, wid))
+                shade(S, m, P.q * P.I->org.w + P.I->org.xyz, P.no, P.a, P.I->param, P.I->info.x, ft);
+            if ((m.tex.z & 4u) && ft < 2.f) wounds(S, marks, F, P.q);
             float3 no = P.no;
             no = normalize(no - (S.g - no * dot(S.g, no)));
             float3 n = normalize(xfV(P.I->o2w, no)), ng = P.ng;
@@ -411,13 +458,12 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
                     B.pc /= z;
                     B.ps /= z;
                     B.pd /= z;
-                    T *= 1.f;
                 }
             }
             // ask one light, chosen by what it is likely to bring
-            float w[8], tot = 0;
+            tot = 0;
             for (uint i = 0; i < nl; i++) {
-                w[i] = guess(lights[i], p, n);
+                w[i] = weigh(lights[i], p, n, B, v, t1, b1);
                 tot += w[i];
             }
             if (tot > 0.f) {
@@ -450,11 +496,9 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
             rd = normalize(t1 * wl.x + b1 * wl.y + n * wl.z);
             if (dot(rd, ng) <= 0.f) break;
             ro = p;
-            pp = p;
-            pn = n;
             pdf = f.w;
             float al = ul.w < B.pc ? S.coatRough : ul.w < B.pc + B.ps ? S.rough : 1.f;
-            if (al > .5f) fine = false;
+            spr = max(spr, al > .5f ? .5f : al * al * .6f);
             rmin = max(rmin, al > .5f ? F.clampv.y : al * .5f);
             float mx = max3(T.r, T.g, T.b);
             if (b >= 2) {

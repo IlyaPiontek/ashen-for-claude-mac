@@ -55,6 +55,52 @@ void makeMaterials(Scene &s, Mats &m) {
     m.iron = s.material(tx(mk(V(.10f, .10f, .105f), .42f, 1), TEX_METAL, 13, simd_make_float4(.4f, 0, 1, 0)));
 }
 
+// Which materials are asked in advance, and how finely.
+void bakeMaps(Scene &s, const Mats &m, const Egg &egg) {
+    auto plane = [&](float x0, float z0, float x1, float z1, float texel) {
+        Bake b;
+        b.mat = m.oak;
+        b.x0 = x0;
+        b.y0 = z0;
+        b.sx = x1 - x0;
+        b.sy = z1 - z0;
+        b.w = int(b.sx / texel);
+        b.h = int(b.sy / texel);
+        b.p = {V(x0, 0, z0), V(x1, 0, z0), V(x0, 0, z1), V(x1, 0, z1)};
+        b.n = {V(0, 1, 0), V(0, 1, 0), V(0, 1, 0), V(0, 1, 0)};
+        s.bake.push_back(b);
+    };
+    plane(-.050f, TABLE_Z - .040f, .056f, TABLE_Z + .040f, .04f * MM);  // under the macro lens
+    plane(-.30f, TABLE_Z - .34f, .34f, TABLE_Z + .20f, .2f * MM);       // what the wide lens has in focus
+    plane(-1.20f, -.84f, 1.30f, .58f, .8f * MM);                        // the rest of the top
+    s.mat[m.oak].tex.w = BAKE_PLANE;
+    auto turned = [&](uint8_t mat, float x0, float x1, int w, int h, const std::function<f3(float, float, f3 &)> &at) {
+        Bake b;
+        b.mat = mat;
+        b.x0 = x0;
+        b.sx = x1 - x0;
+        b.w = w;
+        b.h = h;
+        b.gw = 512;
+        b.gh = 193;
+        for (int j = 0; j < b.gh; j++)
+            for (int i = 0; i < b.gw; i++) {
+                f3 n, p = at(x0 + b.sx * i / (b.gw - 1), (float(j) / (b.gh - 1) - .5f) * TAU, n);
+                b.p.push_back(p);
+                b.n.push_back(n);
+            }
+        s.mat[mat].tex.w = BAKE_TURNED + 16 * uint32_t(s.bake.size());
+        s.bake.push_back(b);
+    };
+    turned(m.egg, -egg.L / 2, egg.L / 2, 1200, 2880, [&](float x, float a, f3 &n) {
+        float r = egg.r(x);
+        f3 p = V(x, r * std::cos(a), r * std::sin(a));
+        n = egg.grad(p);
+        return p;
+    });
+    turned(m.ash, -17 * MM, 335 * MM, 2720, 720, [&](float x, float a, f3 &n) { return handlePoint(x / MM, a, n); });
+}
+
 float Egg::sd(f3 p) const {  // first-order distance, exact enough for contacts and for resting
     float h = L * .5f, x = std::clamp(p.x, -h * .9995f, h * .9995f), q = std::hypot(p.y, p.z), rr = r(x), e = 1e-5f,
           d = (r(std::min(h, x + e)) - r(std::max(-h, x - e))) / (2 * e);

@@ -1,5 +1,6 @@
 // GABRIEL · procedural materials. Each one is a function of object-space position in millimetres.
 // `g` collects the slope of a height field in object space; the tracer turns it into a shading normal.
+// `ft` is the width in millimetres that the ray covers here: detail finer than that is not worth computing.
 struct Surf {
     float3 base;
     float rough, metal, ior, coat, coatRough, sss;
@@ -28,7 +29,17 @@ struct Wood {
     float late, pore, fib, fleck, h;
 };
 // Growth rings around a heart below the board, cut by the surface: cathedrals and straight grain come for free.
-inline Wood woodAt(float3 q, float ac, uint sd, float heart, float ringW, float knots) {
+inline float fbl(float3 p, int o, float f) {  // fractal noise that stops when its waves get shorter than the footprint
+    float s = 0, a = .5f;
+    for (int i = 0; i < o && f < .8f; i++) {
+        s += a * ns(p);
+        p = p * 2.03f + float3(17.1f, 3.7f, 9.2f);
+        a *= .5f;
+        f *= 2.03f;
+    }
+    return s;
+}
+inline Wood woodAt(float3 q, float ac, uint sd, float heart, float ringW, float knots, float ft) {
     float3 r = h3f(pcg(sd)), r2 = h3f(pcg(sd + 17u));
     Wood w;
     float tx = q.x + r.x * 4000.f;
@@ -47,6 +58,14 @@ inline Wood woodAt(float3 q, float ac, uint sd, float heart, float ringW, float 
     float f = fract(ph);
     w.late = smoothstep(.2f, .86f, f) * (1.f - smoothstep(.94f, 1.f, f));
     float early = 1.f - smoothstep(.12f, .5f, f);
+    if (ft > 1.4f) {  // too far away for single pores: their average darkens the springwood
+        w.pore = .24f * (.12f + .62f * early);
+        w.fib = 0;
+        w.fleck = .05f;
+        w.h = 0;
+        if (ft > 9.f) w.late = .5f;
+        return w;
+    }
     float wob = ac + .5f * ns(float3(tx * .012f, ac * .1f, 1.f));
     w.pore = max(dashes(float2(q.x / 9.f, wob / .46f), sd, .12f + .62f * early),
         .7f * dashes(float2(q.x / 4.f, wob / .24f), sd + 3u, .1f + .45f * early));
@@ -83,7 +102,8 @@ inline float hair(float2 p, float ang, float width, uint sd, float thr) {
     return smoothstep(thr, thr + .12f, ns(float3(q.x * .03f, q.y / width, float(sd))));
 }
 
-inline void shade(thread Surf &s, constant GMat &m, float3 qm, float3 n, float3 a, float4 ip, uint iseed, bool fine) {
+inline void shade(thread Surf &s, constant GMat &m, float3 qm, float3 n, float3 a, float4 ip, uint iseed, float ft) {
+    const bool fine = ft < 1.f;
     s.base = m.base.rgb;
     s.rough = m.base.w;
     s.emit = m.emit.rgb;
@@ -98,6 +118,9 @@ inline void shade(thread Surf &s, constant GMat &m, float3 qm, float3 n, float3 
     s.g = 0;
     float3 q = qm * 1000.f;
     uint sd = m.tex.y + iseed;
+#ifdef FLAT
+    return;
+#endif
     switch (m.tex.x) {
     case TEX_OAK:
     case TEX_BOARD: {  // planks along x, tp: board width mm, heart depth, ring width, knots
@@ -109,14 +132,15 @@ inline void shade(thread Surf &s, constant GMat &m, float3 qm, float3 n, float3 
         bool top = abs(n.y) > .55f;
         float ac = top ? e : q.y + 5.f;
         uint ps = pcg(sd + uint(pl + 100));
-        Wood w = woodAt(lq, ac, ps, m.tp.y, m.tp.z, m.tp.w);
+        Wood w = woodAt(lq, ac, ps, m.tp.y, m.tp.z, m.tp.w, ft);
         float3 r = h3f(pcg(ps + 5u));
         float3 late = s.base * float3(.43f, .365f, .30f), pore = s.base * float3(.12f, .09f, .07f);
         float3 c = mix(s.base * 1.12f, late, w.late * .92f);
         c *= 1.f + .20f * w.fib;
         c = mix(c, c * 1.25f, w.fleck * .4f);
         c = mix(c, pore, w.pore * .86f);
-        float big = fb(float3(q.x * .004f, e * .011f, float(pl) * 3.1f), 3), mid = fb(float3(q.x * .02f, e * .05f, float(pl) + 40.f), 3);
+        float big = fbl(float3(q.x * .004f, e * .011f, float(pl) * 3.1f), 3, ft * .011f),
+              mid = fbl(float3(q.x * .02f, e * .05f, float(pl) + 40.f), 3, ft * .05f);
         c *= (.80f + .42f * r.x) * (1.f + .62f * big + .34f * mid);
         c = mix(c, lum(c) * float3(1.02f, 1.f, .97f), saturate(.12f + .28f * r.y + .35f * big));
         float edge = W * .5f - abs(e);
@@ -126,7 +150,7 @@ inline void shade(thread Surf &s, constant GMat &m, float3 qm, float3 n, float3 
         if (fine) {
             float dl = .13f;
             float3 o = top ? float3(0, 0, dl) : float3(0, dl, 0);
-            Wood v = woodAt(lq + o, ac + dl, ps, m.tp.y, m.tp.z, m.tp.w);
+            Wood v = woodAt(lq + o, ac + dl, ps, m.tp.y, m.tp.z, m.tp.w, ft);
             float sl = (v.h - w.h) / dl;
             s.g = top ? float3(0, 0, sl) : float3(0, sl, 0);
             float4 dent = nd(float3(q.x * .035f, e * .06f, float(pl) + 9.f));
@@ -136,18 +160,18 @@ inline void shade(thread Surf &s, constant GMat &m, float3 qm, float3 n, float3 
     }
     case TEX_ASH: {  // a turned handle along x
         float rad = max(length(q.yz), 1.f), ac = atan2(q.z, q.y) * rad;
-        Wood w = woodAt(q, ac, sd, m.tp.y, m.tp.z, 0.f);
+        Wood w = woodAt(q, ac, sd, m.tp.y, m.tp.z, 0.f, ft);
         float3 late = s.base * float3(.60f, .50f, .39f);
         float3 c = mix(s.base, late, w.late * .85f);
         c *= 1.f + .10f * w.fib;
         c = mix(c, s.base * float3(.23f, .16f, .11f), w.pore * .72f);
-        float big = fb(float3(q.x * .011f, q.y * .03f, q.z * .03f), 3);
+        float big = fbl(float3(q.x * .011f, q.y * .03f, q.z * .03f), 3, ft * .03f);
         c *= 1.f + .3f * big;
         float grip = smoothstep(70.f, 230.f, q.x);
         c *= mix(1.f, .80f, grip * (.6f + .8f * big + .3f));
         float raw = 1.f - smoothstep(m.tp.x - 1.f, m.tp.x + 1.f, q.x + .6f * w.fib);  // the tenon inside the eye was never varnished
         c = mix(c, float3(lum(c)) * float3(1.10f, .98f, .80f) * 1.18f, raw * .6f);
-        c *= 1.f - raw * .5f * smoothstep(.05f, .4f, fb(q * float3(.06f, .12f, .12f) + 4.f, 3));
+        c *= 1.f - raw * .5f * smoothstep(.05f, .4f, fbl(q * float3(.06f, .12f, .12f) + 4.f, 3, ft * .12f));
         s.base = max(c, .004f);
         s.coat = mix(s.coat, 0.f, raw);
         s.rough = mix(s.rough + .1f * big + .1f * w.pore, .62f, raw);
@@ -155,28 +179,29 @@ inline void shade(thread Surf &s, constant GMat &m, float3 qm, float3 n, float3 
         if (fine) {
             float dl = .12f;
             float3 t = normalize(float3(0, -q.z, q.y));
-            Wood v = woodAt(q + t * dl, ac + dl, sd, m.tp.y, m.tp.z, 0.f);
+            Wood v = woodAt(q + t * dl, ac + dl, sd, m.tp.y, m.tp.z, 0.f, ft);
             s.g = t * (v.h - w.h) / dl * mix(.55f, 1.f, raw);
         }
         break;
     }
     case TEX_STEEL: {  // forged head: dark scale, bright wear, dents, scratches. a: wear, crack distance /4 mm, distance from the blow /160 mm
-        float4 d1 = nd(q * .16f), d2 = nd(q * .42f + 7.f), d3 = nd(q * 2.3f + 3.f);
-        float blot = fb(q * .07f + 11.f, 4), fineb = fb(q * .5f + 5.f, 3);
+        float blot = fbl(q * .07f + 11.f, 4, ft * .07f), fineb = fbl(q * .5f + 5.f, 3, ft * .5f);
         float2 pl = abs(n.z) > .6f ? q.xy : abs(n.x) > .6f ? q.zy : q.xz;
-        float scr = max(hair(pl, .35f, .10f, 3u, .40f), max(hair(pl + 9.f, -.7f, .08f, 5u, .46f), hair(pl, 1.35f, .12f, 8u, .47f)));
+        float scr =
+            fine ? max(hair(pl, .35f, .10f, 3u, .40f), max(hair(pl + 9.f, -.7f, .08f, 5u, .46f), hair(pl, 1.35f, .12f, 8u, .47f))) : .04f;
         float wear = saturate(a.x * 1.35f - .16f + .5f * blot + .25f * fineb), scale = smoothstep(-.12f, .3f, blot + .35f * fineb - .1f);
         float3 dark = float3(.115f, .125f, .14f), mid = float3(.30f, .315f, .335f), bare = float3(.60f, .605f, .61f);
         float3 c = mix(mid, dark, scale * .85f);
         c = mix(c, bare, max(wear, scr * .55f));
-        float4 pit = spots(q, 1.5f, 4u, .35f, .10f, .42f);
+        float4 pit = fine ? spots(q, 1.5f, 4u, .35f, .10f, .42f) : float4(0);
         c *= 1.f - .6f * pit.x * (1.f - wear);
-        float rust = smoothstep(.22f, .5f, fb(q * .11f + 40.f, 4)) * (1.f - wear);
+        float rust = smoothstep(.22f, .5f, fbl(q * .11f + 40.f, 4, ft * .11f)) * (1.f - wear);
         c = mix(c, float3(.21f, .13f, .085f), rust * .42f);
         s.base = c;
         s.metal = 1.f - .35f * rust;
         s.rough = clamp(mix(.44f, .20f, wear) + .16f * fineb + .12f * scale - .10f * scr + .2f * rust, .12f, .8f);
         if (fine) {
+            float4 d1 = nd(q * .16f), d2 = nd(q * .42f + 7.f), d3 = nd(q * 2.3f + 3.f);
             s.g = d1.yzw * .16f * .16f + d2.yzw * .42f * .035f + d3.yzw * 2.3f * .0045f + pit.yzw * -.05f * (1.f - .7f * wear);
             float sa = hair(pl + .05f, .35f, .10f, 3u, .40f);
             s.g += (sa - hair(pl, .35f, .10f, 3u, .40f)) * float3(.3f, .3f, .1f);
@@ -184,7 +209,8 @@ inline void shade(thread Surf &s, constant GMat &m, float3 qm, float3 n, float3 
         // porcelain truth: cracks run through the glaze, then the edges chip white
         float dc = a.y * 4.f, reach = ip.x - a.z * 160.f;
         if (reach > 0.f && a.y < .999f) {
-            float jag = .5f + .5f * ns(q * .9f + 2.f), chip = ip.y * (.10f + .62f * jag * jag * jag) + .05f * saturate(reach / 12.f);
+            float jag = .5f + .5f * (fine ? ns(q * .9f + 2.f) : 0.f),
+                  chip = ip.y * (.10f + .62f * jag * jag * jag) + .05f * saturate(reach / 12.f);
             float lip = 1.f - smoothstep(chip * .82f, chip * 1.05f + .01f, dc),
                   line = (1.f - ip.y) * (1.f - smoothstep(.03f, .085f, dc)) * saturate(reach / 3.f);
             s.base = mix(s.base, float3(.78f, .77f, .745f), lip);
@@ -198,6 +224,10 @@ inline void shade(thread Surf &s, constant GMat &m, float3 qm, float3 n, float3 
         break;
     }
     case TEX_EGG: {
+        if (ft > 3.f) {  // from here an egg is one colour with a blush
+            s.base *= float3(.93f, .915f, .905f) * (1.f + float3(.10f, .15f, .18f) * fbl(q * .055f + 3.f, 2, ft * .055f));
+            break;
+        }
         float3 w = q + .45f * float3(ns(q * .9f), ns(q * .9f + 5.f), ns(q * .9f + 9.f)) +
                    .10f * float3(ns(q * 4.1f), ns(q * 4.1f + 5.f), ns(q * 4.1f + 9.f));
         float big = fb(q * .055f + 3.f, 3), mid = fb(q * .35f, 3), end = smoothstep(-24.f, 24.f, q.x);
@@ -222,8 +252,12 @@ inline void shade(thread Surf &s, constant GMat &m, float3 qm, float3 n, float3 
         break;
     }
     case TEX_PORCELAIN: {  // tp.x 0: glazed inside of the shell, 1: raw break
-        float4 k = nd(q * .22f), f = nd(q * 1.9f), gr = nd(q * 7.f);
         float raw = m.tp.x;
+        if (!fine) {
+            s.coat *= 1.f - raw;
+            break;
+        }
+        float4 k = nd(q * .22f), f = nd(q * 1.9f), gr = nd(q * 7.f);
         s.base *= 1.f + .05f * k.x + .03f * f.x;
         s.rough = clamp(s.rough + .06f * f.x, .08f, .9f);
         s.coat *= 1.f - raw;
@@ -232,8 +266,8 @@ inline void shade(thread Surf &s, constant GMat &m, float3 qm, float3 n, float3 
     }
     case TEX_PAINT: {  // brushed satin paint, tp.x 0: strokes along x, 1: along y
         float2 p = m.tp.x > .5f ? q.yx : q.xy;
-        float st = ns(float3(p.x * .009f, p.y * .35f, q.z * .1f)) + .5f * ns(float3(p.x * .02f, p.y * .9f, q.z * .2f)),
-              big = fb(q * .006f + 2.f, 4);
+        float st = ft < 2.5f ? ns(float3(p.x * .009f, p.y * .35f, q.z * .1f)) + .5f * ns(float3(p.x * .02f, p.y * .9f, q.z * .2f)) : 0.f,
+              big = fbl(q * .006f + 2.f, 4, ft * .006f);
         s.base *= 1.f + .20f * big + .055f * st;
         s.rough = clamp(s.rough + .08f * big + .05f * st, .15f, .9f);
         if (fine) {
@@ -251,9 +285,10 @@ inline void shade(thread Surf &s, constant GMat &m, float3 qm, float3 n, float3 
         float2 f = (fract(c) - .5f) * m.tp.xy;
         float3 r = h3f(ih(int3(I, 5))), r2 = h3f(ih(int3(I, 9)));
         float2 e = m.tp.xy * .5f - abs(f);
-        float wob = .8f * ns(float3(q.xy * .11f, 2.f)), d = min(e.x, e.y) - m.tp.z * .5f + wob;
+        float wob = ft < 6.f ? .8f * ns(float3(q.xy * .11f, 2.f)) : 0.f, d = min(e.x, e.y) - m.tp.z * .5f + wob;
         float joint = 1.f - smoothstep(0.f, .9f, d);
-        float4 wv = nd(float3(q.xy * .022f, float(I.x + I.y * 7))), w2 = nd(float3(q.xy * .07f, float(I.x * 3 + I.y)));
+        float4 wv = nd(float3(q.xy * .022f, float(I.x + I.y * 7))),
+               w2 = ft < 9.f ? nd(float3(q.xy * .07f, float(I.x * 3 + I.y))) : float4(0);
         float3 c0 = s.base * (.80f + .36f * r.x) * mix(float3(1), float3(.93f, .99f, 1.04f), r2.x);
         c0 *= 1.f + .22f * wv.x + .08f * w2.x;
         c0 *= mix(.72f, 1.f, smoothstep(0.f, 4.f, d));
@@ -266,13 +301,13 @@ inline void shade(thread Surf &s, constant GMat &m, float3 qm, float3 n, float3 
         break;
     }
     case TEX_METAL: {  // tp.x: tarnish, tp.y: brushing around y
-        float4 b1 = nd(q * .05f), b2 = nd(q * .21f + 4.f);
-        float sm = fb(q * .035f + 6.f, 4), f = fb(q * .4f, 3);
+        float4 b1 = ft < 14.f ? nd(q * .05f) : float4(0), b2 = ft < 3.5f ? nd(q * .21f + 4.f) : float4(0);
+        float sm = fbl(q * .035f + 6.f, 4, ft * .035f), f = fbl(q * .4f, 3, ft * .4f);
         s.base *= 1.f - m.tp.x * saturate(.4f + 1.4f * sm);
         s.rough = clamp(s.rough + .22f * m.tp.x * sm + .06f * f, .05f, .9f);
         float3 t = cross(float3(0, 1, 0), n);
         s.T = dot(t, t) > .01f ? normalize(t) : float3(1, 0, 0);
-        if (fine) s.g = b1.yzw * .05f * .25f + b2.yzw * .21f * .03f * m.tp.z;
+        s.g = b1.yzw * .05f * .25f + b2.yzw * .21f * .03f * m.tp.z;
         break;
     }
     case TEX_STRIPES: {  // banded kitchen pottery, tp: period, share of blue, first band, last band
@@ -284,21 +319,21 @@ inline void shade(thread Surf &s, constant GMat &m, float3 qm, float3 n, float3 
         break;
     }
     case TEX_PLASTER: {
-        float b = fb(q * .01f, 4);
+        float b = fbl(q * .01f, 4, ft * .01f);
         s.base *= 1.f + .25f * b;
-        if (fine) s.g = nd(q * .06f).yzw * .06f * .5f;
+        if (ft < 9.f) s.g = nd(q * .06f).yzw * .06f * .5f;
         break;
     }
     case TEX_LEAF: {
-        float v = fb(q * .12f, 3);
+        float v = fbl(q * .12f, 3, ft * .12f);
         s.base *= 1.f + .7f * v;
         s.rough += .1f * v;
         break;
     }
     case TEX_ENAMEL: {
-        float v = fb(q * .03f, 3);
+        float v = fbl(q * .03f, 3, ft * .03f);
         s.base *= 1.f + .16f * v;
-        s.g = nd(q * .035f).yzw * .035f * .5f;
+        if (ft < 16.f) s.g = nd(q * .035f).yzw * .035f * .5f;
         break;
     }
     case TEX_FLOOR: {
@@ -306,9 +341,88 @@ inline void shade(thread Surf &s, constant GMat &m, float3 qm, float3 n, float3 
         int2 I = int2(floor(c));
         float3 r = h3f(ih(int3(I, 3)));
         s.base *= .7f + .5f * r.x;
-        s.base *= 1.f + .3f * fb(q * .02f, 3);
+        s.base *= 1.f + .3f * fbl(q * .02f, 3, ft * .02f);
         break;
     }
     default: break;
     }
+}
+
+// ---- baking: every texel asks the procedural material once -------------------------------------
+// Map A: colour, and a multiplier for the coat (turned wood) or the light under the surface (egg). Map B: slope, and
+// roughness as squared GGX width, the quantity that may be averaged.
+inline float auxOf(thread const Surf &s, constant GMat &m) {
+    return m.tex.x == TEX_EGG ? s.sss / max(m.spec.w, 1e-3f) : m.tex.x == TEX_ASH ? s.coat / max(m.spec.y, 1e-3f) : 1.f;
+}
+kernel void bake(uint2 p [[thread_position_in_grid]], constant GPatch &P [[buffer(0)]], constant GMat *mats [[buffer(1)]],
+    const device float3 *gp [[buffer(2)]], const device float3 *gn [[buffer(3)]], texture2d<float, access::write> A [[texture(0)]],
+    texture2d<float, access::write> B [[texture(1)]]) {
+    float2 g = (float2(p) + .5f) / float2(P.size.xy) * float2(P.size.zw - 1u);
+    uint2 i = min(uint2(g), P.size.zw - 2u);
+    float2 f = g - float2(i);
+    uint a = i.y * P.size.z + i.x, b = a + P.size.z;
+    float3 q = mix(mix(gp[a], gp[a + 1], f.x), mix(gp[b], gp[b + 1], f.x), f.y),
+           n = normalize(mix(mix(gn[a], gn[a + 1], f.x), mix(gn[b], gn[b + 1], f.x), f.y));
+    Surf s;
+    shade(s, mats[P.what.x], q, n, float3(0), float4(0), 0, .02f);
+    float3 c = saturate(s.base);
+    A.write(float4(select(1.055f * pow(c, 1.f / 2.4f) - .055f, c * 12.92f, c < .0031308f), saturate(auxOf(s, mats[P.what.x]))), p);
+    B.write(float4(s.g, sq(sq(s.rough))), p);
+}
+inline float3 linear3(float3 c) { return select(pow((c + .055f) / 1.055f, 2.4f), c / 12.92f, c < .04045f); }
+// Half the size. Slopes that cancel out are not lost: they come back as roughness, so a pitted board looks dull from
+// afar instead of glittering.
+kernel void shrink(uint2 p [[thread_position_in_grid]], texture2d<float, access::read> A [[texture(0)]],
+    texture2d<float, access::read> B [[texture(1)]], texture2d<float, access::write> C [[texture(2)]],
+    texture2d<float, access::write> D [[texture(3)]]) {
+    uint2 S = uint2(A.get_width(), A.get_height()) - 1u;
+    float4 c = 0, d = 0;
+    float v = 0;
+    for (uint k = 0; k < 4u; k++) {
+        uint2 q = min(p * 2u + uint2(k & 1u, k >> 1), S);
+        float4 a = A.read(q), b = B.read(q);
+        c += float4(linear3(a.rgb), a.a) * .25f;
+        d += b * .25f;
+        v += dot(b.xyz, b.xyz) * .25f;
+    }
+    d.w = min(d.w + max(v - dot(d.xyz, d.xyz), 0.f), 1.f);
+    c = saturate(c);
+    C.write(float4(select(1.055f * pow(c.rgb, 1.f / 2.4f) - .055f, c.rgb * 12.92f, c.rgb < .0031308f), c.a), p);
+    D.write(d, p);
+}
+typedef array<texture2d<float>, 8> Maps;
+// Returns false when a point has no baked map.
+inline bool baked(thread Surf &s, constant GMat &m, constant GFrame &F, Maps A, Maps B, float3 q, float3 n, float ft) {
+    uint kind = m.tex.w & 15u, slot = m.tex.w >> 4;
+    float2 uv;
+    if (kind == BAKE_PLANE) {
+        if (n.y < .55f) return false;
+        for (uint k = 0; k < 3u; k++) {
+            uint i = slot + k;
+            uv = (q.xz - F.bake[i].xy) * F.bake[i].zw;
+            if (k == 2u || (all(uv > .002f) && all(uv < .998f) && ft * F.bakeT[i / 4u][i % 4u] < 5.f)) {
+                slot = i;
+                break;
+            }
+        }
+    } else uv = float2((q.x - F.bake[slot].x) * F.bake[slot].z, atan2(q.z, q.y) * (.5f / PI) + .5f);
+    constexpr sampler tri(coord::normalized, filter::linear, mip_filter::linear, address::repeat);
+    float lod = max(0.f, log2(max(ft * F.bakeT[slot / 4u][slot % 4u], 1e-3f)));
+    float4 a = A[slot].sample(tri, uv, level(lod)), b = B[slot].sample(tri, uv, level(lod));
+    s.base = a.rgb;
+    s.rough = sqrt(sqrt(b.w));
+    s.g = b.xyz;
+    s.emit = 0;
+    s.metal = 0;
+    s.ior = m.spec.x;
+    s.coat = m.spec.y;
+    s.coatRough = m.spec.z;
+    s.sss = m.spec.w;
+    s.sssR = m.sss.rgb;
+    s.aniso = 0;
+    s.T = float3(1, 0, 0);
+    if (m.tex.x == TEX_EGG) s.sss *= a.a;
+    else if (m.tex.x == TEX_ASH) s.coat *= a.a;
+    if (s.coat > 0.f) s.coatRough = sqrt(sqrt(sq(sq(s.coatRough)) + max(0.f, b.w - 1.6f * sq(sq(m.base.w)))));
+    return true;
 }

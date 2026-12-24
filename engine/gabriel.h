@@ -15,11 +15,22 @@ struct Inst {
     uint32_t seed = 0, mask = SOLID;
 };
 
-// Marks left in a surface by the physics log: height, moment of contact, bare wood, powder (four half floats a texel).
+// Marks left in a surface by the physics log. shape: slope x, slope z, height in mm, moment of contact (half floats).
+// tint: bare wood, powder (bytes).
 struct Damage {
     int w = 0, h = 0;
     float x0 = 0, z0 = 0, sx = 1, sz = 1;
-    std::vector<uint16_t> px;
+    std::vector<uint16_t> shape;
+    std::vector<uint8_t> tint;
+};
+
+// Procedural materials are functions of space and expensive to ask. Where the lens looks most, they are asked once per
+// texel before the first frame and kept with all their coarser versions. The patch is a grid of surface points.
+struct Bake {
+    uint8_t mat = 0;
+    float x0 = 0, y0 = 0, sx = 1, sy = 1;  // plane: object x and z · turned: x and the angle, 0..1 of a turn
+    int w = 0, h = 0, gw = 2, gh = 2;
+    std::vector<f3> p, n;
 };
 
 struct Scene {
@@ -27,6 +38,7 @@ struct Scene {
     std::vector<GMat> mat;
     std::vector<GLight> light;
     std::vector<Inst> inst;
+    std::vector<Bake> bake;  // slots, in order
     Damage damage[2];  // the whole surface, and a finer patch where the lens gets close
     f4 env[3] = {}, fog = {}, fogTint = {1, 1, 1, 1};
     float simTime = 0;
@@ -98,6 +110,7 @@ public:
     size_t sceneTris() const;
     std::string gpu() const;
     double loadSeconds() const;
+    double yardstick();  // seconds for a fixed piece of arithmetic: the clock the chip is running at right now
 
 private:
     struct Impl;

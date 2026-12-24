@@ -41,6 +41,14 @@ static NSString *sobolTable() {  // direction numbers for three more dimensions 
     }
     NSMutableString *o = [NSMutableString stringWithString:@"constant uint3 SOBOL[32] = {"];
     for (int i = 0; i < 32; i++) [o appendFormat:@"uint3(%uu,%uu,%uu)%s", v[0][i], v[1][i], v[2][i], i < 31 ? "," : "};\n"];
+    [o appendString:@"constant uint3 SOBOL8[512] = {"];  // the same matrices, eight index bits at a time
+    for (int k = 0; k < 512; k++) {
+        uint32_t x[3] = {0, 0, 0};
+        for (int b = 0; b < 8; b++)
+            if (k >> b & 1)
+                for (int d = 0; d < 3; d++) x[d] ^= v[d][b + (k >> 8) * 8];
+        [o appendFormat:@"uint3(%uu,%uu,%uu)%s", x[0], x[1], x[2], k < 511 ? "," : "};\n"];
+    }
     return o;
 }
 static uint32_t oct(f3 n) {
@@ -62,11 +70,11 @@ static uint32_t pack10(f3 a) {
 struct Renderer::Impl {
     id<MTLDevice> dev;
     id<MTLCommandQueue> q;
-    id<MTLComputePipelineState> pTrace, pResolve, pDenoise, pDown, pUp, pGrade;
+    id<MTLComputePipelineState> pTrace, pResolve, pDenoise, pDown, pUp, pGrade, pYard, pBake, pShrink;
     NSMutableArray<id<MTLAccelerationStructure>> *blas;
     id<MTLResidencySet> live;
     id<MTLBuffer> mats;
-    id<MTLTexture> dmg[2];
+    id<MTLTexture> dmg[4];
     size_t nMat = 0, tris = 0;
     std::vector<size_t> meshTris;
     double loadT = 0;
@@ -78,6 +86,8 @@ struct Renderer::Impl {
     id<MTLTexture> A, B, V, F1, F2, M, HDR, OUT;
     std::vector<id<MTLTexture>> pyr, pyu;
     f4 dmgBox[2];
+    id<MTLTexture> bkA[8], bkB[8], none;
+    f4 bkBox[8] = {}, bkT[2] = {};
 
     id<MTLComputePipelineState> pipe(id<MTLLibrary> l, NSString *n) {
         NSError *e = nil;
@@ -99,6 +109,8 @@ struct Renderer::Impl {
         o.mathMode = MTLMathModeFast;
         NSMutableString *s = [NSMutableString
             stringWithString:@"#include <metal_stdlib>\n#include <metal_raytracing>\nusing namespace metal; using namespace raytracing;\n"];
+        for (NSString *k in [@(getenv("GAB_DEFINE") ?: "") componentsSeparatedByString:@","])
+            if (k.length) [s appendFormat:@"#define %@ 1\n", k];  // switches for experiments
         [s appendString:sobolTable()];
         for (const char *f : {"engine/shared.h", "engine/shaders/lib.metal", "engine/shaders/materials.metal", "engine/shaders/trace.metal",
                  "engine/shaders/post.metal"}) {
@@ -116,6 +128,9 @@ struct Renderer::Impl {
         pDown = pipe(l, @"down");
         pUp = pipe(l, @"up");
         pGrade = pipe(l, @"grade");
+        pYard = pipe(l, @"yardstick");
+        pBake = pipe(l, @"bake");
+        pShrink = pipe(l, @"shrink");
         live = [dev newResidencySetWithDescriptor:[MTLResidencySetDescriptor new] error:&e];
         [q addResidencySet:live];
     }
@@ -151,6 +166,63 @@ struct Renderer::Impl {
             pyu.push_back(tex(W >> k, H >> k, hf));
         }
     }
+    void bake(Scene &s) {
+        none = tex(1, 1, MTLPixelFormatRGBA16Float);
+        id<MTLCommandBuffer> cb = [q commandBuffer];
+        for (size_t k = 0; k < 8; k++) {
+            bkA[k] = bkB[k] = none;
+            if (k >= s.bake.size()) continue;
+            Bake &b = s.bake[k];
+            int lv = 1;
+            while ((std::min(b.w, b.h) >> lv) >= 4) lv++;
+            auto make = [&](MTLPixelFormat f) {
+                MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:f width:b.w height:b.h mipmapped:YES];
+                d.mipmapLevelCount = lv;
+                d.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsagePixelFormatView;
+                d.storageMode = MTLStorageModePrivate;
+                return [dev newTextureWithDescriptor:d];
+            };
+            id<MTLTexture> A = make(MTLPixelFormatRGBA8Unorm), B = make(MTLPixelFormatRGBA16Float);
+            auto level = [&](id<MTLTexture> t, int l) {
+                return [t newTextureViewWithPixelFormat:t.pixelFormat
+                                            textureType:MTLTextureType2D
+                                                 levels:NSMakeRange(l, 1)
+                                                 slices:NSMakeRange(0, 1)];
+            };
+            id<MTLBuffer> gp = [dev newBufferWithBytes:b.p.data() length:b.p.size() * sizeof(f3) options:MTLResourceStorageModeShared],
+                          gn = [dev newBufferWithBytes:b.n.data() length:b.n.size() * sizeof(f3) options:MTLResourceStorageModeShared];
+            GPatch P = {};
+            P.size = simd_make_uint4(b.w, b.h, b.gw, b.gh);
+            P.what.x = b.mat;
+            id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder];
+            [e setBytes:&P length:sizeof P atIndex:0];
+            [e setBuffer:mats offset:0 atIndex:1];
+            [e setBuffer:gp offset:0 atIndex:2];
+            [e setBuffer:gn offset:0 atIndex:3];
+            [e setTexture:level(A, 0) atIndex:0];
+            [e setTexture:level(B, 0) atIndex:1];
+            run(e, pBake, b.w, b.h);
+            for (int l = 1; l < lv; l++) {
+                [e setTexture:level(A, l - 1) atIndex:0];
+                [e setTexture:level(B, l - 1) atIndex:1];
+                [e setTexture:level(A, l) atIndex:2];
+                [e setTexture:level(B, l) atIndex:3];
+                run(e, pShrink, std::max(1, b.w >> l), std::max(1, b.h >> l));
+            }
+            [e endEncoding];
+            bkA[k] = [A newTextureViewWithPixelFormat:MTLPixelFormatRGBA8Unorm_sRGB];
+            bkB[k] = B;
+            bkBox[k] = simd_make_float4(b.x0, b.y0, 1 / b.sx, 1 / b.sy);
+            bkT[k / 4][k % 4] = b.w / b.sx;
+            b.p = b.n = {};
+        }
+        [cb commit];
+        [cb waitUntilCompleted];
+        if (cb.error) {
+            fprintf(stderr, "bake: %s\n", cb.error.localizedDescription.UTF8String);
+            exit(1);
+        }
+    }
     void run(id<MTLComputeCommandEncoder> e, id<MTLComputePipelineState> p, int W, int H) {
         [e setComputePipelineState:p];
         [e dispatchThreads:MTLSizeMake(W, H, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
@@ -161,6 +233,19 @@ Renderer::~Renderer() {}
 size_t Renderer::sceneTris() const { return d->tris; }
 std::string Renderer::gpu() const { return d->dev.name.UTF8String; }
 double Renderer::loadSeconds() const { return d->loadT; }
+double Renderer::yardstick() {
+    @autoreleasepool {
+        id<MTLBuffer> o = [d->dev newBufferWithLength:16 options:MTLResourceStorageModeShared];
+        id<MTLCommandBuffer> cb = [d->q commandBuffer];
+        id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder];
+        [e setBuffer:o offset:0 atIndex:0];
+        d->run(e, d->pYard, 1920, 1080);
+        [e endEncoding];
+        [cb commit];
+        [cb waitUntilCompleted];
+        return cb.GPUEndTime - cb.GPUStartTime;
+    }
+}
 
 void Renderer::load(Scene &s) {
     @autoreleasepool {
@@ -215,6 +300,7 @@ void Renderer::load(Scene &s) {
             t.opaque = YES;
             MTLPrimitiveAccelerationStructureDescriptor *p = [MTLPrimitiveAccelerationStructureDescriptor descriptor];
             p.geometryDescriptors = @[ t ];
+            p.usage = MTLAccelerationStructureUsagePreferFastIntersection;
             MTLAccelerationStructureSizes z = [d->dev accelerationStructureSizesWithDescriptor:p];
             id<MTLAccelerationStructure> a = [d->dev newAccelerationStructureWithSize:z.accelerationStructureSize];
             id<MTLBuffer> sc = [d->dev newBufferWithLength:z.buildScratchBufferSize options:MTLResourceStorageModePrivate];
@@ -258,20 +344,22 @@ void Renderer::load(Scene &s) {
         d->nMat = s.mat.size();
         for (int k = 0; k < 2; k++) {
             Damage &g = s.damage[k];
-            MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float
-                                                                                          width:std::max(1, g.w)
-                                                                                         height:std::max(1, g.h)
-                                                                                      mipmapped:NO];
-            td.storageMode = MTLStorageModeShared;
-            d->dmg[k] = [d->dev newTextureWithDescriptor:td];
-            uint16_t z[4] = {0, 0, 0, 0};
-            [d->dmg[k] replaceRegion:MTLRegionMake2D(0, 0, std::max(1, g.w), std::max(1, g.h))
-                         mipmapLevel:0
-                           withBytes:g.w ? g.px.data() : z
-                         bytesPerRow:size_t(std::max(1, g.w)) * 8];
+            int W = std::max(1, g.w), H = std::max(1, g.h);
+            uint16_t z[4] = {0, 0, 0, 0x7bff};
+            auto up = [&](MTLPixelFormat f, const void *p, size_t row) {
+                MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:f width:W height:H mipmapped:NO];
+                td.storageMode = MTLStorageModeShared;
+                id<MTLTexture> t = [d->dev newTextureWithDescriptor:td];
+                [t replaceRegion:MTLRegionMake2D(0, 0, W, H) mipmapLevel:0 withBytes:p bytesPerRow:row];
+                return t;
+            };
+            d->dmg[k] = up(MTLPixelFormatRGBA16Float, g.w ? (void *)g.shape.data() : z, size_t(W) * 8);
+            d->dmg[k + 2] = up(MTLPixelFormatRG8Unorm, g.w ? (void *)g.tint.data() : z, size_t(W) * 2);
             d->dmgBox[k] = g.w ? simd_make_float4(g.x0, g.z0, 1 / g.sx, 1 / g.sz) : simd_make_float4(1e6f, 1e6f, 1, 1);
-            g.px = {};
+            g.shape = {};
+            g.tint = {};
         }
+        d->bake(s);
         d->loadT = now() - t0;
     }
 }
@@ -361,6 +449,9 @@ Stats Renderer::trace(Film &film, Scene &s, float t, const Settings &o) {
             F.clampv = simd_make_float4(8, .3f, 0, 0);
             F.dmg[0] = d->dmgBox[0];
             F.dmg[1] = d->dmgBox[1];
+            for (int a = 0; a < 8; a++) F.bake[a] = d->bkBox[a];
+            F.bakeT[0] = d->bkT[0];
+            F.bakeT[1] = d->bkT[1];
             id<MTLCommandBuffer> cb = [d->q commandBuffer];
             id<MTLAccelerationStructureCommandEncoder> ae = [cb accelerationStructureCommandEncoder];
             [ae buildAccelerationStructure:d->tlas[k] descriptor:id_ scratchBuffer:d->tScratch[k] scratchBufferOffset:0];
@@ -375,8 +466,9 @@ Stats Renderer::trace(Film &film, Scene &s, float t, const Settings &o) {
             [e setBuffer:d->sqr offset:0 atIndex:6];
             [e setBuffer:d->alb offset:0 atIndex:7];
             [e setBuffer:d->nrm offset:0 atIndex:8];
-            [e setTexture:d->dmg[0] atIndex:0];
-            [e setTexture:d->dmg[1] atIndex:1];
+            [e setTextures:d->dmg withRange:NSMakeRange(0, 4)];
+            [e setTextures:d->bkA withRange:NSMakeRange(4, 8)];
+            [e setTextures:d->bkB withRange:NSMakeRange(12, 8)];
             d->run(e, d->pTrace, o.w, o.h);
             [e endEncoding];
             [cb commit];

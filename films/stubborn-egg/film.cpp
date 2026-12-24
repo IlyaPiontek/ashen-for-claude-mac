@@ -41,6 +41,7 @@ public:
     }
     void build(Scene &s) override {
         makeMaterials(s, M);
+        bakeMaps(s, M, S.egg);
         double t0 = now();
         S.parts = breakHead(M, 92, 5);
         for (int i = 0; i < 14; i++) S.chips.push_back(chip(100 + i, M, false));

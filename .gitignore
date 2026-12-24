@@ -1,4 +1,5 @@
 build/
 out/
 bench/*.gbl
+bench/diff_*.png
 .DS_Store

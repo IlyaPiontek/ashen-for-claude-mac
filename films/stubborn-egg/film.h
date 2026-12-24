@@ -37,3 +37,5 @@ constexpr float FACE_Y = -64 * MM, WALL = 2.1f * MM;
 float headSdf(f3 p);  // outer surface of the head
 float handleSdf(f3 p);
 Mesh handleMesh(const Mats &);
+f3 handlePoint(float x, float turn, f3 &n);  // millimetres along the handle, angle around it
+void bakeMaps(Scene &, const Mats &, const Egg &);
