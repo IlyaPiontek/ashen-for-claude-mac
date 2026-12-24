@@ -81,13 +81,12 @@ struct Renderer::Impl {
     size_t nMat = 0, tris = 0;
     std::vector<size_t> meshTris;
     std::vector<f3> box;  // around each mesh, two corners
-    std::vector<float> alone;
     double loadT = 0;
     std::vector<id<MTLAccelerationStructure>> tlas;
     std::vector<id<MTLBuffer>> tScratch, tInst, tData;
     size_t tCap = 0;
     int w = 0, h = 0;
-    id<MTLBuffer> acc, sqr, alb, nrm;
+    id<MTLBuffer> acc, sqr, alb, nrm, met;
     id<MTLTexture> A, B, V, F1, F2, HDR, OUT;
     std::vector<id<MTLTexture>> pyr, pyu;
     struct Held {  // a frame that can lend its samples: both halves, their spread, two feature maps, a cleaned look
@@ -180,6 +179,7 @@ struct Renderer::Impl {
         [e setBuffer:sqr offset:0 atIndex:6];
         [e setBuffer:alb offset:0 atIndex:7];
         [e setBuffer:nrm offset:0 atIndex:8];
+        [e setBuffer:met offset:0 atIndex:9];
         for (int k = 0; k < 5; k++) [e setTexture:t[k] atIndex:k];
         [e setTexture:HDR atIndex:5];
         run(e, pResolve, w, h);
@@ -204,6 +204,7 @@ struct Renderer::Impl {
         sqr = b(n);
         alb = b(n);
         nrm = b(n);
+        met = [dev newBufferWithLength:n / 4 options:MTLResourceStorageModeShared];  // share of samples that met a surface
         const auto hf = MTLPixelFormatRGBA16Float;
         A = tex(W, H, hf);
         B = tex(W, H, hf);
@@ -292,7 +293,7 @@ struct Renderer::Impl {
                     }
                 size_t i = y * W + x;
                 var[i] = std::max<double>(p[i * 2], v / s);
-                want[i] = std::sqrt(var[i] / std::max(1.f, p[i * 2 + 1])) * alone[i] + 1e-6;
+                want[i] = std::sqrt(var[i] / std::max(1.f, p[i * 2 + 1])) + 1e-6;
             }
         auto fill = [&](double budget, std::vector<double> &n) {  // scale until the mean is right, limits included
             double k = budget / (std::accumulate(want.begin(), want.end(), 0.) / want.size());
@@ -492,14 +493,10 @@ static GView viewOf(const Camera &c, int w, int h) {
     v.fwd = simd_make_float4(fw, 0);
     return v;
 }
-// What moves, and how far? The fastest thing decides how many moments the shutter needs. The tiles that moving things cover
-// are marked: the frames before and after cannot lend them any samples, so they get more of their own.
-static float motion(Film &film, Scene &s, float t, float open, const Settings &o, const std::vector<f3> &box, std::vector<float> &alone) {
-    const int tw = (o.w + TILE - 1) / TILE, th = (o.h + TILE - 1) / TILE;
-    alone.assign(size_t(tw) * th, 1);
-    std::vector<Inst> a;
+// How far does the fastest thing move across the picture while the shutter is open? That decides how many moments it needs.
+static float travel(Film &film, Scene &s, float t, float open, const Settings &o, const std::vector<f3> &box) {
     film.pose(s, t - open * .5f);
-    a = s.inst;
+    const std::vector<Inst> a = s.inst;
     const GView va = viewOf(o.look ? o.view : film.camera(t - open * .5f), o.w, o.h);
     film.pose(s, t + open * .5f);
     const GView vb = viewOf(o.look ? o.view : film.camera(t + open * .5f), o.w, o.h);
@@ -509,31 +506,23 @@ static float motion(Film &film, Scene &s, float t, float open, const Settings &o
         if (z < .02f) return V(1e6f, 1e6f, 0);
         return V((dot(q, v.right.xyz) / (z * v.right.w) * .5f + .5f) * o.w, (.5f - dot(q, v.up.xyz) / (z * v.up.w) * .5f) * o.h, 1);
     };
+    auto in = [&](f3 r) { return r.z && r.x > -.05f * o.w && r.x < 1.05f * o.w && r.y > -.05f * o.h && r.y < 1.05f * o.h; };
     float best = 0;
     for (size_t i = 0; i < std::min(a.size(), s.inst.size()); i++) {
         const Inst &x = a[i], &y = s.inst[i];
         if (x.mesh != y.mesh || y.mask == DUST || !memcmp(&x.xf, &y.xf, sizeof x.xf)) continue;
         const f3 lo = box[x.mesh * 2], hi = box[x.mesh * 2 + 1], e = hi - lo;
-        const int ax = e.x > e.y && e.x > e.z ? 0 : e.y > e.z ? 1 : 2, n = std::clamp(int(e[ax] / (.6f * (len(e) - e[ax]) + 1e-6f)), 1, 10);
-        const bool big = len(e) * len(y.xf.columns[0].xyz) > .006f;
-        for (int k = 0; k < n; k++) {  // long things in pieces, so that a slanted handle does not claim the whole picture
-            f3 l = lo, h = hi;
-            l[ax] = lo[ax] + e[ax] * k / n;
-            h[ax] = lo[ax] + e[ax] * (k + 1) / n;
-            float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f, own = 0;
-            for (int c = 0; c < 8; c++) {
-                f3 q = V(c & 1 ? h.x : l.x, c & 2 ? h.y : l.y, c & 4 ? h.z : l.z), pa = pt(x.xf, q), pb = pt(y.xf, q);
-                f3 u = see(va, pa), v = see(vb, pb), w = see(vb, pa);
-                if (!u.z || !v.z || !w.z) continue;
-                auto in = [&](f3 r) { return r.x > -.05f * o.w && r.x < 1.05f * o.w && r.y > -.05f * o.h && r.y < 1.05f * o.h; };
-                if (big && (in(u) || in(v))) best = std::max(best, std::min(len(u - v), float(o.w)));
-                own = std::max(own, len(w - v));
-                for (f3 r : {u, v}) x0 = std::min(x0, r.x), x1 = std::max(x1, r.x), y0 = std::min(y0, r.y), y1 = std::max(y1, r.y);
+        if (len(e) * len(y.xf.columns[0].xyz) < .006f) continue;  // crumbs may skip
+        const int ax = e.x > e.y && e.x > e.z ? 0 : e.y > e.z ? 1 : 2;
+        for (int k = 0; k <= 8; k++)  // along the longest side too: the visible half of a handle counts, its far end does not
+            for (int c = 0; c < 4; c++) {
+                f3 q = lo;
+                q[ax] += e[ax] * k / 8;
+                if (c & 1) q[(ax + 1) % 3] = hi[(ax + 1) % 3];
+                if (c & 2) q[(ax + 2) % 3] = hi[(ax + 2) % 3];
+                const f3 u = see(va, pt(x.xf, q)), v = see(vb, pt(y.xf, q));
+                if (u.z && v.z && (in(u) || in(v))) best = std::max(best, std::min(len(u - v), float(o.w)));
             }
-            if (own < .15f) continue;  // slower than the neighbours can follow anyway
-            for (int ty = std::max(0, int(y0) / TILE); ty <= std::min(th - 1, int(y1) / TILE); ty++)
-                for (int tx = std::max(0, int(x0) / TILE); tx <= std::min(tw - 1, int(x1) / TILE); tx++) alone[ty * tw + tx] = o.alone;
-        }
     }
     return best;
 }
@@ -546,9 +535,10 @@ Stats Renderer::trace(Film &film, Scene &s, float t, const Settings &o) {
         memset(d->sqr.contents, 0, d->sqr.length);
         memset(d->alb.contents, 0, d->alb.length);
         memset(d->nrm.contents, 0, d->nrm.length);
+        memset(d->met.contents, 0, d->met.length);
         const float open = film.shutter / film.fps;
         int slices = std::max(2, std::min(o.slices, o.spp)) & ~1;
-        const float far = motion(film, s, t, open, o, d->box, d->alone);
+        const float far = travel(film, s, t, open, o, d->box);
         if (o.step > 0 && slices >= 8) slices = std::max(slices, std::min(224, (int(far / o.step) + 7) & ~7));
         const int per = std::max(1, int(std::lround(double(o.spp) / slices)));
         st.slices = slices;
@@ -660,6 +650,7 @@ Stats Renderer::trace(Film &film, Scene &s, float t, const Settings &o) {
             [e setBuffer:d->sqr offset:0 atIndex:6];
             [e setBuffer:d->alb offset:0 atIndex:7];
             [e setBuffer:d->nrm offset:0 atIndex:8];
+            [e setBuffer:d->met offset:0 atIndex:10];
             [e setBuffer:d->plan offset:0 atIndex:9];
             [e setTextures:d->dmg withRange:NSMakeRange(0, 4)];
             [e setTextures:d->bkA withRange:NSMakeRange(4, 8)];
@@ -704,8 +695,8 @@ void Renderer::resolve(const Settings &o, bool denoise) {
         id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder];
         id<MTLTexture> t[5] = {d->A, d->B, d->V, d->F1, d->F2};
         d->split(e, t, denoise);
-        const float alone[3] = {7, .55f, .12f};  // a frame without neighbours has more noise to remove
-        if (denoise) d->clean(e, t, d->HDR, alone);
+        const float single[3] = {7, .55f, .12f};  // a frame without neighbours has more noise to remove
+        if (denoise) d->clean(e, t, d->HDR, single);
         [e endEncoding];
         [cb commit];
         [cb waitUntilCompleted];

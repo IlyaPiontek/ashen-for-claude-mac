@@ -96,7 +96,6 @@ struct Settings {
     uint32_t seed = 1;
     float denoise = 1, target = 0;  // target: noise level at which a frame counts as finished, 0 keeps spp fixed
     float step = 3;                 // no solid thing jumps further than this many pixels between two moments of one exposure
-    float alone = 2;                // how much more the neighbours-cannot-help tiles count when samples are handed out
     bool look = false, adapt = true;
     Camera view;
 };

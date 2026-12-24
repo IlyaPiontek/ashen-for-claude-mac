@@ -6,8 +6,8 @@ constexpr sampler bil(coord::normalized, filter::linear, address::clamp_to_edge)
 
 kernel void resolve(uint2 p [[thread_position_in_grid]], constant GPost &P [[buffer(0)]], const device float4 *acc [[buffer(5)]],
     const device float4 *sqr [[buffer(6)]], const device float4 *alb [[buffer(7)]], const device float4 *nrm [[buffer(8)]],
-    TexW A [[texture(0)]], TexW B [[texture(1)]], TexW V [[texture(2)]], TexW F1 [[texture(3)]], TexW F2 [[texture(4)]],
-    TexW M [[texture(5)]]) {
+    const device float *met [[buffer(9)]], TexW A [[texture(0)]], TexW B [[texture(1)]], TexW V [[texture(2)]], TexW F1 [[texture(3)]],
+    TexW F2 [[texture(4)]], TexW M [[texture(5)]]) {
     uint i = p.y * P.size.x + p.x, N = P.size.x * P.size.y;
     float4 a = acc[i], b = acc[i + N];
     float n = max(a.w + b.w, 1.f);
@@ -29,14 +29,15 @@ kernel void resolve(uint2 p [[thread_position_in_grid]], constant GPost &P [[buf
         else if (xb > 2.2f * lb && xb > 2.5f * xa + .01f) mb = ma;
     }
     // Texture is divided out before filtering and put back afterwards: wood grain is known exactly and must not be blurred.
-    float3 al = P.size.w & 1u ? alb[i].rgb / n + .04f : float3(1);
+    const float k = 1.f / max(met[i], 1e-3f);
+    float3 al = P.size.w & 1u ? alb[i].rgb * k + .04f : float3(1);
     float3 v = max(sqr[i].rgb / n - m * m, 0.f) * alb[i].w / (n * n) / (al * al);
     float3 e = sq(.5f) * (ma - mb) * (ma - mb);
     A.write(half4(half3(ma / al), 1), p);
     B.write(half4(half3(mb / al), 1), p);
     V.write(half4(half3(sqrt(v)), half(sqrt(lum(e)))), p);
-    F1.write(half4(half3(alb[i].rgb / n), half(nrm[i].w / n)), p);
-    F2.write(half4(half3(nrm[i].xyz / n), 0), p);
+    F1.write(half4(half3(alb[i].rgb * k), half(nrm[i].w * k)), p);
+    F2.write(half4(half3(nrm[i].xyz * k), 0), p);
     if (!(P.size.w & 1u)) M.write(half4(half3(m), 1), p);
 }
 // How restless is a tile? The spread of single samples, judged the way the eye sees it after the tone curve, and the

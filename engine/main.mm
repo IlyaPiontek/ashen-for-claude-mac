@@ -149,7 +149,6 @@ int main(int argc, char **argv) {
         o.adapt = a.f("adapt", 1) > 0;
         o.target = a.f("target", 0);
         o.step = a.f("step", 3);
-        o.alone = a.f("alone", 2);
         if (a.has("eye")) {
             auto v3 = [&](const char *k) {
                 float x = 0, y = 0, z = 0;

@@ -268,8 +268,9 @@ constant float GLINT = .24f;      // least share of rays that follow the faint m
 kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buffer(0)]],
     instance_acceleration_structure tlas [[buffer(1)]], const device GInst *insts [[buffer(2)]], constant GMat *mats [[buffer(3)]],
     constant GLight *lights [[buffer(4)]], device float4 *acc [[buffer(5)]], device float4 *sqr [[buffer(6)]],
-    device float4 *alb [[buffer(7)]], device float4 *nrm [[buffer(8)]], const device float *plan [[buffer(9)]], Marks marks [[texture(0)]],
-    Maps mapA [[texture(4)]], Maps mapB [[texture(12)]], Noise N [[texture(20)]]) {
+    device float4 *alb [[buffer(7)]], device float4 *nrm [[buffer(8)]], const device float *plan [[buffer(9)]],
+    device float *met [[buffer(10)]], Marks marks [[texture(0)]], Maps mapA [[texture(4)]], Maps mapB [[texture(12)]],
+    Noise N [[texture(20)]]) {
     uint W = F.size.x, H = F.size.y, id = px.y * W + px.x, half_ = F.ctl.w & 1u, nl = F.ctl.y;
     Tracer it;
     it.assume_geometry_type(geometry_type::triangle);
@@ -277,7 +278,7 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
     Tracer sh = it;
     sh.accept_any_intersection(true);
     float3 sum = 0, sum2 = 0, aAlb = 0, aN = 0;
-    float aZ = 0, rays = 0;
+    float aZ = 0, rays = 0, seen = 0;
     uint ns = F.size.z, i0 = F.size.w;
     if (F.plan.x) {  // after the pilot slices, every tile gets the number of samples its noise asks for
         float q = plan[px.y / TILE * F.plan.w + px.x / TILE];
@@ -403,6 +404,7 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
             if (any(S.emit > 0.f) && ((m.tex.z & 2u) == 0u || b == 0)) L += T * S.emit;
             if (first && !(m.tex.z & 1u)) {
                 first = false;
+                seen += 1.f;
                 aAlb += mix(S.base, float3(.5f), .35f * S.metal);
                 aN += n;
                 aZ += far * axis;
@@ -416,6 +418,7 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
                                            : f;  // windows live in that faint mirror image: look there more often
                 if (v.x < pr) {
                     T *= f / pr;
+                    if (b == 0) first = false;  // what a pixel shows is what lies behind the glass, not the faint image on it
                     rd = reflect(rd, hh);
                     ro = P.p + ng * 2e-5f;
                 } else {
@@ -423,7 +426,6 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
                     ro = P.p - ng * 2e-5f;
                 }
                 pdf = -1.f;
-                if (b == 0) first = true;
                 continue;
             }
             float3 t1, b1;
@@ -536,5 +538,6 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
     acc[id + half_ * W * H] += float4(sum * r, 1);
     sqr[id] += float4(sum2 * r, rays);
     alb[id] += float4(aAlb * r, r);
+    met[id] += seen * r;
     nrm[id] += float4(float4(aN, aZ) * r);
 }
