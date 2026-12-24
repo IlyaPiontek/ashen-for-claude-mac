@@ -11,6 +11,7 @@ using namespace gab;
 #ifndef GAB_ROOT
 #define GAB_ROOT "."
 #endif
+constexpr int TEST_W = 960, TEST_H = 540;  // size of the benchmark frames
 static bool exists(const std::string &p) {
     struct stat s;
     return stat(p.c_str(), &s) == 0 && s.st_size > 0;
@@ -116,6 +117,8 @@ static bool gather(const Film &film, const std::string &out, Report &R) {
     R.fps = film.fps;
     R.seconds = R.frames / film.fps;
     std::ifstream(out + "/encode.txt") >> R.encode;
+    R.testW = TEST_W;
+    R.testH = TEST_H;
     std::ifstream v(std::string(GAB_ROOT) + "/bench/versus.txt");
     for (std::string l; std::getline(v, l);) {
         double s = 0, e = 0;
@@ -343,8 +346,8 @@ int main(int argc, char **argv) {
             std::string dir = std::string(GAB_ROOT) + "/bench";
             mkdirs(dir);
             Settings b = o;
-            b.w = 960;
-            b.h = 540;
+            b.w = TEST_W;
+            b.h = TEST_H;
             b.spp = int(a.f("spp", 64));
             b.slices = int(a.f("slices", 16));
             std::vector<float> fs;

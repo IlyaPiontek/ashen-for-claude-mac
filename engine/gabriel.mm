@@ -153,7 +153,7 @@ struct Renderer::Impl {
         MTLTextureDescriptor *t = [MTLTextureDescriptor new];
         t.textureType = MTLTextureType3D;
         t.pixelFormat = MTLPixelFormatRGBA16Float;
-        t.width = t.height = t.depth = getenv("GAB_NOISE") ? atoi(getenv("GAB_NOISE")) : 64;
+        t.width = t.height = t.depth = 64;
         t.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
         t.storageMode = MTLStorageModePrivate;
         noise = [dev newTextureWithDescriptor:t];

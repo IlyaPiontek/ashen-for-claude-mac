@@ -1,0 +1,29 @@
+# Where the methods come from
+
+The code in this repo was written for it. The ideas have authors.
+
+**Light**
+- Path tracing with next event estimation and the power heuristic: Kajiya 1986; Veach and Guibas 1995
+- GGX: Walter et al. 2007. Sampling only visible normals: Heitz 2018, in the spherical-cap form of Dupuy and Benyoub 2023
+- Energy lost between microfacets: Turquin 2019, with Karis' fit for the directional albedo
+- Rough diffuse: Oren and Nayar 1994, in the form of Fujii
+- Light inside the eggshell: Burley's normalised diffusion, Christensen and Burley 2015
+- Haze: single scattering with the phase function of Henyey and Greenstein 1941
+- Random numbers: Sobol with Owen scrambling by hashing, Burley 2020, with Vegdahl's hash; PCG from Jarzynski and Olano 2020
+- Basis from a normal: Duff et al. 2017
+
+**Fewer samples for the same picture**
+- Two half buffers and non-local means that know their own noise: Rousselle, Knaus and Zwicker 2012 and 2013
+- Samples where the noise is: same source, here with 16 × 16 tiles and a quarter of the exposure as pilot
+- Catmull-Rom look-up in nine taps when a frame borrows from its neighbours: a known trick from temporal antialiasing
+
+**Matter**
+- Rigid bodies in small steps: Müller et al. 2020, "Detailed Rigid Body Simulation with Extended Position Based Dynamics"
+- Sharp surfaces from distance fields: surface nets, Gibson 1998
+- The egg: Narushin, Romanov and Griffin 2021, "Egg and math"
+- Dents and grooves from hardness: classical indentation theory, Tabor 1951
+
+**Engine**
+- The idea of a film engine an AI can direct: [Ashen Engine](https://github.com/nkieswetter/ashen-engine) by Nick
+- Evaluating a film as a pure function of time, a register of failure modes, looking at frames before judging them: carried over
+  from [Ashen for Claude](https://github.com/Siyaya-Digital-UG/ashen-for-claude-mac)

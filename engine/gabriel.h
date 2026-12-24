@@ -71,7 +71,7 @@ struct Report {                                                     // the numbe
     double seconds = 0, fps = 0, rays = 0, render = 0, encode = 0;  // length of the film; seconds spent on it
     double before = 0, after = 0, error = 0;                        // seconds for a test frame at the same error, in dB
     size_t triangles = 0, moments = 0;
-    int frames = 0, w = 0, h = 0, spp = 0, lines = 0;
+    int frames = 0, w = 0, h = 0, spp = 0, lines = 0, testW = 0, testH = 0;
 };
 
 class Film {

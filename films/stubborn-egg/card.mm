@@ -28,8 +28,8 @@ bool drawCard(const Report &r, const Facts &f, const std::string &path) {
 
     // the hammer
     const double y0 = M, h0 = 560;
-    if (!p.picture(r.hero, X(0), y0, Wd(8), h0, .50, .50, 1.0, R)) return false;
-    p.blend(X(0), y0, Wd(8), h0, hex(0x000000, .72), hex(0x000000, 0), .62, 0, R);
+    if (!p.picture(r.hero, X(0), y0, Wd(8), h0, .50, .532, 1.0, R)) return false;
+    p.blend(X(0), y0, Wd(8) * .56, h0, hex(0x000000, .70), hex(0x000000, 0), 1, 0, R);
     Type brow = {.size = 23, .weight = NSFontWeightSemibold, .track = -.005, .lead = 1.2, .ink = white};
     Type head = {.size = 92, .weight = NSFontWeightSemibold, .track = -.030, .lead = 1.0, .ink = white};
     Type body = {.size = 20, .weight = NSFontWeightMedium, .track = -.004, .lead = 1.36, .ink = hex(0xd6d6db)};
@@ -51,7 +51,8 @@ bool drawCard(const Report &r, const Facts &f, const std::string &path) {
         const double x = X(8), y = y0, w = Wd(4);
         p.fill(x, y, w, hs, night, R);
         p.text(fix(r.before / r.after, 1) + "× faster", x + 34, y + 26, w - 60, big, &copper1);
-        p.text("The same picture, in less time.", x + 38, y + 112, w - 60, note);
+        p.text("to the same error, on " + std::to_string(r.testW) + " × " + std::to_string(r.testH) + " test frames", x + 38, y + 112,
+            w - 60, note);
         const double bx = x + 38, bw = w - 76, k = r.after / r.before;
         double by = y + 156;
         auto bar = [&](const char *name, double sec, double share, Ink a, Ink b) {
@@ -72,9 +73,9 @@ bool drawCard(const Report &r, const Facts &f, const std::string &path) {
         p.fill(x, y, w, hs, night, R);
         big.ink = sea0;
         p.text(fix(r.rays * 1e-9, 1) + " billion", x + 34, y + 26, w - 60, big, &sea1);
-        p.text("rays, followed through hardware ray tracing. Up to nine bounces of real light: through glass, under eggshell, off broken "
-               "porcelain.",
-            x + 38, y + 116, w - 84, note);
+        const std::string c =
+            "rays, traced in hardware. Up to nine bounces of real light: through glass, under eggshell, off broken porcelain.";
+        p.text(c, x + 38, y + hs - 32 - p.measure(c, note, w - 84).height, w - 84, note);
     }
     // the oak remembers
     const double y1 = y0 + h0 + G, h1 = 1080 - M - y1, ht = (h1 - G) / 2;
@@ -86,9 +87,9 @@ bool drawCard(const Report &r, const Facts &f, const std::string &path) {
         p.text("Every mark has a cause.", x + 34, y1 + 28, w - 60, t);
         Type n2 = note;
         n2.ink = hex(0xd6d6db);
-        p.text(count(f.contacts) + " logged contacts cut " + count(f.scratches) + " scratches, " + count(f.nicks) +
-                   " nicks and one dent, " + fix(f.dent * 1e3, 2) + " mm deep.",
-            x + 34, y1 + 74, w - 90, n2);
+        p.text("One blow, " + count(f.contacts) + " logged contacts: " + count(f.scratches) + " scratches, " + count(f.nicks) +
+                   " nicks and a dent " + fix(f.dent * 1e3, 2) + " mm deep.",
+            x + 34, y1 + 74, w - 80, n2);
     }
     // the small print, large
     Type num = {.size = 47, .weight = NSFontWeightSemibold, .track = -.025, .lead = 1.1, .ink = white};
@@ -105,14 +106,14 @@ bool drawCard(const Report &r, const Facts &f, const std::string &path) {
         p.text(c, x + 26, y + ht - 26 - ch, w - 50, cap);
     };
     const double minutes = (r.render + r.encode) / 60;
-    small(0, 0, count(r.triangles), "Peak scene triangles");
-    small(1, 0, count(r.moments), "Temporal exposures for true motion blur");
-    small(2, 0, fix(minutes, minutes < 10 ? 1 : 0) + " min", "Render and encode, start to finish");
-    small(3, 0, r.chip, r.machine, &bone0, &bone1);
+    small(0, 0, count(r.triangles), "triangles at the peak");
+    small(1, 0, count(r.moments), "moments exposed for true motion blur");
+    small(2, 0, fix(minutes, minutes < 10 ? 1 : 0) + " min", "to render and encode, start to finish");
+    small(3, 0, r.chip, "in a " + r.machine + ". One laptop, no cloud.", &bone0, &bone1);
     small(0, 1, std::to_string(r.frames) + " frames",
-        fix(r.seconds, 1) + " seconds, " + std::to_string(r.h) + "p, " + fix(r.fps, 0) + " fps");
-    small(1, 1, count(f.pieces), "loose pieces in the physics, stepped " + count(f.rate) + " times a second");
-    small(2, 1, "0", "models, textures or recordings loaded. All of it is code.");
-    small(3, 1, count(r.lines) + " lines", "of C++ and Metal by Claude Opus 5.6. No Blender, no three.js.");
+        fix(r.seconds, 0) + " seconds in " + std::to_string(r.h) + "p at " + fix(r.fps, 0) + " fps");
+    small(1, 1, count(f.pieces), "loose pieces, each solved " + count(f.rate) + " times a second");
+    small(2, 1, "0", "models, textures, recordings. No Blender, no three.js.");
+    small(3, 1, count(r.lines) + " lines", "of C++ and Metal, written by Claude Opus 5.6");
     return p.save(path + ".png") && p.save(path + ".jpg");
 }
