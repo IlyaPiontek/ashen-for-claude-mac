@@ -263,7 +263,6 @@ public:
         p.shadowTint = simd_make_float4(.92f, 1.0f, 1.08f, 1);
         p.highTint = simd_make_float4(1.03f, 1.0f, .955f, 1);
         p.film = simd_make_float4(.017f, .62f, .0020f, 0);
-        p.fade.x = 1 - step01(-3, 1.5f, f);
         return p;
     }
 

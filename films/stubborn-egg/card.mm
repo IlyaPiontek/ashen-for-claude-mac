@@ -40,7 +40,7 @@ bool drawCard(const Report &r, const Facts &f, const std::string &path) {
     p.text("Ashen for Claude", X(0) + 46 + p.measure("GABRIEL", brow).width + 10, y0 + 44, 400, quiet);
     p.text("Built\nto break.", X(0) + 42, y0 + 98, 460, head);
     p.text("The Stubborn Egg. " + fix(r.seconds, 0) +
-               " seconds of path-traced light, in which a hammer loses. Every crack, scratch and sound is worked out, not drawn.",
+               " seconds of path-traced light, in which a hammer loses. Every crack, scratch and clatter is worked out, not drawn.",
         X(0) + 46, y0 + h0 - 44 - 4 * 27.2, 340, body);
 
     Type big = {.size = 78, .weight = NSFontWeightSemibold, .track = -.030, .lead = 1.05, .ink = copper0};
@@ -113,7 +113,7 @@ bool drawCard(const Report &r, const Facts &f, const std::string &path) {
     small(0, 1, std::to_string(r.frames) + " frames",
         fix(r.seconds, 0) + " seconds in " + std::to_string(r.h) + "p at " + fix(r.fps, 0) + " fps");
     small(1, 1, count(f.pieces), "loose pieces, each solved " + count(f.rate) + " times a second");
-    small(2, 1, "0", "models, textures, recordings. No Blender, no three.js.");
+    small(2, 1, "0", "imported assets. No Blender, no three.js.");
     small(3, 1, count(r.lines) + " lines", "of C++ and Metal, written by Claude Opus 5.6");
     return p.save(path + ".png") && p.save(path + ".jpg");
 }

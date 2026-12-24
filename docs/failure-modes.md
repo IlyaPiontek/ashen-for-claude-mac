@@ -20,13 +20,15 @@ Every entry cost time once. The left column is what the picture or the log looke
 |---|---|---|
 | The pattern jumps at every crack | Texture was looked up in the shard's own space | Every instance carries the origin of its texture |
 | A fast hammer looks like a stack of copies | Too few moments per exposure | The number of moments follows the motion, 3 pixels at most between two |
-| Render hangs at the strike, nowhere else | 88 moments, but a Metal queue takes 64 command buffers by default and then waits for itself | `newCommandQueueWithMaxCommandBufferCount:512` |
+| Render hangs at the strike, nowhere else | About a hundred moments, but a Metal queue takes 64 command buffers by default and then waits for itself | `newCommandQueueWithMaxCommandBufferCount:512` |
 | Noise sits still while the picture moves | Every frame used the same random numbers | A seed per frame |
 | Pale rims around fast flakes | Light from a neighbouring frame was multiplied with this frame's surface colour | Pool light in the colours it was seen in |
 | White shards show the table's light | A neighbour with the same brightness but another surface was accepted | Compare colour and distance too |
 | Blurred bottles boil | The faint mirror image in glass shook the depth that frames are matched by | Record only what lies behind the glass |
 | Scratches one texel wide shimmer | Finer than the map can hold | Spread the groove, keep its volume |
 | Steel looks black | Nothing bright to reflect | Light the room, not the hammer |
+| A bowl in the background is a touch too bright | The light memory was asked inside it, where light travels less than one of its patches | A path must have flown four patches before it may ask |
+| A few frames are noisier than their neighbours | 64 samples over 48 moments were rounded down to one each | The plan hands out fractions, and never less than what was asked |
 
 ## Measuring
 

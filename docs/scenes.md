@@ -45,7 +45,7 @@ One unbroken move, 216 frames, 85 mm.
 |---|---|---|
 | 0–21 | The hammer aims, first close, then touching | one small click. Listen closely: it is not steel |
 | 21–39 | It rises until the head almost leaves the frame | nothing, on purpose |
-| 39–42 | The blow, 3.63 m/s, up to {{MOMENTS}} moments in one exposure | the swing |
+| 39–42 | The blow, 3.63 m/s, up to 104 moments in one exposure | the swing |
 | 42–60 | Time slows to 3 %. The cracks run, the shards leave | the break, low and long |
 | 60–96 | The shards land, at a tenth of their speed, then a third | each landing where it lies, first low, then bright |
 | 96–112 | Time is back. Pieces bounce, slide and come to rest | clatter, scraping |

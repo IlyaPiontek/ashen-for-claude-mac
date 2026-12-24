@@ -18,6 +18,8 @@ The code in this repo was written for it. The ideas have authors.
 - Two half buffers and non-local means that know their own noise: Rousselle, Knaus and Zwicker 2012 and 2013
 - Samples where the noise is: same source, here with 16 × 16 tiles and a quarter of the exposure as pilot
 - Catmull-Rom look-up in nine taps when a frame borrows from its neighbours: a known trick from temporal antialiasing
+- Light memory: a hash table of surface patches with jittered look-up, after Binder, Fricke and Keller 2018, "Fast Path Space
+  Filtering by Jittered Spatial Hashing". Here it is filled once, before the first frame
 
 **Matter**
 - Rigid bodies in small steps: Müller et al. 2020, "Detailed Rigid Body Simulation with Extended Position Based Dynamics"
