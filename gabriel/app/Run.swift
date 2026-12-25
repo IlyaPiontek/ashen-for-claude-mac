@@ -1,0 +1,31 @@
+import Foundation
+
+/// Runs a program and waits for it. Never on the main thread.
+struct Ran { var code: Int32, out: String, err: String; var ok: Bool { code == 0 } }
+
+func run(_ tool: String, _ words: [String], in folder: String, limit: Double = 60, more: [String: String] = [:]) -> Ran {
+    let p = Process(), out = Pipe(), err = Pipe()
+    p.executableURL = URL(fileURLWithPath: tool)
+    p.arguments = words
+    p.currentDirectoryURL = URL(fileURLWithPath: folder)
+    p.standardInput = FileHandle.nullDevice
+    p.standardOutput = out
+    p.standardError = err
+    var env = ProcessInfo.processInfo.environment
+    env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    p.environment = env.merging(more) { $1 }
+    do { try p.run() } catch { return Ran(code: -1, out: "", err: error.localizedDescription) }
+    // both pipes at once, or a talkative program waits for a reader forever
+    var said = Data()
+    let group = DispatchGroup()
+    DispatchQueue.global().async(group: group) { said = err.fileHandleForReading.readDataToEndOfFile() }
+    let stop = DispatchWorkItem { if p.isRunning { p.terminate() } }
+    DispatchQueue.global().asyncAfter(deadline: .now()+limit, execute: stop)
+    let text = out.fileHandleForReading.readDataToEndOfFile()
+    group.wait()
+    p.waitUntilExit()
+    stop.cancel()
+    return Ran(code: p.terminationReason == .uncaughtSignal ? -2 : p.terminationStatus,
+               out: String(decoding: text, as: UTF8.self), err: String(decoding: said, as: UTF8.self))
+}
