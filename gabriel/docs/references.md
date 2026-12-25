@@ -36,4 +36,4 @@ The code in this repo was written for it. The ideas have authors.
 **Engine**
 - The idea of a film engine an AI can direct: [Ashen Engine](https://github.com/nkieswetter/ashen-engine) by Nick
 - Evaluating a film as a pure function of time, a register of failure modes, looking at frames before judging them: carried over
-  from [Ashen for Claude](https://github.com/Siyaya-Digital-UG/ashen-for-claude-mac)
+  from [Ashen for Claude](../../cineforge/README.md)

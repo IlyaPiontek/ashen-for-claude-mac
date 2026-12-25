@@ -11,7 +11,11 @@ Make 3D films and games with Claude, in code, in your browser. By Ilya Piontek, 
 /plugin install cineforge@cineforge
 ```
 
-It runs on a Mac and on Linux. Windows support is not tested yet. Licence: Apache 2.0, see [LICENSE](cineforge/LICENSE) and [NOTICE](cineforge/NOTICE).
+**[GABRIEL](gabriel/README.md)** is the second engine here: a native film engine for Macs with Apple silicon. It traces every light path on the graphics chip and needs no packages. Clone this repo and run `./gabriel/gabriel still 58`.
+
+![A hammer breaks on an egg](gabriel/docs/stubborn-egg/hero.jpg)
+
+CineForge runs on a Mac and on Linux. Windows support is not tested yet. Licence: Apache 2.0, see [LICENSE](cineforge/LICENSE) and [NOTICE](cineforge/NOTICE).
 
 ---
 

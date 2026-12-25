@@ -2,7 +2,7 @@
 
 **Ashen for Claude.** A film engine for Macs with Apple silicon, written by Claude, directed by Ilya Piontek.
 
-![A hammer breaks on an egg](docs/hero.jpg)
+![A hammer breaks on an egg](docs/stubborn-egg/hero.jpg)
 
 A hammer hits an egg. The hammer loses.
 
@@ -28,7 +28,7 @@ scratch in the varnish, the powder beside it and the sound of it are read from t
 the wood, just deep enough to raise a splinter. The egg rolls because the hammer was 0.7 millimetres off centre.
 → [Cause and effect](docs/cause-and-effect.md)
 
-![Dent, splinter and scratches](docs/macro.jpg)
+![Dent, splinter and scratches](docs/stubborn-egg/macro.jpg)
 
 **Real light.** Path tracing with up to nine bounces, a lens with a real aperture, light that enters the eggshell and comes out
 again, motion blur from up to 104 moments per frame.
@@ -37,7 +37,7 @@ again, motion blur from up to 104 moments per frame.
 renders in 18 minutes on a MacBook Air. Every idea was measured, and those that did not pay were deleted.
 → [How speed is measured](docs/benchmarks.md)
 
-![The numbers](docs/card.jpg)
+![The numbers](docs/stubborn-egg/card.jpg)
 
 ## Make your own film
 
@@ -66,14 +66,14 @@ Or open this folder with Claude and describe the scene. [CLAUDE.md](CLAUDE.md) t
 | [Ashen Engine](https://github.com/nkieswetter/ashen-engine) by Nick, the original | Windows | Python, ModernGL |
 | [ashen-engine for Mac](https://github.com/embwl0x/ashen-engine) by embwl0x | Mac, Linux, Windows | Metal: raster with traced reflections |
 | [Ashen for Codex](https://github.com/IlyaPiontek/ashen-for-codex-mac) by Ilya Piontek | Mac | C++, OpenGL |
-| [Ashen for Claude, CineForge](https://github.com/Siyaya-Digital-UG/ashen-for-claude-mac) by Ilya Piontek | Mac, Linux, in the browser | three.js |
+| [Ashen for Claude, CineForge](../cineforge/README.md) by Ilya Piontek | Mac, Linux, in the browser | three.js |
 | **GABRIEL** | Mac | Metal: full path tracing in hardware, no dependencies |
 
 GABRIEL shares the idea with them, not the code. → [Where the methods come from](docs/references.md)
 
 ## Limits
 
-- One film so far. The engine knows solids, thin glass, metal, wood and shell. It does not know liquids, cloth or smoke yet.
+- Two films so far. The engine knows solids, thin glass, metal, wood and shell. It does not know liquids, cloth or smoke yet.
 - Glass is thin glass. It mirrors and tints, but it does not bend light.
 - Needs macOS 26 or later. Tested on one Mac, an M5 MacBook Air.
 
