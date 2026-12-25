@@ -1,6 +1,7 @@
 // GABRIEL · command line. One binary per film; `./gabriel` in the repo root builds and calls it.
 #import <Foundation/Foundation.h>
 #include "gabriel.h"
+#include "live.h"
 #include "sheet.h"
 #include <fstream>
 #include <map>
@@ -286,6 +287,10 @@ int main(int argc, char **argv) {
         std::string cmd = a.pos.empty() ? "help" : a.pos[0];
         const bool quick =
             cmd == "preview";  // the whole film at half size: to look at, and to find out where the final one needs its samples
+        if (cmd == "notes") {  // what the person who watches has said
+            if (!hear()) printf("nothing new was said\n");
+            return 0;
+        }
         if (quick) cmd = "render";
         std::unique_ptr<Film> film(makeFilm());
         Settings o;
@@ -328,15 +333,33 @@ int main(int argc, char **argv) {
                    "  card                the stats sheet                        [--hero PNG --macro PNG]\n"
                    "  check               physics, sound and picture checks\n"
                    "  cast                play the physics many times, rank the takes  [--takes N]\n"
-                   "  bench               the fixed speed test                   [--steady 6 --note TEXT --log]\n",
+                   "  bench               the fixed speed test                   [--steady 6 --note TEXT --log]\n"
+                   "  pick <frame> <x> <y>   what is there in the picture, x and y from 0 to 1\n"
+                   "  notes               what the person who watches in the app has said\n"
+                   "  app                 build and open the Mac app\n",
                 film->name.c_str());
             return 0;
         }
+        static const std::map<std::string, std::string> seen = {{"still", "still"}, {"render", quick ? "preview" : "render"},
+            {"movie", "movie"}, {"check", "check"}, {"cast", "cast"}, {"sound", "sound"}};
+        struct Ears {  // whatever the command was, its last words are what the person said meanwhile
+            bool on;
+            ~Ears() { if (on) hear(); }
+        } ears{seen.count(cmd) > 0};
+        Live live(film->name, "getting ready", ears.on);
         double t0 = now();
         Scene s;
         film->build(s);
         double tb = now() - t0;
         s.patch = a.f("patch", s.patch);
+        if (cmd == "pick") {
+            if (a.pos.size() < 4) {
+                fprintf(stderr, "pick <frame> <x> <y>, x and y from 0 to 1\n");
+                return 1;
+            }
+            return pick(*film, s, strtof(a.pos[1].c_str(), 0), strtof(a.pos[2].c_str(), 0), strtof(a.pos[3].c_str(), 0), o);
+        }
+        if (ears.on) live.now(seen.at(cmd), cmd == "still" ? int(a.pos.size()) - 1 : 0);
         if (cmd == "check") {
             const int bad = jumps(*film, s) + film->check();
             printf("%d failed\n", bad);
@@ -410,6 +433,8 @@ int main(int argc, char **argv) {
                 char b[64];
                 snprintf(b, 64, "/still_%04d%s", int(f), a.s("ext", ".png").c_str());
                 r.png(out + b);
+                live.frame(r, int(f), int(k), -1);
+                live.keep(r, f, o, film->fps, out + b);
                 printf("frame %g · %.2fs trace, %.3fs lab · %.0f Mrays/s · %.0f spp in %d moments · %.2f rays/sample · noise %.4f · %zu "
                        "triangles, %zu instances → %s\n",
                     f, st.trace, p1, st.rays / st.trace * 1e-6, st.spp, st.slices, st.rays / (double(o.w) * o.h * st.spp), st.noise,
@@ -430,6 +455,7 @@ int main(int argc, char **argv) {
             std::vector<int> all(film->frames);
             std::iota(all.begin(), all.end(), 0);
             guides.share(o.spp, all);
+            live.now(quick ? "preview" : "render", int(todo.size()));
             double w0 = now(), mark = w0, rays = 0;
             int done = 0, traced = 0;
             dispatch_group_t g = dispatch_group_create();
@@ -463,6 +489,13 @@ int main(int argc, char **argv) {
                 done++;
                 log << "= " << f << " " << now() - mark << std::endl;  // everything this frame cost, sleep not counted
                 mark = now();
+                if (live.due()) {  // the picture is on its way to the disk already, so this only shows it
+                    GPost L = film->look(T(f));
+                    L.size.z = uint32_t(f);
+                    r.develop(L);
+                    live.frame(r, f, done, (mark - w0) / done * (todo.size() - done));
+                    hear();
+                }
                 if (done % 5 == 1 || f == todo.back())
                     printf("frame %d/%d · %.2fs each · %.0fs left\n", f, B, (mark - w0) / done, (mark - w0) / done * (todo.size() - done));
             }
@@ -477,11 +510,17 @@ int main(int argc, char **argv) {
             double m0 = now();
             const bool still = a.has("png");  // single pictures to look at. They leave the film alone
             std::vector<float> snd = still || a.has("silent") ? std::vector<float>() : film->sound(48000);
+            if (!snd.empty()) {  // only what belongs to these frames: the encoder does not close a film whose sound goes on
+                const size_t from = std::min(snd.size() / 2, size_t(std::lround(A / film->fps * 48000))),
+                             to = std::min(snd.size() / 2, size_t(std::lround((B + 1) / film->fps * 48000)));
+                snd = std::vector<float>(snd.begin() + from * 2, snd.begin() + std::max(from, to) * 2);
+            }
             double ms = now() - m0;
             std::unique_ptr<Movie> mv;
             std::string mp = out + "/" + film->name + (a.has("hevc") ? "_hevc.mp4" : ".mp4");
             int n = 0;
             if (still) mkdirs(out + "/png");
+            live.now("movie", B - A + 1);
             for (int f = A; f <= B; f++) {
                 char b[64];
                 snprintf(b, 64, "/light/%04d.gbl", f);
@@ -504,6 +543,7 @@ int main(int argc, char **argv) {
                     if (!snd.empty()) mv->audio(snd, 48000);
                 }
                 mv->frame(r.print());
+                if (live.due()) live.frame(r, f, n, (now() - m0 - ms) / n * (B - A + 1 - n));
             }
             if (still) {
                 printf("%s/png · %d pictures\n", out.c_str(), n);
@@ -512,6 +552,7 @@ int main(int argc, char **argv) {
             bool ok = mv && mv->finish();
             printf("%s · %d frames · sound %.1fs, picture %.1fs\n", mp.c_str(), n, ms, now() - m0 - ms);
             std::ofstream(out + "/encode.txt") << now() - m0 << "\n";
+            std::ofstream(mp + ".from") << A << "\n";  // the frame it begins with, for the app
             return !ok;
         } else if (cmd == "yard") {
             for (int k = 0; k < 6; k++) printf("yardstick %.4f s\n", r.yardstick());

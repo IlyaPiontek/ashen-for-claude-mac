@@ -35,5 +35,7 @@ The code in this repo was written for it. The ideas have authors.
 
 **Engine**
 - The idea of a film engine an AI can direct: [Ashen Engine](https://github.com/nkieswetter/ashen-engine) by Nick
+- A window in which a person watches an agent work, and points at what should change: the Mac app of
+  [ashen-engine](https://github.com/embwl0x/ashen-engine) by embwl0x. The app here is written separately
 - Evaluating a film as a pure function of time, a register of failure modes, looking at frames before judging them: carried over
   from [Ashen for Claude](../../cineforge/README.md)

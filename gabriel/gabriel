@@ -2,6 +2,8 @@
 # GABRIEL · build if anything changed, then run. No packages, no downloads: clang, Metal and this repo.
 set -e
 ROOT=${0:A:h}; FILM=${GABRIEL_FILM:-stubborn-egg}; B=$ROOT/build; BIN=$B/$FILM; mkdir -p $B
+[[ $1 == notes && -x $BIN ]] && exec $BIN notes   # no build: someone may be in the middle of a change
+[[ $1 == app ]] && { shift; exec $ROOT/app/build.sh "$@"; }
 SRC=($ROOT/engine/*.mm $ROOT/films/kitchen/*.cpp $ROOT/films/$FILM/*.cpp(N) $ROOT/films/$FILM/*.mm(N)); HDR=($ROOT/engine/*.h $ROOT/films/kitchen/*.h $ROOT/films/$FILM/*.h(N))
 FLAGS=(-std=c++20 -O3 -ffast-math -fno-finite-math-only -march=native -fobjc-arc -Wall -Wno-unused-function -DGAB_ROOT="\"$ROOT\"" -I$ROOT/engine -I$ROOT/films/kitchen)
 objs=(); pids=(); stale=0
