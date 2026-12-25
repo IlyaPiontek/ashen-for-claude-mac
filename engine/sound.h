@@ -2,6 +2,7 @@
 // modes, a scrape is shaped noise, and the room is a network of delays.
 #pragma once
 #include "core.h"
+#include <functional>
 
 namespace gab {
 struct Sound {
@@ -52,6 +53,23 @@ struct Sound {
         for (size_t i = 0; i < m && s + i < n; i++) {
             f.run(R.f(-1, 1), hz, q, rate);
             put(s + i, f.band * amp * std::exp(-float(i) / (tau * rate)) * std::min(1.f, i / (.0002f * rate)), p);
+        }
+    }
+    // A hand on the fader: over a tenth of a second never louder than `most`, but the first blow gets through before it reacts.
+    void level(const std::function<float(float)> &most, float down = .035f, float up = .28f) {
+        const float ke = 1 - std::exp(-1 / (.10f * rate)), kd = 1 - std::exp(-1 / (down * rate)), ku = 1 - std::exp(-1 / (up * rate));
+        float e = 0, g = 1;
+        for (size_t i = 0; i < n; i++) {
+            e += (.5f * (l[i] * l[i] + r[i] * r[i]) - e) * ke;
+            const float want = std::min(1.f, most(float(i) / rate) / std::sqrt(e + 1e-14f));
+            g += (want - g) * (want < g ? kd : ku);
+            l[i] *= g, r[i] *= g, send[i] *= g;
+        }
+    }
+    void add(const Sound &o, const std::function<float(float)> &gain) {
+        for (size_t i = 0; i < std::min(n, o.n); i++) {
+            const float g = gain(float(i) / rate);
+            l[i] += o.l[i] * g, r[i] += o.r[i] * g, send[i] += o.send[i] * g;
         }
     }
     // A room of eight mirrors: each delay feeds all the others, the walls swallow the treble first.

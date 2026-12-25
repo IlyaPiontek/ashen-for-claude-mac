@@ -16,8 +16,10 @@ The code in this repo was written for it. The ideas have authors.
 
 **Fewer samples for the same picture**
 - Two half buffers and non-local means that know their own noise: Rousselle, Knaus and Zwicker 2012 and 2013
-- Samples where the noise is: same source, here with 16 × 16 tiles and a quarter of the exposure as pilot
+- Samples where the noise is: same source, here with 16 × 16 tiles. The half-size preview is the pilot of the final film. The preview itself uses the
+  first quarter of its own exposure
 - Catmull-Rom look-up in nine taps when a frame borrows from its neighbours: a known trick from temporal antialiasing
+- Dust: the cloud as a stack of pictures seen from the lens, after Wronski 2014, "Volumetric Fog"
 - Light memory: a hash table of surface patches with jittered look-up, after Binder, Fricke and Keller 2018, "Fast Path Space
   Filtering by Jittered Spatial Hashing". Here it is filled once, before the first frame
 
@@ -26,6 +28,10 @@ The code in this repo was written for it. The ideas have authors.
 - Sharp surfaces from distance fields: surface nets, Gibson 1998
 - The egg: Hügelschäffer's curve, as given by Narushin, Romanov and Griffin 2021, "Egg and math"
 - Dents and grooves from hardness: classical indentation theory, Tabor 1951
+- Stoneware and oak as grains held together by welds: Potyondy and Cundall 2004, "A bonded-particle model for rock"
+- When a crack may run: Griffith 1921. Why two equal plates do not break alike: Weibull 1951
+- How a flat thing falls through air: Andersen, Pesavento and Wang 2005, "Unsteady aerodynamics of fluttering and tumbling plates"
+- Air that carries the dust: Stam 1999, "Stable Fluids"; Fedkiw, Stam and Jensen 2001, "Visual Simulation of Smoke"
 
 **Engine**
 - The idea of a film engine an AI can direct: [Ashen Engine](https://github.com/nkieswetter/ashen-engine) by Nick

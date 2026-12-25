@@ -14,6 +14,7 @@ truth.
   to 40 %. Before and after each timing the engine runs a fixed piece of arithmetic, the yardstick, and corrects for it.
 
 `./gabriel bench --steady 6 --note "what changed" --log` appends a row to [bench/log.md](../bench/log.md).
+The log uses frames 58, 128 and 196. The table below was measured with `--frames 20,58,128,196`.
 
 ## The result
 
@@ -25,7 +26,9 @@ truth.
 **Fifteen times faster to the same error**, averaged over the four frames. It is about 10 times in the burst, where little stays
 the same from one frame to the next, and about 25 times in the calm close-up.
 
-- *Plain* is the same scene with the same smoothing, and with every idea below switched off (`GAB_DEFINE=PLAIN`). Its truth is
+- *Plain* is the same scene with the same smoothing, and with the ideas below switched off:
+  `GAB_DEFINE=PLAIN ./gabriel bench --adapt 0 --memory 0 --steady 0`. Only the dust of the second film stays lit once for each cell,
+  which helps both sides. Its truth is
   its own long exposure, 1024 samples.
 - GABRIEL borrows samples from neighbouring frames. They count as free here, because a film needs those frames anyway. A single
   picture has no neighbours; there the factor is about 5, worked out from the same measurements.
@@ -47,6 +50,18 @@ the same from one frame to the next, and about 25 times in the calm close-up.
 | Keep surface data beside the ray structure, not inside it | 3.5 % less time on a warm chip |
 | Match glass by what lies behind it | 0.2 dB for free |
 
+These came with the second film. They were measured at 32 samples on frames 60, 128, 205 and 320 of its first cut, which was longer:
+
+| Idea | Effect |
+|---|---|
+| **The preview is the pilot.** Before the film is rendered it is played once at half size. That takes four minutes, is needed anyway, and measures for every tile how much noise is left after thirteen frames have been pooled. The final film gets its samples from that map | 1.1 dB |
+| Keep the colour of the surfaces in two halves, like the light, pool it over the frames, and clean it first. Grain, scratches and powder are finer than a pixel, and their noise had been mistaken for detail | 0.7 dB together with the next line |
+| Let the haze look at a random one of four samples. It was always the first, and the first is not like the others | an error that no number of samples would have cured |
+| Let neighbouring pixels agree on *which* one of the four. They run side by side on the chip, and those that have nothing to do only wait for the others | 2 to 5 % less time, same error |
+| Light the dust once for each cell of the cloud, not for each ray that crosses it | 11 to 14 % less time |
+| Work the cloud out once the way the lens sees it, for 96 distances, instead of looking into it 14 times with every ray | no faster, but the grain in the dust is gone |
+| **Ask how many samples a film needs.** One strong beam makes less noise than four soft windows | 40 instead of 64, a third less time, for @@DB@@ dB on the final cut |
+
 ## What did not
 
 | Idea | Result |
@@ -62,6 +77,30 @@ the same from one frame to the next, and about 25 times in the calm close-up.
 | Let the 256 threads of a tile share their paths, packed after every bounce | 1 % |
 | Sort those paths by material as well | 1 % more, for a hundred lines of code |
 | Teach the light memory with four times as many paths | no difference |
+| Pool with the depth of whatever owns the pixel, not of the nearest thing | no better |
+| Ask whether a neighbouring pixel *moves* the same way before borrowing from it | no better |
+| Follow the nearest thing in the pixel as a second guess | no better |
+| Keep the cleaned colour within the range of its neighbours | no better |
+| Compile the shaders without the materials a film does not use | 1 % |
+| Room for fewer lights in the shader | no difference |
+
+## Where the time goes
+
+Second film, first cut, 960 × 540: the first ray and the dust it crosses take between 17 % (frame 60) and 43 % (frame 320) of the time. Up to
+the shaded first surface it is 39 % in the calm part, with its two shadow rays 57 %. The bounces take the other 43 %.
+
+## Physics
+
+| | Bodies | Lines in the log | Time |
+|---|---|---|---|
+| The Stubborn Egg | 356 | 755,103 | 1.2 s |
+| The Heavy Feather, the cracks | 2,362 grains of stoneware and 793 of oak, 64,757 welds | | 45 s |
+| The Heavy Feather, the heap | 966 | 1,136,511 | 7 s |
+| The Heavy Feather, the dust | 49,087 puffs of powder in moving air | | 11 s |
+
+The first heap solver was faster and wrong: in the last frame 120 pairs of shards overlapped, by up to 3.3 mm. With a touching point
+every 2.6 mm instead of 18 to 70 for a shard, no two large pieces overlap by more than 0.25 mm. What is worked out
+once stays on disk, named after the sources it was made from. The next start takes 4 seconds.
 
 ## Still to try
 

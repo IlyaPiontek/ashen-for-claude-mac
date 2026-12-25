@@ -30,6 +30,7 @@ class StubbornEgg : public Film {
     int iTab[2], iRest, iKit, iGlass, iEgg, iHandle, iSpl, iGrain;
     std::vector<int> partMesh, chipMesh_, crumbMesh;
     Facts facts;
+    float hole = 0;  // the largest part of any shard's surface that is missing
 
 public:
     StubbornEgg() {
@@ -93,6 +94,8 @@ public:
         iHandle = s.add(handleMesh(M));
         iSpl = s.add(splinterMesh(M.fresh));
         iGrain = s.add(grainMesh());
+        for (auto *v : {&S.parts, &S.chips, &S.crumbs})
+            for (auto &p : *v) hole = std::max(hole, p.mesh.hole());
         for (auto &p : S.parts) partMesh.push_back(s.add(std::move(p.mesh)));
         for (auto &p : S.chips) chipMesh_.push_back(s.add(std::move(p.mesh)));
         for (auto &p : S.crumbs) crumbMesh.push_back(s.add(std::move(p.mesh)));
@@ -318,6 +321,9 @@ int StubbornEgg::check() {
         for (auto &k : fr) odd += !(std::isfinite(k.x.x + k.x.y + k.x.z) && std::fabs(simd_length(k.q.vector) - 1) < .01f);
     snprintf(b, 256, "%d broken poses in %zu recorded moments", odd, W.film.size());
     say(odd == 0, "every number is finite");
+    snprintf(b, 256, "%.5f%% of the surface is missing at most, in any of %zu pieces", hole * 100,
+        S.parts.size() + S.chips.size() + S.crumbs.size());
+    say(hole < 1e-5f, "every piece is closed");
     snprintf(b, 256, "deepest shard point %.3f mm below the table", -low * 1e3f);
     say(low > -.12e-3f, "resting contact");
     snprintf(b, 256, "%d shards still moving at the end", moving);
@@ -357,7 +363,6 @@ int StubbornEgg::check() {
             printf("  body %d · %6.1f ms · x %6.1f y %6.1f z %6.1f\n", i, t * 1e3f, x.x, x.y, x.z);
         }
     }
-    printf("%d failed\n", bad);
     return bad;
 }
 namespace gab {

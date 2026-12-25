@@ -6,19 +6,27 @@ If a scene needs something, write it.
 ## Commands
 
 ```
-./gabriel check               physics and picture rules, 7 seconds. Run after every change to a film or to engine/physics.h
+./gabriel check               physics and picture rules. Run after every change to a film or to the physics
 ./gabriel still 58            one frame at full size → out/stubborn-egg/still_0058.png   (--scale .5 --spp 32 for a quick look)
 ./gabriel still 58 --steady 6 the same frame with samples from its neighbours, as in the final film
-./gabriel render              every frame; finished ones are kept, so it resumes. Delete out/<film>/light/ after changing a scene
+./gabriel preview             the whole film at half size, in minutes. It also finds out where the final one needs its samples
+./gabriel render              every frame; finished ones are kept, so it resumes. After changing a scene delete out/<film>/light/
+                              and out/<film>/preview/, then run preview again: it keeps finished frames too
 ./gabriel movie               grade, sound, encode. Seconds, because the light is already on disk
+                              (--out out/<film>/preview for the small one, --png --from 90 --to 99 for single pictures)
 ./gabriel sound               the sound track alone
-./gabriel cast --takes 64     play the physics many times and rank the takes
+./gabriel cast --takes 64     play the physics many times and judge the takes
 ./gabriel bench --steady 6    the fixed speed test, against long exposures   (--note "what changed" --log to keep it)
+./gabriel bench --versus NAME=1   the shaders with and without that define, in turns: a fair race on a warm chip
+./gabriel bench --steady 6 --try "1,2;1,3"   other settings of the lab on the same samples (their order: `Renderer::tune`)
 ./gabriel card                the stats sheet
-tools/sheet.sh out.jpg 4 480 a.png b.png …    contact sheet
+tools/sheet.sh out.jpg 4 480 a.png b.png …    contact sheet (needs ffmpeg, the engine does not)
+tools/compare.sh              two films of the same scene, one above the other, lined up on one moment (ffmpeg, too)
 ```
 
-`GABRIEL_FILM=name ./gabriel …` picks another folder in `films/`.
+`GABRIEL_FILM=name ./gabriel …` picks another folder in `films/`: `stubborn-egg` (scene 1, the default) or `heavy-feather` (scene 4).
+
+`render` and `bench` take the sample plan from `out/<film>/preview/need`, so run `preview` first. `--guide 0` does without.
 
 Inspection camera, close enough to see a scratch: `still 210 --eye .05,.03,.06 --at 0,0,0 --focal 85 --fstop 16` (metres).
 
@@ -33,7 +41,14 @@ Inspection camera, close enough to see a scratch: `still 210 --eye .05,.03,.06 -
 | `engine/shaders/post.metal` | Pooling neighbouring frames, denoising, lens and film |
 | `engine/gabriel.mm` | Metal: geometry, motion blur, sample plan, lab |
 | `engine/fracture.h`, `physics.h`, `damage.h`, `sound.h` | Cause and effect: break, move, mark, ring |
-| `films/stubborn-egg/` | Scene 1: `take.cpp` consequences, `set.cpp` kitchen, `hammer.cpp`, `swing.cpp` hand and clock, `film.cpp` camera and light |
+| `engine/shatter.h` | Solids as grains held together by welds. Stress decides where they break |
+| `engine/rubble.h` | A heap of a thousand pieces that touch each other |
+| `engine/dust.h` | Air, and the powder it carries |
+| `engine/keep.h` | Keeps physics on disk, named after the sources they were made from |
+| `engine/sheet.h`, `sheet.mm` | Draws the stats sheets and labels |
+| `films/kitchen/` | What all scenes share: table, kitchen, window, room, egg |
+| `films/stubborn-egg/` | Scene 1: `take.cpp` consequences, `hammer.cpp`, `swing.cpp` hand and clock, `film.cpp` camera and light |
+| `films/heavy-feather/` | Scene 4: `take.cpp` the chain of events, `flight.cpp` the way down, `crockery.cpp`, `oak.cpp`, `feather.cpp`, `barbs.cpp`, `calm.cpp` what shivers faster than a film can show, `smoke.cpp` dust, `film.cpp` camera and light |
 
 ## Rules
 
@@ -43,11 +58,19 @@ Inspection camera, close enough to see a scratch: `still 210 --eye .05,.03,.06 -
    See `docs/cause-and-effect.md`.
 3. **Look at the picture.** Render a still, open it, zoom to 100 %. Numbers alone have been wrong here, and so have eyes alone.
 4. **Speed only counts at equal error.** Every change to the engine goes through `bench`. If it is not better, delete it.
-5. **Before a long render:** `check`, then the whole film at `--scale .5 --spp 24` and a contact sheet.
+5. **Before a long render:** `check` (it also follows every single thing through the film: nothing may jump), then `preview` and a
+   contact sheet. Then look at single frames at 100 %, the calm ones too.
 6. Metal shaders are compiled at start. No rebuild is needed after changing them.
 7. Read `docs/failure-modes.md` before debugging. The symptom is probably in the list.
+8. **Cast last.** A heap is chaos: even another rounding in the eighth digit ends differently. After any change to the physics a chosen
+   take means nothing any more. Run `check`, and if its numbers moved, run `cast` again.
 
 ## Switches for experiments
 
-`GAB_DEFINE="PLAIN"` turns every optimisation off, `--memory 0` only the light memory. `GAB_TAKE=12` plays another take. `GAB_MAP=map.ppm` writes the damage map as a
-picture. `GAB_TRACK=17` prints the path of one shard during `check`. `GAB_PLAN=1` prints how samples are shared out.
+`GAB_DEFINE=PLAIN` switches off the shortcuts in the shaders. For plain path tracing add `--adapt 0 --memory 0 --steady 0`, because the
+sample plan and the pooling are not in the shaders. `GAB_TAKE=12` plays another take. `GAB_MAP=map.ppm` writes the damage map as a picture. `GAB_TRACK=17` prints the path of one shard during `check`. `GAB_PLAN=1` prints how samples are shared out.
+
+In the feather film also: `GAB_BARE=1` only the oak, `GAB_SMOKE=0` no dust, `GAB_RAW=1` everything as the heap has it, shivers and all,
+`GAB_KEEP=name` another shelf for stored physics, so that two versions can run side by side. `GAB_STEMS=1` with `sound` prints how loud
+each group of sounds is, four times a second. `GAB_HIDE=d` with `bench --versus` leaves something out on the second side, to find out
+what costs time: d(ust), k(itchen), b(arbs), f(lakes), m(otes).

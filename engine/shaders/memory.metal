@@ -5,6 +5,7 @@
 // answer up instead of tracing on. Near the things that move, and wherever a ray is still narrow enough to show a shape,
 // nothing is looked up.
 constant bool LEARN [[function_constant(1)]];
+constant bool DUSTY [[function_constant(2)]];  // is there powder in the air of this frame?
 constant uint NOWHERE = 0xffffffffu, PROBES = 12;
 constant float NEAR = 4.f;  // a path must have flown this many patches, or it would notice how coarse they are
 

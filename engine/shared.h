@@ -34,17 +34,18 @@ struct GMat {
     float4 spec;  // ior, coat, coat roughness, subsurface amount
     float4 sss;   // rgb mean free path in metres, anisotropy
     float4 tp;    // texture parameters
-    uint4 tex;    // x: texture function  y: seed  z: flags (1 thin glass, 2 emission is for the eye only, 4 takes damage from contacts)
+    uint4 tex;    // x: texture function  y: seed  z: flags (1 thin glass, 2 emission is for the eye only, 4 takes damage from contacts,
+                  // 8 a leaf that lets light through, tp.x of it)
                   // w: baked maps, kind + 16 * first slot (BAKE_PLANE has three slots from fine to coarse, BAKE_TURNED one)
 };
 
-enum { LIGHT_RECT = 0, LIGHT_SUN = 1, LIGHT_SPHERE = 2 };
+enum { LIGHT_RECT = 0, LIGHT_SUN = 1, LIGHT_SPHERE = 2, LIGHTS = 12 };  // the last one: how many there may be
 struct GLight {
     float4 o;  // rect: centre, w type · sun: direction to the sun · sphere: centre
     float4 u;  // rect: half axis u, w = 1 when a window pattern is applied
     float4 v;  // rect: half axis v
     float4 n;  // rect: facing direction, w area · sun: x = tan of the angular radius · sphere: x = radius
-    float4 e;  // radiance rgb, w = 1 when reflections may see it
+    float4 e;  // radiance rgb, w: 1 when rays may meet it, between 1 and 2 the camera sees only 2 - w of it, at 2 nothing
     float4 p;  // window: panes across, panes up, bar half width, gradient
 };
 
@@ -66,17 +67,20 @@ struct GFrame {
     float4 bake[8];   // baked maps: corner, 1/extent
     float4 bakeT[2];  // their texels per metre
     float4 live[2];   // the box where things move · w: size of a patch in the light memory (0: none), its number of slots
+    float4 air[4];  // powder in the air: corner of its box · 1/extent · colour of the pale kind, w: bits of the lights whose shadow lies in
+                    // green · colour of the brown kind, w: the same for blue
     uint4
         plan;  // x: 1 when the tile plan sets the sample count  y: planned slices before this one  z: samples before the plan  w: tiles across
 };
 struct GView {                   // one frame's camera, for finding a pixel again in the frames before and after
     float4 eye, right, up, fwd;  // right and up carry the tangent of the half field in w
 };
-enum { TILE = 16 };  // pixels along the side of a tile in the sampling plan
-enum { HOLD = 13 };  // frames kept for each other, six on either side
-struct GPatch {      // one baking job
-    uint4 size;      // texels across, down, grid points across, down
-    uint4 what;      // material
+enum { TILE = 16 };    // pixels along the side of a tile in the sampling plan
+enum { HOLD = 13 };    // frames kept for each other, six on either side
+enum { SHEETS = 96 };  // distances for which the powder in the air is known in every direction
+struct GPatch {        // one baking job
+    uint4 size;        // texels across, down, grid points across, down
+    uint4 what;        // material
 };
 enum { BAKE_NONE = 0, BAKE_PLANE = 1, BAKE_TURNED = 2 };
 
@@ -106,7 +110,11 @@ enum {
     TEX_BOARD = 11,
     TEX_LEAF = 12,
     TEX_ENAMEL = 13,
-    TEX_FLOOR = 14
+    TEX_FLOOR = 14,
+    TEX_GLAZE = 15,
+    TEX_CLAY = 16,
+    TEX_VANE = 17,
+    TEX_SPLIT = 18
 };
 
 #endif

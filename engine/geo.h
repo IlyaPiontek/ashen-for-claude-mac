@@ -55,6 +55,22 @@ struct Mesh {
         }
         for (auto &x : n) x = unit(x);
     }
+    // Which part of the surface is missing. Air that presses on a closed thing from all sides neither pushes nor turns it, whatever
+    // its shape. If it does, there is a hole of that size.
+    float hole() const {
+        simd_double3 push = {}, turn = {};
+        double all = 0;
+        for (size_t k = 0; k < i.size(); k += 3) {
+            const simd_double3 A = simd_double(p[i[k]]), B = simd_double(p[i[k + 1]]), C = simd_double(p[i[k + 2]]),
+                               N = simd_cross(B - A, C - A) * .5;
+            push += N;
+            all += simd_length(N);
+            turn += simd_cross((A + B + C) / 3, N);
+        }
+        float reach = 1e-6f;
+        for (f3 q : p) reach = std::max(reach, len(q));
+        return float(std::max(simd_length(push), simd_length(turn) / reach) / std::max(all, 1e-30));
+    }
 };
 
 // Rounded box: the inset box offset by r. `div` adds interior rows for displacement.

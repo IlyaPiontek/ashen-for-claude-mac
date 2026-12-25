@@ -34,6 +34,16 @@ struct Bake {
     std::vector<f3> p, n;
 };
 
+// Powder in the air, on a grid. Every cell holds four half floats: how much of the light a metre of it stops, how much of two far
+// lights still gets there, and what kind it is, 0 to 1. It gets a layer of its own in the picture: it moves with nothing else.
+struct Veil {
+    int nx = 0, ny = 0, nz = 0;  // 0: the air is clean
+    f3 lo = {0, 0, 0}, size = {1, 1, 1}, tint[2] = {{.8f, .7f, .6f}, {.8f, .6f, .4f}};
+    uint32_t lights[2] = {0, 0};  // bits: which lights the two shadows are meant for
+    std::vector<__fp16> d;
+    uint64_t version = 0;  // another number for another moment
+};
+
 struct Scene {
     std::vector<Mesh> mesh;
     std::vector<GMat> mat;
@@ -45,6 +55,7 @@ struct Scene {
     // Light memory: how finely the still part of the set remembers its light, in metres (0: not at all), and the box around
     // everything that moves, with room for its shadows. Inside the box all light is traced. The lights must not change.
     float patch = 0;
+    Veil air;
     f3 live[2] = {{0, 0, 0}, {0, 0, 0}};
     float simTime = 0;
     int add(Mesh &&m) {
@@ -76,13 +87,13 @@ struct Report {                                                     // the numbe
     double seconds = 0, fps = 0, rays = 0, render = 0, encode = 0;  // length of the film; seconds spent on it
     double before = 0, after = 0, error = 0;                        // seconds for a test frame at the same error, in dB
     size_t triangles = 0, moments = 0;
-    int frames = 0, w = 0, h = 0, spp = 0, lines = 0, testW = 0, testH = 0;
+    int frames = 0, w = 0, h = 0, lines = 0, testW = 0, testH = 0;
 };
 
 class Film {
 public:
     std::string name = "film", title = "Film", benchFrames = "0";  // benchFrames: the frames `bench` times
-    int frames = 1;
+    int frames = 1, samples = 64;                                  // samples a pixel in the final film, on average
     float fps = 24, shutter = .5f;
     virtual ~Film() {}
     virtual void build(Scene &) = 0;
@@ -94,8 +105,17 @@ public:
     virtual int cast(int) { return 0; }                                       // play the scene many times, report the best take
     virtual bool card(const Report &, const std::string &) { return false; }  // the numbers on one sheet
 };
-Film *makeFilm();  // every film source provides this
+Film *makeFilm();      // every film source provides this
+inline int trial = 0;  // 1 while `bench --versus` runs the second side: whatever is to be compared may ask for it
 
+// What a quick, small run of the film found out about every tile of a frame: how much noise one sample a pixel would leave in the
+// finished picture, after pooling and smoothing, as the eye sees it (squared); and how many rays such a sample takes.
+struct Guide {
+    int w = 0, h = 0;
+    std::vector<float> need, cost;
+    bool load(const std::string &path);
+    void save(const std::string &path) const;
+};
 struct Settings {
     int w = 1920, h = 1080, spp = 128, slices = 32, bounces = 9;
     uint32_t seed = 1;
@@ -104,6 +124,9 @@ struct Settings {
     float step = 3;                 // no solid thing jumps further than this many pixels between two moments of one exposure
     bool look = false, adapt = true, memory = true, learn = false;  // learn: fill the light memory instead of the picture
     Camera view;
+    const Guide *guide = nullptr;  // shares out the samples from the start, instead of a pilot
+    float rate =
+        0;  // samples a pixel for a tile whose need is as big as its cost. The same for the whole film: calm frames get less. 0: spp decides
 };
 struct Stats {
     double trace = 0, post = 0, cpu = 0, rays = 0, spp = 0, noise = 0;
@@ -126,8 +149,11 @@ public:
     bool holds(int frame) const;
     void steady(int frame, int reach);
     void tune(const std::string &numbers);
+    void rival(const std::string &define);  // a second set of kernels, compiled with other switches
+    void use(int side);                     // 0: the normal ones, 1: the rival
+    void spent(int frame, std::vector<float> &samples,
+        std::vector<float> &rays) const;  // of a frame that is held: per pixel, tile by tile; rays of a sample
     void write(const std::vector<uint16_t> &half4, int w, int h);
-    void raw(std::vector<float> &rgb);  // unfiltered mean, for error measurements
     bool png(const std::string &path);
     void *print();  // the graded texture (id<MTLTexture>)
     size_t sceneTris() const;

@@ -195,7 +195,10 @@ std::vector<Part> breakHead(const Mats &m, int target, uint32_t seed) {
             wear = std::max(wear, .8f * step01(-59, -63, q.y));
             return V(k == 0 ? wear : 0, sat(-F.cell(p, int(g), 0) / (4 * MM)), sat(len(p - blow) / (160 * MM)));
         };
-        CutResult r = cutMesh(f, 4, {m.steel, m.white, m.raw, m.raw}, lo[g] - e, hi[g] + e, .40f * MM, 2450, attr);
+        auto shape = [&](float more) {
+            return cutMesh(f, 4, {m.steel, m.white, m.raw, m.raw}, lo[g] - e - V(more), hi[g] + e + V(more), .40f * MM, 2450, attr);
+        };
+        CutResult r = shape(0);
         Part &s = out[g];
         s.mesh = std::move(r.mesh);
         s.mesh.name = "shard";
@@ -206,6 +209,11 @@ std::vector<Part> breakHead(const Mats &m, int target, uint32_t seed) {
         s.dist = len(s.mass.c - blow);
         s.kind = g == 0 ? Part::COLLAR : g == 1 ? Part::CLAW : g == 2 ? Part::RING : Part::SHARD;
         s.pts = shellPoints(s.mesh, g == 2 ? 240 : g == 1 ? 160 : 90);
+        if (r.open) {  // it reaches farther than its grain promised. Too little to feel, enough to see
+            s.mesh = shape(4 * MM).mesh;
+            s.mesh.name = "shard";
+            for (auto &p : s.mesh.p) p -= s.mass.c;
+        }
     });
     std::vector<Part> k;
     for (auto &s : out)
@@ -261,13 +269,39 @@ Part chip(uint32_t seed, const Mats &m, bool wood) {
         for (int i = 0; i < n; i++) c[2] = std::max(c[2], dot(w, pl[i]) - of[i]);
     };
     f3 b = V(1.45f, 1.45f, .95f) * str;
-    CutResult r = cutMesh(f, 3, wood ? std::vector<uint8_t>{m.fresh, m.fresh, m.fresh} : std::vector<uint8_t>{m.steel, m.white, m.raw}, -b,
-        b, .085f, 1, [](f3, int, f3) { return V(.2f, 1, 1); });
+    auto shape = [&](bool shut) {
+        auto g = [&](f3 p, float *c) {
+            f(p, c);
+            if (shut) c[2] = std::max(c[2], simd_reduce_max(simd_abs(p) - b) + .26f);
+        };
+        return cutMesh(g, 3, wood ? std::vector<uint8_t>{m.fresh, m.fresh, m.fresh} : std::vector<uint8_t>{m.steel, m.white, m.raw}, -b, b,
+            .085f, 1, [](f3, int, f3) { return V(.2f, 1, 1); });
+    };
+    CutResult r = shape(false);
     Part s;
     s.mesh = std::move(r.mesh);
     s.mesh.name = wood ? "crumb" : "chip";
     s.mass = r.mass;
     for (auto &p : s.mesh.p) p -= s.mass.c;
     s.pts = shellPoints(s.mesh, 14);
+    if (r.open) {  // three breaks can leave a wedge without an end. Then the box is the fourth
+        s.mesh = shape(true).mesh;
+        s.mesh.name = "chip";
+        for (auto &p : s.mesh.p) p -= s.mass.c;
+    }
     return s;
+}
+
+// Asked in advance: the oak in three sizes, the egg, and the handle.
+void bakeMaps(Scene &s, const Mats &m, const Egg &egg) {
+    bakePlane(s, m.oak, -.050f, TABLE_Z - .040f, .056f, TABLE_Z + .040f, .04f * MM);  // under the macro lens
+    bakePlane(s, m.oak, -.30f, TABLE_Z - .34f, .34f, TABLE_Z + .20f, .2f * MM);       // what the wide lens has in focus
+    bakePlane(s, m.oak, -1.20f, -.84f, 1.30f, .58f, .8f * MM);                        // the rest of the top
+    bakeTurned(s, m.egg, -egg.L / 2, egg.L / 2, 1200, 2880, [&](float x, float a, f3 &n) {
+        float r = egg.r(x);
+        f3 p = V(x, r * std::cos(a), r * std::sin(a));
+        n = egg.grad(p);
+        return p;
+    });
+    bakeTurned(s, m.ash, -17 * MM, 335 * MM, 2720, 720, [&](float x, float a, f3 &n) { return handlePoint(x / MM, a, n); });
 }

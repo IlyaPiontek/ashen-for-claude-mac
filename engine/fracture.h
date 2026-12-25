@@ -81,6 +81,8 @@ struct CutResult {
     Mesh mesh;
     Mass mass;
     Field field;
+    int open =
+        0;  // spots of the solid in the outermost cells of the box, which get no triangles: if there are any, the mesh has a hole there
 };
 inline CutResult cutMesh(const std::function<void(f3, float *)> &con, int n, const std::vector<uint8_t> &mats, f3 lo, f3 hi, float h,
     float density, const std::function<f3(f3, int, f3)> &attr) {
@@ -99,7 +101,10 @@ inline CutResult cutMesh(const std::function<void(f3, float *)> &con, int n, con
     };
     for (int z = 0; z < nz; z++)
         for (int y = 0; y < ny; y++)
-            for (int x = 0; x < nx; x++) g[at(x, y, z)] = top(lo + V(x, y, z) * h);
+            for (int x = 0; x < nx; x++) {
+                const float d = g[at(x, y, z)] = top(lo + V(x, y, z) * h);
+                R.open += d < 0 && (x < 2 || y < 2 || z < 2 || x == nx - 1 || y == ny - 1 || z == nz - 1);
+            }
     double ms = 0;
     simd_double3 mc = {0, 0, 0};
     double xx = 0, yy = 0, zz = 0, xy = 0, yz = 0, zx = 0;  // mass properties by summing soft voxels

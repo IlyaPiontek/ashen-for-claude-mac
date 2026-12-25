@@ -350,6 +350,96 @@ inline void shade(Noise N, thread Surf &s, constant GMat &m, float3 qm, float3 n
         if (fine) s.g = k.yzw * .22f * .10f + f.yzw * 1.9f * mix(.004f, .035f, raw) + gr.yzw * 7.f * mix(0.f, .006f, raw);
         break;
     }
+    case TEX_GLAZE: {  // matte stoneware glaze over dark clay. a: how thin it lies (above .5 the clay is bare), distance to the nearest
+                       // crack /4 mm, when that crack opened. ip.x: the time that has passed since the load arrived
+        const float big = fbl(N, q * .045f, 3, ft * .045f), mid = fbl(N, q * .23f + 7.f, 3, ft * .23f);
+        const float bare = smoothstep(.52f, .70f, a.x + .10f * mid), thin = saturate(a.x * 2.f + .30f * mid + .22f * big);
+        float3 c = mix(float3(.0105f, .0255f, .0440f), float3(.0330f, .0660f, .0900f), saturate(.45f + .9f * big + .55f * mid));
+        c = mix(c, float3(.105f, .052f, .026f), smoothstep(.34f, .98f, thin) * .85f);
+        float g = 0;
+        if (ft < 2.5f) {  // iron in the clay comes through the glaze as speckles
+            const float fade = 1.f - smoothstep(1.f, 2.5f, ft);
+            const float4 a1 = spots(q, 2.9f, sd + 1u, .50f, .13f, .62f), a2 = spots(q, 1.1f, sd + 2u, .42f, .05f, .22f),
+                         a3 = spots(q, 6.7f, sd + 3u, .30f, .10f, .34f);
+            c = mix(c, float3(.020f, .011f, .008f), saturate(a1.x * 2.2f) * .80f * fade);
+            c = mix(c, float3(.055f, .036f, .024f), saturate(a2.x * 1.8f) * .55f * fade);
+            c = mix(c, float3(.17f, .165f, .15f), saturate(a3.x * 2.f) * .50f * fade);
+            g = a1.x * fade;
+        }
+        const float3 clay = float3(.250f, .137f, .080f) * (1.f + .55f * mid + .25f * big);
+        s.base = max(mix(c, clay, bare), .003f);
+        s.rough = clamp(mix(.43f + .12f * mid + .08f * g, .84f, bare), .2f, .95f);
+        s.coat *= (1.f - bare) * (1.f - .5f * thin);
+        if (fine) {
+            const float4 o1 = nd(N, q * .30f), o2 = nd(N, q * 1.25f), o3 = nd(N, q * 5.1f);
+            s.g = o1.yzw * .30f * .055f + o2.yzw * 1.25f * mix(.0085f, .030f, bare) + o3.yzw * 5.1f * mix(.0006f, .0100f, bare);
+            const float4 pin = spots(q, 3.7f, sd + 6u, .22f, .06f, .17f);  // pinholes left by gas in the kiln
+            s.g += pin.yzw * -.05f;
+            s.base *= 1.f - .7f * pin.x;
+        }
+        if (abs(n.y) > .45f && ft < 3.f) {  // the rings that a potter's finger leaves while the wheel turns: one long spiral
+            const float r = length(q.xz) + 1e-3f, w = r / 3.4f + .40f * ns(N, float3(r * .11f, 1.f, 5.f)) - atan2(q.z, q.x) / (2.f * PI);
+            const float k = smoothstep(4.f, 14.f, r) * (1.f - smoothstep(1.f, 3.f, ft)) * (1.f - bare) * (.7f + .8f * mid);
+            s.g += float3(q.x, 0, q.z) / r * (.034f * k * sin(2.f * PI * w));
+            s.base *= 1.f + .16f * k * cos(2.f * PI * w);  // the glaze lies thicker in the grooves
+        }
+        if (ip.x > a.z && a.z < .995f) {  // a crack that has run but not yet opened
+            const float d = a.y * 4.f, w = .055f + .10f * saturate((ip.x - a.z) * 9.f);
+            const float line = 1.f - smoothstep(w * .5f, w + .5f * ft, d);
+            s.base *= 1.f - .93f * line;
+            s.coat *= 1.f - line;
+            const float pale = (1.f - smoothstep(0.f, .55f, d)) * (1.f - line);
+            s.base = mix(s.base, float3(.30f, .26f, .22f), pale * .10f);
+        }
+        break;
+    }
+    case TEX_CLAY: {  // a fresh break: glaze seen from the side, then sintered clay with grog and pores. a.x: depth below the glaze /2.5 mm
+        const float dep = a.x * 2.5f, mid = fbl(N, q * .35f + 3.f, 3, ft * .35f);
+        float3 c =
+            mix(float3(.330f, .176f, .100f), float3(.215f, .150f, .110f), smoothstep(.7f, 2.0f, dep + .5f * mid)) * (1.f + .45f * mid);
+        if (ft < 1.6f) {
+            const float4 g1 = spots(q, 1.05f, sd + 1u, .62f, .12f, .42f), g2 = spots(q, .52f, sd + 2u, .60f, .05f, .20f),
+                         po = spots(q, .85f, sd + 3u, .48f, .06f, .24f);
+            c = mix(c, float3(.52f, .37f, .25f), saturate(g1.x * 1.6f) * .62f);
+            c = mix(c, float3(.075f, .045f, .032f), saturate(g2.x * 1.6f) * .60f);
+            c *= 1.f - .72f * saturate(po.x * 1.5f);
+            if (fine) {
+                const float4 o0 = nd(N, q * .75f), o1 = nd(N, q * 2.2f), o2 = nd(N, q * 6.5f);
+                s.g = o0.yzw * .75f * .10f + o1.yzw * 2.2f * .050f + o2.yzw * 6.5f * .011f + g1.yzw * .060f - po.yzw * .10f;
+            }
+        }
+        const float skin = 1.f - smoothstep(.20f, .30f + .3f * ft, dep + .07f * mid);  // a quarter of a millimetre of glass
+        s.base = max(mix(c, float3(.014f, .024f, .034f), skin), .003f);
+        const float near =
+            1.f -
+            smoothstep(.05f, .22f,
+                ft);  // glass breaks in shells. From close by each little hollow catches the sun, farther away they blur into one sheen
+        s.rough = mix(.86f, .62f - .32f * near, skin);
+        s.coat = 0;
+        if (near * skin > .01f) s.g = mix(s.g, (nd(N, q * .55f + 11.f).yzw * .34f + nd(N, q * 1.7f + 5.f).yzw * .30f) * near, skin);
+        break;
+    }
+    case TEX_VANE: {  // keratin: white because it is full of air. a.x: along the barb
+        s.base *= 1.f - .05f * a.y;
+        break;
+    }
+    case TEX_SPLIT: {  // oak torn open: pale, and combed along the grain
+        const float f1 = ns(N, float3(q.x * .030f, q.y * 2.6f, q.z * 2.6f)),
+                    f2 = ft < .5f ? ns(N, float3(q.x * .09f, q.y * 7.5f, q.z * 7.5f)) : 0.f,
+                    big = fbl(N, float3(q.x * .008f, q.y * .09f, q.z * .09f), 3, ft * .09f);
+        float3 c = mix(float3(.46f, .305f, .170f), float3(.66f, .480f, .290f), saturate(.5f + .75f * f1 + .5f * big));
+        c = mix(c, float3(.27f, .160f, .085f), saturate(-.25f - f1 - .55f * f2) * .9f);
+        c *= mix(1.f, .60f, (1.f - smoothstep(.15f, .75f, a.x)));  // near the old surface the oil has soaked in
+        s.base = c;
+        s.rough = .82f;
+        if (fine) {
+            const float e = .11f;
+            const float fy = ns(N, float3(q.x * .030f, (q.y + e) * 2.6f, q.z * 2.6f)),
+                        fz = ns(N, float3(q.x * .030f, q.y * 2.6f, (q.z + e) * 2.6f));
+            s.g = float3(0, fy - f1, fz - f1) / e * .055f;
+        }
+        break;
+    }
     case TEX_PAINT: {  // brushed satin paint, tp.x 0: strokes along x, 1: along y
         float2 p = m.tp.x > .5f ? q.yx : q.xy;
         float st = ft < 2.5f ? ns(N, float3(p.x * .009f, p.y * .35f, q.z * .1f)) + .5f * ns(N, float3(p.x * .02f, p.y * .9f, q.z * .2f))

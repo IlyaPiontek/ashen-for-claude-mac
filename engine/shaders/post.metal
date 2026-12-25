@@ -4,10 +4,14 @@ typedef texture2d<half, access::write> TexW;
 typedef texture2d<half, access::read> TexR;
 constexpr sampler bil(coord::normalized, filter::linear, address::clamp_to_edge);
 
+// A half counts exactly to 2048, and to 2048 again below zero. There are more flakes than that.
+inline half number(uint i) { return i <= 2048u ? half(i) : half(2048 - int(i)); }
+inline uint number(half h) { return h < 0.h ? uint(2048 - int(h)) : uint(h); }
+
 kernel void resolve(uint2 p [[thread_position_in_grid]], constant GPost &P [[buffer(0)]], const device float4 *acc [[buffer(5)]],
     const device float4 *sqr [[buffer(6)]], const device float4 *alb [[buffer(7)]], const device float4 *nrm [[buffer(8)]],
     const device float *met [[buffer(9)]], const device ushort *who [[buffer(10)]], TexW A [[texture(0)]], TexW B [[texture(1)]],
-    TexW V [[texture(2)]], TexW F1 [[texture(3)]], TexW F2 [[texture(4)]], TexW M [[texture(5)]]) {
+    TexW V [[texture(2)]], TexW F1 [[texture(3)]], TexW F2 [[texture(4)]], TexW F3 [[texture(5)]], TexW M [[texture(6)]]) {
     uint i = p.y * P.size.x + p.x, N = P.size.x * P.size.y;
     float4 a = acc[i], b = acc[i + N];
     float n = max(a.w + b.w, 1.f);
@@ -28,17 +32,36 @@ kernel void resolve(uint2 p [[thread_position_in_grid]], constant GPost &P [[buf
         if (xa > 2.2f * la && xa > 2.5f * xb + .01f) ma = mb;
         else if (xb > 2.2f * lb && xb > 2.5f * xa + .01f) mb = ma;
     }
-    // Texture is divided out before filtering and put back afterwards: wood grain is known exactly and must not be blurred.
-    const float k = 1.f / max(met[i], 1e-3f);
-    float3 al = P.size.w & 1u ? alb[i].rgb * k + .04f : float3(1);
-    float3 v = max(sqr[i].rgb / n - m * m, 0.f) * alb[i].w / (n * n) / (al * al);
+    // Colour of the surface is divided out before filtering and put back afterwards: wood grain must not be blurred. Each half
+    // divides by what its own rays have hit. Then it does not matter how many of them went between two barbs of a feather, and
+    // how far the two halves differ in colour tells how well that is known.
+    const float4 ga = alb[i], gb = alb[i + N];
+    const float qa = met[i], qb = met[i + N], k = 1.f / max(qa + qb, 1e-3f);
+    const float3 g = (ga.rgb + gb.rgb) * k, ha = qa > 0.f ? ga.rgb / qa : g, hb = qb > 0.f ? gb.rgb / qb : g;
+    const bool cut = P.size.w & 1u;
+    const float3 al = cut ? g + .04f : float3(1);
+    float3 v = max(sqr[i].rgb / n - m * m, 0.f) * (ga.w + gb.w) / (n * n) / (al * al);
     float3 e = sq(.5f) * (ma - mb) * (ma - mb);
-    A.write(half4(half3(ma / al), 1), p);
-    B.write(half4(half3(mb / al), 1), p);
+    A.write(half4(half3(cut ? ma / (ha + .04f) : ma), 1), p);
+    B.write(half4(half3(cut ? mb / (hb + .04f) : mb), 1), p);
     V.write(half4(half3(sqrt(v)), half(sqrt(lum(e)))), p);
-    F1.write(half4(half3(alb[i].rgb * k), half(nrm[i].w * k)), p);
-    F2.write(half4(half3(nrm[i].xyz * k), half(who[i])), p);
+    F1.write(half4(half3(g), half(nrm[i].w * k)), p);
+    F2.write(half4(half3(nrm[i].xyz * k), number(uint(who[i]))), p);
+    F3.write(half4(half3(.5f * (ha - hb)), 1), p);
     if (!(P.size.w & 1u)) M.write(half4(half3(m), 1), p);
+}
+// The powder in the air is a layer of its own: what it adds, and which share of the light behind it gets through. That share is
+// taken from this frame's own samples, before and after the powder, so both carry the same noise and it cancels.
+kernel void layer(uint2 p [[thread_position_in_grid]], constant GPost &P [[buffer(0)]], const device float4 *acc [[buffer(5)]],
+    const device float4 *veil [[buffer(6)]], TexW O [[texture(0)]]) {
+    const uint i = p.y * P.size.x + p.x, N = P.size.x * P.size.y;
+    const float4 a = acc[i] + acc[i + N], v = veil[i] + veil[i + N];
+    const float l = lum(a.rgb);
+    O.write(half4(half3(v.rgb / max(a.w, 1.f)), l > 1e-7f ? half(saturate(v.w / l)) : 1.h), p);
+}
+kernel void over(uint2 p [[thread_position_in_grid]], TexR I [[texture(0)]], texture2d<half, access::read_write> H [[texture(1)]]) {
+    const half4 v = I.read(p), h = H.read(p);
+    H.write(half4(h.rgb * v.w + v.rgb, h.w * v.w), p);
 }
 // How restless is a tile? The spread of single samples, judged the way the eye sees it after the tone curve, and the
 // price of a sample there. The host turns this into a sample count.
@@ -59,11 +82,56 @@ kernel void survey(uint2 t [[thread_position_in_grid]], constant GPost &P [[buff
         }
     o[t.y * ((W + TILE - 1u) / TILE) + t.x] = float2(e, rays) / max(c, 1.f);
 }
+// The colour of the surface is cleaned first, by the same rule as the light below. Where a pixel holds twenty barbs of a feather or
+// ten rings of the oak, a few rays only find a few of them, and the colour they bring back is as uncertain as any light.
+kernel void tint(uint2 p [[thread_position_in_grid]], constant GPost &P [[buffer(0)]], constant float4 &K [[buffer(1)]],
+    TexR F1 [[texture(0)]], TexR F3 [[texture(1)]], TexW O1 [[texture(2)]], TexW O3 [[texture(3)]]) {
+    const int2 S = int2(P.size.xy) - 1, c = int2(p);
+    const int R = int(K.x);
+    half3 a[9], b[9];
+    float vi = 0;
+    for (int q = 0; q < 9; q++) {
+        const uint2 t = uint2(clamp(c + int2(q % 3 - 1, q / 3 - 1), int2(0), S));
+        const half3 g = F1.read(t).rgb, d = F3.read(t).rgb;
+        a[q] = g + d;
+        b[q] = g - d;
+        vi += float(dot(d, d)) * 2.f;
+    }
+    const float k2 = K.y * K.y;
+    float3 sa = 0, sb = 0;
+    float wa = 0, wb = 0, ma = 1e-3f, mb = 1e-3f;
+    for (int y = -R; y <= R; y++)
+        for (int x = -R; x <= R; x++) {
+            const int2 j = c + int2(x, y);
+            if ((x == 0 && y == 0) || any(j < 0) || any(j > S)) continue;
+            float ea = 0, eb = 0, v = 0;
+            half3 ja = 0, jb = 0;
+            for (int q = 0; q < 9; q++) {
+                const uint2 t = uint2(clamp(j + int2(q % 3 - 1, q / 3 - 1), int2(0), S));
+                const half3 g = F1.read(t).rgb, d = F3.read(t).rgb, xa = a[q] - (g + d), xb = b[q] - (g - d);
+                ea += float(dot(xa, xa));
+                eb += float(dot(xb, xb));
+                v += float(dot(d, d)) * 2.f;
+                if (q == 4) ja = g + d, jb = g - d;
+            }
+            const float can = vi + min(vi, v), den = 1e-4f + k2 * (vi + v);
+            const float u = exp(-max((ea - can) / den, 0.f)), w = exp(-max((eb - can) / den, 0.f));
+            sb += u * float3(jb);
+            wb += u;
+            sa += w * float3(ja);
+            wa += w;
+            mb = max(mb, u);
+            ma = max(ma, w);
+        }
+    const float3 fa = (sa + ma * float3(a[4])) / (wa + ma), fb = (sb + mb * float3(b[4])) / (wb + mb);
+    O1.write(half4(half3(.5f * (fa + fb)), F1.read(p).w), p);
+    O3.write(half4(half3(.5f * (fa - fb)), 1), p);
+}
 // Non-local means across two independent halves of the samples: each half decides how the other is averaged,
 // so noise never gets to vote for itself and real detail survives.
 kernel void denoise(uint2 p [[thread_position_in_grid]], constant GPost &P [[buffer(0)]], constant float4 &K [[buffer(1)]],
     TexR A [[texture(0)]], TexR B [[texture(1)]], TexR V [[texture(2)]], TexR F1 [[texture(3)]], TexR F2 [[texture(4)]],
-    TexW O [[texture(5)]]) {
+    TexR F3 [[texture(5)]], TexW O [[texture(6)]]) {
     int2 S = int2(P.size.xy) - 1, c = int2(p);
     int R = int(K.x);
     half3 ai[9], bi[9], vi[9];
@@ -109,8 +177,11 @@ kernel void denoise(uint2 p [[thread_position_in_grid]], constant GPost &P [[buf
     mxa = max(mxa, 1e-3f);
     mxb = max(mxb, 1e-3f);
     float3 fa = (sa + mxa * float3(ai[4])) / (wa + mxa), fb_ = (sb + mxb * float3(bi[4])) / (wb + mxb);
-    const float3 al = float3(f1.rgb) + .04f, raw = .5f * (float3(ai[4]) + float3(bi[4])) * al;
-    O.write(half4(half3(mix(.5f * (fa + fb_) * al, raw, K.z)), half(.5f * length((fa - fb_) * al * float3(.46f, .85f, .27f)))), p);
+    const float3 al = float3(f1.rgb) + .04f, d = float3(F3.read(p).rgb), ala = al + d, alb = al - d;
+    const float3 raw = .5f * (float3(ai[4]) * ala + float3(bi[4]) * alb);
+    fa *= ala;
+    fb_ *= alb;
+    O.write(half4(half3(mix(.5f * (fa + fb_), raw, K.z)), half(.5f * length((fa - fb_) * float3(.46f, .85f, .27f)))), p);
 }
 // The frames before and after saw the same room with other random numbers. Their samples are pooled before anything is
 // smoothed: every pixel is looked up where the camera path and the thing it shows have been, and a neighbour may only speak
@@ -127,24 +198,28 @@ struct Look {  // Catmull-Rom in nine looks
         q[1] = c + w2 / w[1];
         q[2] = c + 2.f;
     }
-    float3 at(TexS T) const {
+    float3 any(TexS T) const {  // of either sign
         float3 s = 0;
         for (int j = 0; j < 3; j++)
             for (int i = 0; i < 3; i++) s += float3(T.sample(pix, float2(q[i].x, q[j].y)).rgb) * (w[i].x * w[j].y);
-        return max(s, 0.f);
+        return s;
     }
+    float3 at(TexS T) const { return max(any(T), 0.f); }
 };
 kernel void gather(uint2 p [[thread_position_in_grid]], constant GPost &P [[buffer(0)]], constant GView *cam [[buffer(1)]],
     constant float4 &K [[buffer(2)]], constant float4 *path [[buffer(3)]], array<TexS, HOLD> D [[texture(0)]],
     array<TexS, HOLD> A [[texture(HOLD)]], array<TexS, HOLD> B [[texture(HOLD * 2)]], array<TexS, HOLD> V [[texture(HOLD * 3)]],
-    array<TexS, HOLD> F [[texture(HOLD * 4)]], TexW OA [[texture(HOLD * 5)]], TexW OB [[texture(HOLD * 5 + 1)]],
-    TexW OV [[texture(HOLD * 5 + 2)]], TexR F2 [[texture(HOLD * 5 + 3)]]) {
+    array<TexS, HOLD> F [[texture(HOLD * 4)]], array<TexS, HOLD> G [[texture(HOLD * 5)]], TexW OA [[texture(HOLD * 6)]],
+    TexW OB [[texture(HOLD * 6 + 1)]], TexW OV [[texture(HOLD * 6 + 2)]], TexR F2 [[texture(HOLD * 6 + 3)]],
+    TexW OF [[texture(HOLD * 6 + 4)]], TexW OG [[texture(HOLD * 6 + 5)]]) {
     const int2 S = int2(P.size.xy) - 1;
     const float2 size = float2(P.size.xy);
     const uint n = P.size.w;
     const half4 f0 = F[0].read(p);
     const float z = f0.w;
-    float3 sa = float3(A[0].read(p).rgb), sb = float3(B[0].read(p).rgb), sv = float3(V[0].read(p).rgb);
+    const float3 g0 = float3(G[0].read(p).rgb), ca = float3(f0.rgb) + g0, cb = float3(f0.rgb) - g0;
+    float3 sca = ca, scb = cb, sa = (ca + .04f) * float3(A[0].read(p).rgb), sb = (cb + .04f) * float3(B[0].read(p).rgb),
+           sv = (float3(f0.rgb) + .04f) * float3(V[0].read(p).rgb);
     sv *= sv;
     float ws = 1;
     if (z > .01f && n > 1u) {
@@ -164,7 +239,7 @@ kernel void gather(uint2 p [[thread_position_in_grid]], constant GPost &P [[buff
             ma += dot(float3(c.rgb) * float3(c.rgb), float3(.3f, .5f, .2f));
         }
         for (uint k = 1; k < n; k++) {
-            constant float4 *m = path + (k * P.size.z + uint(me)) * 3u;
+            constant float4 *m = path + (k * P.size.z + number(me)) * 3u;
             float3 q = float3(dot(m[0], float4(at, 1)), dot(m[1], float4(at, 1)), dot(m[2], float4(at, 1))) - cam[k].eye.xyz;
             float d = dot(q, cam[k].fwd.xyz);
             if (d < .01f) continue;
@@ -189,17 +264,24 @@ kernel void gather(uint2 p [[thread_position_in_grid]], constant GPost &P [[buff
             const Look l(x);
             // Counted in the colours it was seen in. Repainting it with ours would draw a pale rim around every fast flake,
             // because a pixel that is four percent flake is already a third whiter than the table behind it.
-            const float3 r = (f.rgb + .04f) / (float3(f0.rgb) + .04f);
-            sa += w * r * l.at(A[k]);
-            sb += w * r * l.at(B[k]);
-            float3 u = r * float3(V[k].sample(pix, x).rgb);
+            const float3 c = l.at(F[k]), g = l.any(G[k]), ca = max(c + g, 0.f), cb = max(c - g, 0.f);
+            sca += w * ca;
+            scb += w * cb;
+            sa += w * (ca + .04f) * l.at(A[k]);
+            sb += w * (cb + .04f) * l.at(B[k]);
+            float3 u = (f.rgb + .04f) * float3(V[k].sample(pix, x).rgb);
             sv += w * w * u * u;
             ws += w;
         }
     }
-    OA.write(half4(half3(sa / ws), 1), p);
-    OB.write(half4(half3(sb / ws), 1), p);
-    OV.write(half4(half3(sqrt(sv) / ws), half(ws)), p);
+    // The colour of the surface is pooled as well. A few samples in a pixel hit a few of its fibres, so what one frame knows about
+    // fine grain is noise too, and none that smoothing the light could take away.
+    const float3 sc = .5f * (sca + scb) / ws;
+    OA.write(half4(half3(sa / (sca + .04f * ws)), 1), p);
+    OB.write(half4(half3(sb / (scb + .04f * ws)), 1), p);
+    OV.write(half4(half3(sqrt(sv) / ((sc + .04f) * ws)), half(ws)), p);
+    OF.write(half4(half3(sc), half(z)), p);
+    OG.write(half4(half3(.5f * (sca - scb) / ws), 1), p);
 }
 kernel void down(uint2 p [[thread_position_in_grid]], TexS I [[texture(0)]], TexW O [[texture(1)]]) {
     float2 s = 1.f / float2(I.get_width(), I.get_height()), u = (float2(p) + .5f) / float2(O.get_width(), O.get_height());

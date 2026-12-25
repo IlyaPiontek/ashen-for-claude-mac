@@ -1,8 +1,10 @@
 // GABRIEL · command line. One binary per film; `./gabriel` in the repo root builds and calls it.
 #import <Foundation/Foundation.h>
 #include "gabriel.h"
+#include "sheet.h"
 #include <fstream>
 #include <map>
+#include <numeric>
 #include <sstream>
 #include <compression.h>
 #include <sys/stat.h>
@@ -37,6 +39,70 @@ static Args parse(int c, char **v) {
         } else a.pos.push_back(s);
     }
     return a;
+}
+
+// Nothing jumps. Everything that has a number is followed through the whole film in steps of a sixteenth of a frame. What is suddenly
+// somewhere else, and was not on the way there, has been worked out wrongly: it flickers, and motion blur draws it as a smear.
+static int jumps(Film &film, Scene &s) {
+    constexpr int PART = 16, W = 9;  // steps in a frame; a move shorter than half of W steps is a jump
+    struct Thing {
+        int mesh = -1, seen = -1, n = 0;
+        m4 at;
+        float step[W];
+    };
+    struct Jump {
+        float far, frame;
+        uint32_t id;
+        int mesh;
+    };
+    std::vector<std::array<f3, 8>> box(s.mesh.size());
+    for (size_t k = 0; k < box.size(); k++) {
+        f3 lo = V(1e9f), hi = V(-1e9f);
+        for (f3 p : s.mesh[k].p) lo = simd_min(lo, p), hi = simd_max(hi, p);
+        for (int c = 0; c < 8; c++) box[k][c] = V(c & 1 ? hi.x : lo.x, c & 2 ? hi.y : lo.y, c & 4 ? hi.z : lo.z);
+    }
+    std::map<uint32_t, Thing> all;
+    std::vector<Jump> found;
+    std::vector<float> real;  // seconds of the event, not of the film
+    const int last = film.frames * PART;
+    for (int i = 0; i < last; i++) {
+        film.pose(s, float(i) / PART / film.fps);
+        real.push_back(s.simTime);
+        for (auto &q : s.inst) {
+            if (!q.id) continue;
+            Thing &a = all[q.id];
+            if (a.seen != i - 1 || a.mesh != q.mesh) a.n = 0;
+            else {
+                float far = 0;
+                for (f3 p : box[q.mesh]) far = std::max(far, len(pt(q.xf, p) - pt(a.at, p)));
+                a.step[a.n++ % W] = far;
+                if (a.n >= W) {
+                    const float mid = a.step[(a.n - 1 - W / 2) % W];
+                    float o[W];
+                    std::copy(a.step, a.step + W, o);
+                    std::nth_element(o, o + W / 2, o + W);
+                    const float dt = real[i - W / 2] - real[i - W / 2 - 1];  // a splinter may hop, but it cannot be faster than it is
+                    if (mid > .0015f + 4 * o[W / 2] + 3 * dt) found.push_back({mid, float(i - W / 2) / PART, q.id, q.mesh});
+                }
+            }
+            a.mesh = q.mesh, a.seen = i, a.at = q.xf;
+        }
+    }
+    std::sort(found.begin(), found.end(), [](auto &a, auto &b) { return a.far > b.far; });
+    std::map<uint32_t, int> who;
+    for (auto &j : found) who[j.id]++;
+    printf("%s nothing jumps: %zu things followed in steps of 1/%d frame, %zu of them jump, %zu times", found.empty() ? "pass" : "FAIL",
+        all.size(), PART, who.size(), found.size());
+    if (!found.empty()) printf(", by up to %.1f mm", found[0].far * 1e3f);
+    printf("\n");
+    static const bool tell = getenv("GAB_TRACK");
+    int told = 0;
+    std::map<uint32_t, int> once;
+    for (auto &j : found)
+        if (!once[j.id]++ && told++ < (tell ? 400 : 5))
+            printf("  number %u, mesh %d %s: %.1f mm in frame %.2f, %d times in all\n", j.id, j.mesh, s.mesh[j.mesh].name.c_str(),
+                j.far * 1e3f, j.frame, who[j.id]);
+    return !found.empty();
 }
 
 // Finished frames are kept as compressed linear light, so a new grade or a new encode never needs a new render.
@@ -102,7 +168,6 @@ static bool gather(const Film &film, const std::string &out, Report &R) {
             Stats &t = tr[k];
             t.rays = rays;
             t.tris = tris;
-            t.spp = spp;
             t.slices = sl;
         }
     }
@@ -110,7 +175,6 @@ static bool gather(const Film &film, const std::string &out, Report &R) {
         R.rays += t.rays;
         R.moments += t.slices;
         R.triangles = std::max(R.triangles, t.tris);
-        R.spp = int(std::lround(t.spp));
     }
     for (auto &[k, t] : sec) R.render += t;
     R.frames = int(sec.size());
@@ -119,11 +183,16 @@ static bool gather(const Film &film, const std::string &out, Report &R) {
     std::ifstream(out + "/encode.txt") >> R.encode;
     R.testW = TEST_W;
     R.testH = TEST_H;
-    std::ifstream v(std::string(GAB_ROOT) + "/bench/versus.txt");
+    std::ifstream v(std::string(GAB_ROOT) + "/bench/versus-" + film.name + ".txt");
+    double plain = 0;
     for (std::string l; std::getline(v, l);) {
         double s = 0, e = 0;
-        if (sscanf(l.c_str(), "plain %lf %lf", &s, &e) == 2) R.before = s;
+        if (sscanf(l.c_str(), "plain %lf %lf", &s, &e) == 2) R.before = s, plain = e;
         if (sscanf(l.c_str(), "gabriel %lf %lf", &s, &e) == 2) R.after = s, R.error = e;
+    }
+    if (std::fabs(plain - R.error) > .5) {  // "to the same error" has to be true
+        fprintf(stderr, "plain has %.2f dB and GABRIEL %.2f: measure the plain side again, with other --spp\n", plain, R.error);
+        return false;
     }
     R.chip = tell("/usr/sbin/sysctl -n machdep.cpu.brand_string");
     R.machine = tell("/usr/sbin/system_profiler SPHardwareDataType | /usr/bin/sed -n 's/.*Model Name: //p'");
@@ -134,17 +203,96 @@ static bool gather(const Film &film, const std::string &out, Report &R) {
     return R.frames == film.frames && R.after > 0 && R.before > 0;
 }
 
+// What is left of the noise in a finished frame, tile by tile, and so how much of it one sample a pixel would have left.
+static Guide study(const Renderer &r, int f, const std::vector<uint16_t> &px, int w, int h) {
+    Guide G;
+    G.w = (w + TILE - 1) / TILE, G.h = (h + TILE - 1) / TILE;
+    std::vector<float> spent, n(size_t(G.w) * G.h);
+    r.spent(f, spent, G.cost);
+    G.need.assign(n.size(), 0);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            __fp16 c[4];
+            memcpy(c, &px[(size_t(y) * w + x) * 4], 8);
+            const float l = .2126f * c[0] + .7152f * c[1] + .0722f * c[2], a = c[3], d = .5f * (tone(l + a) - tone(l - a));
+            const size_t t = size_t(y / TILE) * G.w + x / TILE;
+            G.need[t] += d * d;
+            n[t]++;
+        }
+    for (size_t t = 0; t < n.size(); t++) G.need[t] *= spent[t] / n[t];
+    return G;
+}
+// The guides of a whole film. One rate for all of it: every ray goes where it takes away most noise, in whichever frame that is.
+struct Guides {
+    std::map<int, Guide> of;
+    double rate = 0;
+    Guide now;
+    Guides(const std::string &dir, int frames) {
+        for (int f = 0; f < frames; f++) {
+            char b[32];
+            snprintf(b, 32, "/%04d.need", f);
+            Guide g;
+            if (g.load(dir + b) && (of.empty() || g.need.size() == of.begin()->second.need.size())) of[f] = std::move(g);
+        }
+    }
+    const Guide *at(int f) {  // one frame says little about a tile, seven in a row say enough
+        if (of.empty()) return nullptr;
+        const int near = std::min(3, std::max(0, of.begin()->first - f) + std::max(0, f - of.rbegin()->first) + 3);
+        now = {};
+        float n = 0;
+        for (auto &[k, g] : of) {
+            const int d = std::abs(k - f);
+            if (d > near) continue;
+            if (now.need.empty()) now = g, now.need.assign(g.need.size(), 0), now.cost = now.need;
+            const float w = 4 - std::min(d, 3);
+            for (size_t i = 0; i < g.need.size(); i++) now.need[i] += w * g.need[i], now.cost[i] += w * g.cost[i];
+            n += w;
+        }
+        if (now.need.empty()) return nullptr;
+        // sparks do not stop at the edge of a tile: the neighbours have a say
+        std::vector<float> v = now.need;
+        for (int y = 0; y < now.h; y++)
+            for (int x = 0; x < now.w; x++) {
+                float s = 0, m = 0;
+                for (int b = std::max(0, y - 1); b <= std::min(now.h - 1, y + 1); b++)
+                    for (int a = std::max(0, x - 1); a <= std::min(now.w - 1, x + 1); a++) {
+                        const float w = a == x && b == y ? 2 : .5f;
+                        s += w * v[b * now.w + a], m += w;
+                    }
+                const size_t i = size_t(y) * now.w + x;
+                now.need[i] = std::max(v[i], s / m) / n + 1e-9f;
+                now.cost[i] = std::max(1.f, now.cost[i] / n);
+            }
+        return &now;
+    }
+    void share(double spp, const std::vector<int> &frames) {  // the rate at which these frames get spp samples a pixel on average
+        std::vector<float> want;
+        for (int f : frames)
+            if (const Guide *g = at(f))
+                for (size_t i = 0; i < g->need.size(); i++) want.push_back(std::sqrt(g->need[i] / g->cost[i]));
+        rate = 1;
+        for (int it = 0; it < 20 && !want.empty(); it++) {
+            double s = 0;
+            for (float w : want) s += std::clamp(w * rate, 8., spp * 8);
+            rate *= spp / (s / want.size());
+        }
+    }
+};
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         setvbuf(stdout, NULL, _IOLBF, 0);
         Args a = parse(argc, argv);
         std::string cmd = a.pos.empty() ? "help" : a.pos[0];
+        const bool quick =
+            cmd == "preview";  // the whole film at half size: to look at, and to find out where the final one needs its samples
+        if (quick) cmd = "render";
         std::unique_ptr<Film> film(makeFilm());
         Settings o;
-        o.spp = int(a.f("spp", 128));
+        o.spp = int(a.f("spp", quick ? 24 : cmd == "render" ? film->samples : 128));
         o.slices = int(a.f("slices", 32));
         o.bounces = int(a.f("bounces", 9));
-        float sc = a.f("scale", 1);
+        float sc = a.f("scale", quick ? .5f : 1);
         o.w = int(1920 * sc) & ~1;
         o.h = int(1080 * sc) & ~1;
         bool dn = a.f("denoise", 1) > 0;
@@ -168,13 +316,19 @@ int main(int argc, char **argv) {
             o.view.fstop = a.f("fstop", 16);
             o.view.focus = len(o.view.at - o.view.eye);
         }  // inspection camera, millimetre-close if needed
-        std::string out = a.s("out", std::string(GAB_ROOT) + "/out/" + film->name);
+        const std::string home = a.s("out", std::string(GAB_ROOT) + "/out/" + film->name), out = home + (quick ? "/preview" : "");
+        if (cmd == "tag") return a.pos.size() < 3 || !drawTag(a.pos[1], a.pos[2]);  // words, file: a label for tools/compare.sh
         if (cmd == "help") {
-            printf("gabriel %s\n  still <frame ...>   one picture        [--spp N --scale S --denoise 0|1 --out DIR]\n  render             "
-                   " every frame        [--from A --to B] resumes where it stopped\n  sound               the sound track alone, as WAV\n  "
-                   "movie               grade, sound, encode\n  bench    "
-                   "           the fixed speed test [--note TEXT]\n  check               physics, sound and picture checks\n  cast         "
-                   "       play the physics many times, rank the takes [--takes N]\n",
+            printf("gabriel %s\n"
+                   "  still <frame ...>   one picture                            [--spp N --scale S --steady 6 --out DIR]\n"
+                   "  preview             the whole film, small. It also finds out where the final one needs its samples\n"
+                   "  render              every frame, resumes where it stopped  [--spp N --from A --to B]\n"
+                   "  movie               grade, sound, encode                   [--png]\n"
+                   "  sound               the sound track alone, as WAV\n"
+                   "  card                the stats sheet                        [--hero PNG --macro PNG]\n"
+                   "  check               physics, sound and picture checks\n"
+                   "  cast                play the physics many times, rank the takes  [--takes N]\n"
+                   "  bench               the fixed speed test                   [--steady 6 --note TEXT --log]\n",
                 film->name.c_str());
             return 0;
         }
@@ -183,7 +337,11 @@ int main(int argc, char **argv) {
         film->build(s);
         double tb = now() - t0;
         s.patch = a.f("patch", s.patch);
-        if (cmd == "check") return film->check();
+        if (cmd == "check") {
+            const int bad = jumps(*film, s) + film->check();
+            printf("%d failed\n", bad);
+            return bad;
+        }
         if (cmd == "card") {  // --hero and --macro: two large stills of this film
             Report R;
             R.hero = a.s("hero", out + "/hero.png");
@@ -221,9 +379,12 @@ int main(int argc, char **argv) {
         Renderer r;
         double tl = now();
         r.load(s);
-        fprintf(stderr, "%s · built %.2fs, uploaded %.2fs · %zu triangles, %zu meshes, %zu materials\n", r.gpu().c_str(), tb, now() - tl,
-            r.sceneTris(), s.mesh.size(), s.mat.size());
+        fprintf(stderr, "%s · built %.2fs, uploaded %.2fs · %zu triangles, %zu meshes, %zu materials, %zu lights\n", r.gpu().c_str(), tb,
+            now() - tl, r.sceneTris(), s.mesh.size(), s.mat.size(), s.light.size());
         auto T = [&](float f) { return f / film->fps; };
+        Guides guides(quick || !o.adapt ? "" : a.s("guide", home + "/preview/need"), film->frames);
+        if (!guides.of.empty()) printf("samples are shared out by %zu frames of the preview\n", guides.of.size());
+        auto led = [&](Settings &z, int f) { z.guide = guides.at(f), z.rate = float(guides.rate); };
         if (cmd == "still") {
             mkdirs(out);
             for (size_t k = 1; k < a.pos.size(); k++) {
@@ -255,17 +416,20 @@ int main(int argc, char **argv) {
                     st.tris, st.inst, (out + b).c_str());
             }
         } else if (cmd == "render") {
-            std::string hd = out + "/light";
-            mkdirs(hd);
+            mkdirs(out + "/light");
+            mkdirs(out + "/need");
             const int A = int(a.f("from", 0)), B = int(a.f("to", film->frames - 1)), last = film->frames - 1;
-            auto file = [&](int f) {
+            auto file = [&](int f, const char *form = "/light/%04d.gbl") {
                 char b[64];
-                snprintf(b, 64, "/%04d.gbl", f);
-                return hd + b;
+                snprintf(b, 64, form, f);
+                return out + b;
             };
             std::vector<int> todo;
             for (int f = A; f <= B; f++)
                 if (!exists(file(f))) todo.push_back(f);
+            std::vector<int> all(film->frames);
+            std::iota(all.begin(), all.end(), 0);
+            guides.share(o.spp, all);
             double w0 = now(), mark = w0, rays = 0;
             int done = 0, traced = 0;
             dispatch_group_t g = dispatch_group_create();
@@ -276,6 +440,7 @@ int main(int argc, char **argv) {
                 for (int k = std::max(0, f - reach); k <= std::min(last, f + reach); k++) {
                     if (r.holds(k)) continue;
                     o.seed = uint32_t(k) + 1;  // new random numbers every frame, or the neighbours would have nothing to add
+                    led(o, k);
                     double t = now();
                     Stats st = r.trace(*film, s, T(k), o);
                     if (reach) r.hold(k, *film, s, T(k), o);
@@ -291,6 +456,7 @@ int main(int argc, char **argv) {
                 else r.resolve(o, dn);
                 auto px = std::make_shared<std::vector<uint16_t>>();
                 r.read(*px);
+                if (reach && !o.guide) study(r, f, *px, o.w, o.h).save(file(f, "/need/%04d.need"));
                 const std::string p = file(f);
                 const int W = o.w, H = o.h;
                 dispatch_group_async(g, wq, ^{ save(p, *px, W, H); });
@@ -309,12 +475,12 @@ int main(int argc, char **argv) {
             std::vector<uint16_t> px;
             int w, h;
             double m0 = now();
-            std::vector<float> snd = a.has("silent") ? std::vector<float>() : film->sound(48000);
+            const bool still = a.has("png");  // single pictures to look at. They leave the film alone
+            std::vector<float> snd = still || a.has("silent") ? std::vector<float>() : film->sound(48000);
             double ms = now() - m0;
             std::unique_ptr<Movie> mv;
             std::string mp = out + "/" + film->name + (a.has("hevc") ? "_hevc.mp4" : ".mp4");
             int n = 0;
-            bool still = a.has("png");
             if (still) mkdirs(out + "/png");
             for (int f = A; f <= B; f++) {
                 char b[64];
@@ -327,16 +493,21 @@ int main(int argc, char **argv) {
                 GPost L = film->look(T(f));
                 L.size.z = f;
                 r.develop(L);
+                n++;
+                if (still) {
+                    snprintf(b, 64, "/png/%04d.png", f);
+                    r.png(out + b);
+                    continue;
+                }
                 if (!mv) {
                     mv.reset(new Movie(mp, w, h, film->fps, a.has("hevc"), a.f("mbit", 45)));
                     if (!snd.empty()) mv->audio(snd, 48000);
                 }
                 mv->frame(r.print());
-                if (still) {
-                    snprintf(b, 64, "/png/%04d.png", f);
-                    r.png(out + b);
-                }
-                n++;
+            }
+            if (still) {
+                printf("%s/png · %d pictures\n", out.c_str(), n);
+                return 0;
             }
             bool ok = mv && mv->finish();
             printf("%s · %d frames · sound %.1fs, picture %.1fs\n", mp.c_str(), n, ms, now() - m0 - ms);
@@ -352,7 +523,7 @@ int main(int argc, char **argv) {
             Settings b = o;
             b.w = TEST_W;
             b.h = TEST_H;
-            b.spp = int(a.f("spp", 64));
+            b.spp = int(a.f("spp", film->samples));
             b.slices = int(a.f("slices", 16));
             std::vector<float> fs;
             std::stringstream ss(a.s("frames", film->benchFrames));
@@ -361,10 +532,47 @@ int main(int argc, char **argv) {
             double total = 0, rays = 0, mr = 0, md = 0, ms = 0, mb1 = 0, mb2 = 0, warm = 0, lab = 0;
             const double YARD = a.f("yard", .0313f);  // what the yardstick takes on this Mac when it is cold
             std::string each;
+            // Two versions in turn, A B B A A B …, so that a chip that slows down slows both: the honest way to compare on a laptop.
+            if (a.has("versus")) {
+                r.rival(a.s("versus", "1") == "1" ? "" : a.s("versus", ""));
+                std::vector<double> all;
+                r.trace(*film, s, T(fs[0]), b);  // the light memory is always learned by the first side
+                for (float f : fs) {
+                    std::vector<double> t[2], q;
+                    double rays[2] = {};
+                    for (int k = -1; k < int(a.f("runs", 4)); k++)  // the first round only warms the caches
+                        for (int j = 0; j < 2; j++) {
+                            const int side = (j + k) & 1;
+                            r.use(side);
+                            Settings z = b;
+                            z.seed = std::max(0, k) + 1;
+                            const Stats st = r.trace(*film, s, T(f), z);
+                            if (k >= 0) t[side].push_back(st.trace), rays[side] = st.rays;
+                        }
+                    for (size_t k = 0; k < t[0].size(); k++) q.push_back(t[1][k] / t[0][k]), all.push_back(q.back());
+                    std::sort(q.begin(), q.end());
+                    for (auto &v : t) std::sort(v.begin(), v.end());
+                    printf("frame %d · %.3f s against %.3f s, times %.3f (%.3f to %.3f) · %.2f against %.2f rays a sample\n", int(f),
+                        t[1][t[1].size() / 2], t[0][t[0].size() / 2], q[q.size() / 2], q[0], q.back(),
+                        rays[1] / (double(b.w) * b.h * b.spp), rays[0] / (double(b.w) * b.h * b.spp));
+                }
+                std::sort(all.begin(), all.end());
+                {
+                    double lo = 0, n = 0;  // the middle half, averaged
+                    for (size_t k = all.size() / 4; k < all.size() - all.size() / 4; k++) lo += all[k], n++;
+                    printf("the second side takes %.3f times as long\n", lo / n);
+                }
+                return 0;
+            }
+            if (!guides.of.empty()) {
+                std::vector<int> all;
+                for (float f : fs) all.push_back(int(f));
+                guides.share(b.spp, all);
+            }
             for (float f : fs) {
                 char nm[64];
                 snprintf(nm, 64, "_%04d", int(f));
-                std::string rp = dir + "/" + a.s("ref", "reference") + nm;
+                std::string rp = dir + "/" + a.s("ref", film->name) + nm;  // every film has its own truth
                 if (a.has("reference") || !exists(rp + "a.gbl") || !exists(rp + "b.gbl")) {
                     Settings q = b;
                     q.spp = int(a.f("refspp", 2048));
@@ -381,6 +589,7 @@ int main(int argc, char **argv) {
                 for (int k = 0; k < int(a.f("runs", 3)); k++) {
                     Settings q = b;
                     q.seed = k + 1;
+                    led(q, int(f));
                     double y0 = r.yardstick();
                     st = r.trace(*film, s, T(f), q);
                     double y1 = r.yardstick();
@@ -394,15 +603,31 @@ int main(int argc, char **argv) {
                     return 1;
                 }
                 // Two independent long exposures: in the product of the two differences their own noise cancels out.
+                double seen = 0;    // the noise that the lab itself believes is left: what the error has more than that is blur
                 double blotch = 0;  // the same error for 8 x 8 averages: slow stains, which are what flickers in a moving picture
+                int crop[4] = {0, 0, b.w, b.h};  // --crop x,y,w,h: only this part of the picture counts
+                sscanf(a.s("crop", "").c_str(), "%d,%d,%d,%d", crop, crop + 1, crop + 2, crop + 3);
+                auto in = [&](size_t i) {
+                    const int x = int(i / 4 % b.w) - crop[0], y = int(i / 4 / b.w) - crop[1];
+                    return x >= 0 && y >= 0 && x < crop[2] && y < crop[3];
+                };
+                const double area = std::max(1, crop[2] * crop[3]);
                 auto mse = [&](int d2) {
                     if (d2 < 2) r.resolve(b, d2);
                     r.read(px);
                     const int Q = 8, tw = b.w / Q;
                     std::vector<double> m(size_t(tw + 1) * (b.h / Q + 1) * 6);
                     double e = 0;
+                    seen = 0;
+                    for (size_t i = 0; i < px.size(); i += 4) {
+                        if (!in(i)) continue;
+                        __fp16 v[4];
+                        memcpy(v, &px[i], 8);
+                        const float l = .2126f * v[0] + .7152f * v[1] + .0722f * v[2];
+                        seen += sq_(.5f * (tone(l + v[3]) - tone(l - v[3]))) / area;
+                    }
                     for (size_t i = 0; i < px.size(); i += 4)
-                        for (int c = 0; c < 3; c++) {
+                        for (int c = 0; c < 3 && in(i); c++) {
                             __fp16 x, y, z;
                             memcpy(&x, &px[i + c], 2);
                             memcpy(&y, &ref[i + c], 2);
@@ -415,8 +640,8 @@ int main(int argc, char **argv) {
                         }
                     blotch = 0;
                     for (size_t i = 0; i < m.size(); i += 2) blotch += m[i] * m[i + 1];
-                    blotch = blotch * Q * Q / (px.size() / 4 * 3);
-                    return e / (px.size() / 4 * 3);
+                    blotch = blotch * Q * Q / (area * 3);
+                    return e / (area * 3);
                 };
                 const double e0 = mse(0);
                 double y = r.yardstick();
@@ -429,6 +654,7 @@ int main(int argc, char **argv) {
                     for (int g = std::max(0, int(f) - reach); g <= std::min(film->frames - 1, int(f) + reach); g++) {
                         Settings q = b;
                         q.seed = 100 + g;
+                        led(q, g);
                         r.trace(*film, s, T(g), q);
                         r.hold(g, *film, s, T(g), b);
                     }
@@ -439,8 +665,8 @@ int main(int argc, char **argv) {
                             r.steady(int(f), n);
                             printf("frame %d · %s · reach %d: %.2f dB\n", int(f), q.c_str(), n, -10 * std::log10(mse(2)));
                         }
-                        r.tune("");
                     }
+                    r.tune(a.s("tune", ""));
                     y = r.yardstick();
                     r.lab();
                     const int again = std::min(film->frames - 1, int(f) + reach);  // its samples are still there: hold it twice, to time it
@@ -448,6 +674,8 @@ int main(int argc, char **argv) {
                     r.steady(int(f), reach);
                     tidy = r.lab() * YARD / y;
                     e2 = mse(2);
+                    printf("frame %d · %.2f dB, of which noise %.2f dB, so the rest is %.2f dB\n", int(f), -10 * std::log10(e2),
+                        -10 * std::log10(seen), -10 * std::log10(std::max(1e-9, e2 - seen)));
                     mb2 += blotch / fs.size();
                     ms += e2 / fs.size();
                     if (a.has("diff")) {
@@ -455,6 +683,17 @@ int main(int argc, char **argv) {
                         L.size.z = uint32_t(f);
                         r.develop(L);
                         r.png(dir + "/steady_" + std::to_string(int(f)) + ".png");
+                        std::vector<uint16_t> both(ref.size());  // and the long exposure, to look from one to the other
+                        for (size_t i = 0; i < ref.size(); i++) {
+                            __fp16 u, v;
+                            memcpy(&u, &ref[i], 2);
+                            memcpy(&v, &ref2[i], 2);
+                            u = .5f * (u + v);
+                            memcpy(&both[i], &u, 2);
+                        }
+                        r.write(both, b.w, b.h);
+                        r.develop(L);
+                        r.png(dir + "/ref_" + std::to_string(int(f)) + ".png");
                     }
                 }
                 if (a.has("diff")) {  // where the error sits, tile by tile: 0.02 of the display range is white
@@ -523,7 +762,7 @@ int main(int argc, char **argv) {
             if (reach)
                 printf("with %d neighbours on each side: %.2f dB, stains %.2f dB\n", reach, -10 * std::log10(ms), -10 * std::log10(mb2));
             if (a.has("as")) {  // one side of the comparison on the stats card: name, seconds a frame, error, samples
-                const std::string vp = dir + "/versus.txt", me = a.s("as", "gabriel");
+                const std::string vp = dir + "/versus-" + film->name + ".txt", me = a.s("as", "gabriel");
                 std::string keep;
                 std::ifstream v(vp);
                 for (std::string q; std::getline(v, q);)
