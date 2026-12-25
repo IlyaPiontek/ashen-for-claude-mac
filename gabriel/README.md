@@ -1,0 +1,82 @@
+# GABRIEL
+
+**Ashen for Claude.** A film engine for Macs with Apple silicon, written by Claude, directed by Ilya Piontek.
+
+![A hammer breaks on an egg](docs/hero.jpg)
+
+A hammer hits an egg. The hammer loses.
+
+Everything in this picture is code: the hammer, the egg, the kitchen, the light, the physics, the sound. No Blender, no
+three.js, and nothing imported: no models, no textures, no recordings. GABRIEL traces every light path on the graphics chip of a MacBook Air.
+
+## Start
+
+You need a Mac with Apple silicon (M3 or later traces rays in hardware) and Apple's command line tools.
+
+```
+./gabriel still 58     one picture, out/stubborn-egg/still_0058.png
+./gabriel render       the whole film; stop it whenever you like, it resumes
+./gabriel movie        grade, sound, encode → out/stubborn-egg/stubborn-egg.mp4
+```
+
+The first command builds the engine in a few seconds. Nothing is downloaded.
+
+## What makes it different
+
+**Every mark has a cause.** When a shard lands on the oak, the physics write down where, how hard and in which direction. The
+scratch in the varnish, the powder beside it and the sound of it are read from that line. The blow itself presses a dent into
+the wood, just deep enough to raise a splinter. The egg rolls because the hammer was 0.7 millimetres off centre.
+→ [Cause and effect](docs/cause-and-effect.md)
+
+![Dent, splinter and scratches](docs/macro.jpg)
+
+**Real light.** Path tracing with up to nine bounces, a lens with a real aperture, light that enters the eggshell and comes out
+again, motion blur from up to 104 moments per frame.
+
+**Fast on purpose.** Plain path tracing takes 15 times as long for a picture with the same error. The whole film
+renders in 18 minutes on a MacBook Air. Every idea was measured, and those that did not pay were deleted.
+→ [How speed is measured](docs/benchmarks.md)
+
+![The numbers](docs/card.jpg)
+
+## Make your own film
+
+A film is a folder in `films/` with one class. It says what exists and where everything is at time `t`:
+
+```cpp
+class MyFilm : public Film {
+    void build(Scene &) override;        // meshes, materials, lights
+    void pose(Scene &, float t) override; // where everything is at time t
+    Camera camera(float t) override;
+    GPost look(float t) override;         // exposure, colour, grain
+};
+```
+
+Or open this folder with Claude and describe the scene. [CLAUDE.md](CLAUDE.md) tells it how the engine works.
+
+## The film
+
+*The Stubborn Egg* is scene one of twelve. It answers a clip in which every object in a kitchen behaves like another material.
+→ [All twelve scenes, and what is needed for them](docs/scenes.md)
+
+## How it relates to Ashen
+
+| | Runs on | Draws with |
+|---|---|---|
+| [Ashen Engine](https://github.com/nkieswetter/ashen-engine) by Nick, the original | Windows | Python, ModernGL |
+| [ashen-engine for Mac](https://github.com/embwl0x/ashen-engine) by embwl0x | Mac, Linux, Windows | Metal: raster with traced reflections |
+| [Ashen for Codex](https://github.com/IlyaPiontek/ashen-for-codex-mac) by Ilya Piontek | Mac | C++, OpenGL |
+| [Ashen for Claude, CineForge](https://github.com/Siyaya-Digital-UG/ashen-for-claude-mac) by Ilya Piontek | Mac, Linux, in the browser | three.js |
+| **GABRIEL** | Mac | Metal: full path tracing in hardware, no dependencies |
+
+GABRIEL shares the idea with them, not the code. → [Where the methods come from](docs/references.md)
+
+## Limits
+
+- One film so far. The engine knows solids, thin glass, metal, wood and shell. It does not know liquids, cloth or smoke yet.
+- Glass is thin glass. It mirrors and tints, but it does not bend light.
+- Needs macOS 26 or later. Tested on one Mac, an M5 MacBook Air.
+
+## Licence
+
+Apache 2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE).
