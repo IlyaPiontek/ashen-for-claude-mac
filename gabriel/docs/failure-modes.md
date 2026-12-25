@@ -88,6 +88,7 @@ Every entry cost time once. The left column is what the picture or the log looke
 |---|---|---|
 | The finished film is one frame long | Writing single pictures also wrote a film, over the old one | `movie --png` writes pictures and nothing else |
 | ffmpeg: "Trailing garbage after a filter" | In zsh, `$H:flags` changes the variable instead of printing it | Braces: `${H}:flags` |
+| `movie --from --to` leaves a file no player opens | The sound of the whole film went to an encoder that got only some of its pictures | Hand over the stretch of sound that belongs to the frames |
 
 ## Rules that came out of it
 

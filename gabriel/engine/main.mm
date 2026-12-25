@@ -510,6 +510,11 @@ int main(int argc, char **argv) {
             double m0 = now();
             const bool still = a.has("png");  // single pictures to look at. They leave the film alone
             std::vector<float> snd = still || a.has("silent") ? std::vector<float>() : film->sound(48000);
+            if (!snd.empty()) {  // only what belongs to these frames: the encoder does not close a film whose sound goes on
+                const size_t from = std::min(snd.size() / 2, size_t(std::lround(A / film->fps * 48000))),
+                             to = std::min(snd.size() / 2, size_t(std::lround((B + 1) / film->fps * 48000)));
+                snd = std::vector<float>(snd.begin() + from * 2, snd.begin() + std::max(from, to) * 2);
+            }
             double ms = now() - m0;
             std::unique_ptr<Movie> mv;
             std::string mp = out + "/" + film->name + (a.has("hevc") ? "_hevc.mp4" : ".mp4");
@@ -547,6 +552,7 @@ int main(int argc, char **argv) {
             bool ok = mv && mv->finish();
             printf("%s · %d frames · sound %.1fs, picture %.1fs\n", mp.c_str(), n, ms, now() - m0 - ms);
             std::ofstream(out + "/encode.txt") << now() - m0 << "\n";
+            std::ofstream(mp + ".from") << A << "\n";  // the frame it begins with, for the app
             return !ok;
         } else if (cmd == "yard") {
             for (int k = 0; k < 6; k++) printf("yardstick %.4f s\n", r.yardstick());

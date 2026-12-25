@@ -73,6 +73,7 @@ struct Row: View {
     let shot: Shot
     @State private var small: CGImage?
     private static let kept = NSCache<NSString, CGImage>()
+    private var ago: String { -shot.date.timeIntervalSinceNow < 60 ? "just now" : shot.date.formatted(.relative(presentation: .named)) }
     var body: some View {
         HStack {
             ZStack {
@@ -82,7 +83,7 @@ struct Row: View {
             }.frame(width: 64, height: 36).clipShape(.rect(cornerRadius: 4))
             VStack(alignment: .leading) {
                 Text(shot.title)
-                Text(shot.date, format: .relative(presentation: .named)).font(.caption).foregroundStyle(.secondary)
+                TimelineView(.periodic(from: .now, by: 20)) { _ in Text(ago).font(.caption).foregroundStyle(.secondary) }
             }
         }
         .task(id: "\(shot.path) \(shot.date.timeIntervalSince1970)") {
@@ -132,17 +133,31 @@ struct Marker: View {
     var frame: () -> Double? = { nil }
     var body: some View {
         GeometryReader { g in
-            Color.clear.contentShape(.rect)
-                .onTapGesture(coordinateSpace: .local) { p in
-                    guard g.size.width > 0, g.size.height > 0 else { return }
-                    model.point(min(max(p.x/g.size.width, 0), 1), min(max(p.y/g.size.height, 0), 1), frame: frame())
-                }
+            Glass { x, y in model.point(x, y, frame: frame()) }
             if let s = model.spot {
                 Circle().strokeBorder(.white, lineWidth: 2).background(Circle().fill(.white.opacity(0.15))).frame(width: 26, height: 26)
                     .shadow(color: .black, radius: 3).position(x: s.x*g.size.width, y: s.y*g.size.height).allowsHitTesting(false)
             }
         }
     }
+}
+
+/// Takes the click itself, also the first one while another app is in front: whoever watches an agent works in two windows.
+struct Glass: NSViewRepresentable {
+    let hit: (Double, Double) -> Void
+    final class Pane: NSView {
+        var hit: (Double, Double) -> Void = { _, _ in }
+        override var isFlipped: Bool { true }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func mouseDown(with event: NSEvent) {}
+        override func mouseUp(with event: NSEvent) {
+            let p = convert(event.locationInWindow, from: nil)
+            if bounds.contains(p), bounds.width > 0, bounds.height > 0 { hit(p.x/bounds.width, p.y/bounds.height) }
+        }
+        override func resetCursorRects() { addCursorRect(bounds, cursor: .crosshair) }
+    }
+    func makeNSView(context: Context) -> Pane { let p = Pane(); p.hit = hit; return p }
+    func updateNSView(_ view: Pane, context: Context) { view.hit = hit }
 }
 
 /// A film. It stops where somebody clicks.
@@ -159,13 +174,14 @@ struct Cinema: View {
     var body: some View {
         VStack(spacing: 8) {
             Screen(player: player).aspectRatio(size, contentMode: .fit).overlay {
-                Marker(frame: { player.pause(); plays = false; return (player.currentTime().seconds*fps).rounded(.down) })
+                Marker(frame: { player.pause(); plays = false; return frame(player.currentTime().seconds) })
             }
             HStack {
-                Button { toggle() } label: { Image(systemName: plays ? "pause.fill" : "play.fill").frame(width: 20) }.keyboardShortcut(.space, modifiers: [])
+                Button { toggle() } label: { Image(systemName: plays ? "pause.fill" : "play.fill").frame(width: 20) }
+                    .keyboardShortcut(model.spot == nil ? KeyboardShortcut(.space, modifiers: []) : nil)  // in a note a space is a space
                     .accessibilityLabel(plays ? "Pause" : "Play")
                 Slider(value: Binding(get: { time }, set: { t in time = t; model.spot = nil; player.seek(to: CMTime(seconds: t, preferredTimescale: 6000), toleranceBefore: .zero, toleranceAfter: .zero) }), in: 0...length)
-                Text("frame \(Int((time*fps).rounded(.down)))").monospacedDigit().foregroundStyle(.secondary).frame(width: 90, alignment: .trailing)
+                Text("frame \(Int(frame(time)))").monospacedDigit().foregroundStyle(.secondary).frame(width: 90, alignment: .trailing)
             }.padding(.horizontal, 4)
         }
         .task {
@@ -175,11 +191,14 @@ struct Cinema: View {
             if let track = try? await asset.loadTracks(withMediaType: .video).first, let (s, r) = try? await track.load(.naturalSize, .nominalFrameRate) { size = s; if r > 0 { fps = Double(r) } }
             watch = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { t in
                 time = min(t.seconds, length)
-                if plays, player.rate == 0, time >= length-0.05 { plays = false }
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AVPlayerItem.didPlayToEndTimeNotification)) { note in
+            if let item = note.object as? AVPlayerItem, item === player.currentItem { plays = false; time = length }
         }
         .onDisappear { player.pause(); if let watch { player.removeTimeObserver(watch) }; watch = nil }
     }
+    private func frame(_ t: Double) -> Double { (shot.frame ?? 0)+max(0, min((t*fps+0.01).rounded(.down), (length*fps).rounded()-1)) }
     private func toggle() {
         if plays { player.pause() } else {
             model.spot = nil
@@ -227,7 +246,7 @@ struct Foot: View {
                 }
             }
         }
-        .padding(12).background(.bar)
+        .frame(minHeight: 54).padding(12).background(.bar)  // as high as with a note in it, so the picture does not jump
         .onChange(of: model.spot == nil) { _, none in typing = !none }
     }
 }

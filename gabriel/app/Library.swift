@@ -12,7 +12,7 @@ enum Home {
 struct Shot: Identifiable, Hashable {
     enum Kind { case still, movie, sheet }
     var path: String, kind: Kind, film: String, date: Date
-    var frame: Double?
+    var frame: Double?                 // of a film: the one it begins with
     var camera: [String] = []          // the options of an inspection camera
     var id: String { path }
     var url: URL { URL(fileURLWithPath: path) }
@@ -92,7 +92,11 @@ enum Reader {
                 for name in list(here) {
                     let path = here+"/"+name, end = (name as NSString).pathExtension.lowercased()
                     guard ["mp4", "png", "jpg"].contains(end), let when = date(path) else { continue }
-                    if end == "mp4" { all.append(Shot(path: path, kind: .movie, film: film, date: when)); continue }
+                    if end == "mp4" { 
+                        let from = (try? String(contentsOfFile: path+".from", encoding: .utf8)).flatMap { Double($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+                        all.append(Shot(path: path, kind: .movie, film: film, date: when, frame: from))
+                        continue
+                    }
                     if let c = covered[path], when.timeIntervalSince(c) < 5 { continue }          // the same picture is in past/
                     let still = name.hasPrefix("still_") ? Double(name.dropFirst(6).prefix { $0.isNumber }) : nil
                     all.append(Shot(path: path, kind: name.hasSuffix("_card.png") ? .sheet : .still, film: film, date: when, frame: still))
@@ -107,7 +111,7 @@ enum Reader {
             let maker = AVAssetImageGenerator(asset: AVURLAsset(url: shot.url))
             maker.appliesPreferredTrackTransform = true
             maker.maximumSize = CGSize(width: side, height: side)
-            return try? maker.copyCGImage(at: CMTime(seconds: 2, preferredTimescale: 600), actualTime: nil)
+            return [2, 0].lazy.compactMap { try? maker.copyCGImage(at: CMTime(seconds: $0, preferredTimescale: 600), actualTime: nil) }.first
         }
         guard let source = CGImageSourceCreateWithURL(shot.url as CFURL, nil) else { return nil }
         return CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: side] as CFDictionary)
