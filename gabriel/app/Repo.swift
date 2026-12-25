@@ -14,7 +14,8 @@ enum Repo {
     @discardableResult static func git(_ words: String..., limit: Double = 60) -> Ran { run("/usr/bin/git", words, in: Home.engine, limit: limit) }
     private static func must(_ r: Ran, _ what: String) throws -> String {
         if r.ok { return r.out.trimmingCharacters(in: .whitespacesAndNewlines) }
-        let why = r.err.split(separator: "\n").suffix(4).joined(separator: "\n")
+        let lines = r.err.split(separator: "\n"), errors = lines.filter { $0.contains("error:") }
+        let why = (errors.isEmpty ? lines.suffix(4) : errors.prefix(3)).joined(separator: "\n").replacingOccurrences(of: Home.engine+"/", with: "")
         throw Trouble(why.isEmpty ? what : "\(what)\n\n\(why)")
     }
 

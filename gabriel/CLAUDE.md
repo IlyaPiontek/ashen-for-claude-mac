@@ -20,6 +20,9 @@ If a scene needs something, write it.
 ./gabriel bench --versus NAME=1   the shaders with and without that define, in turns: a fair race on a warm chip
 ./gabriel bench --steady 6 --try "1,2;1,3"   other settings of the lab on the same samples (their order: `Renderer::tune`)
 ./gabriel card                the stats sheet
+./gabriel app                 build and open the Mac app, in which a person watches you work   (--install puts it into ~/Applications)
+./gabriel notes               what the person who watches has said since the last command
+./gabriel pick 58 .46 .82     what is there in frame 58, as JSON: name, surface, place in metres. x and y from 0 to 1, from the top left
 tools/sheet.sh out.jpg 4 480 a.png b.png …    contact sheet (needs ffmpeg, the engine does not)
 tools/compare.sh              two films of the same scene, one above the other, lined up on one moment (ffmpeg, too)
 ```
@@ -27,6 +30,11 @@ tools/compare.sh              two films of the same scene, one above the other, 
 `GABRIEL_FILM=name ./gabriel …` picks another folder in `films/`: `stubborn-egg` (scene 1, the default) or `heavy-feather` (scene 4).
 
 `render` and `bench` take the sample plan from `out/<film>/preview/need`, so run `preview` first. `--guide 0` does without.
+
+**Somebody may be watching.** The app shows every picture while you draw it. When the person clicks a spot and says something, your next
+`gabriel` command prints it under THE PERSON WATCHING SAID SOMETHING, with the frame, the spot and the name of what is there. Do that
+first. Each note is printed once; old ones stay in `out/.live/heard/`. So never throw the output of a command away, and after a long
+break ask with `./gabriel notes`.
 
 Inspection camera, close enough to see a scratch: `still 210 --eye .05,.03,.06 --at 0,0,0 --focal 85 --fstop 16` (metres).
 
@@ -46,6 +54,8 @@ Inspection camera, close enough to see a scratch: `still 210 --eye .05,.03,.06 -
 | `engine/dust.h` | Air, and the powder it carries |
 | `engine/keep.h` | Keeps physics on disk, named after the sources they were made from |
 | `engine/sheet.h`, `sheet.mm` | Draws the stats sheets and labels |
+| `engine/live.h`, `live.mm` | What the app reads: `out/.live`. Also `pick` and `notes` |
+| `app/` | The Mac app in Swift. `Library.swift` reads `out/`, `Repo.swift` updates and publishes, `Room.swift` is the window. `build.sh` makes it here |
 | `films/kitchen/` | What all scenes share: table, kitchen, window, room, egg |
 | `films/stubborn-egg/` | Scene 1: `take.cpp` consequences, `hammer.cpp`, `swing.cpp` hand and clock, `film.cpp` camera and light |
 | `films/heavy-feather/` | Scene 4: `take.cpp` the chain of events, `flight.cpp` the way down, `crockery.cpp`, `oak.cpp`, `feather.cpp`, `barbs.cpp`, `calm.cpp` what shivers faster than a film can show, `smoke.cpp` dust, `film.cpp` camera and light |

@@ -21,6 +21,19 @@ You need a Mac with Apple silicon (M3 or later traces rays in hardware) and Appl
 
 The first command builds the engine in a few seconds. Nothing is downloaded.
 
+## Watch it work
+
+```
+./gabriel app --install
+```
+
+A window for your Mac, built on your Mac in a few seconds. It shows every picture while it is drawn and keeps the earlier ones.
+Click a spot, say what should change there, and your agent reads it with its next command: the frame, the spot and the name of what
+you clicked on, such as *egg (eggshell)*. When this repository has something new, one click brings it in and builds it. If it does
+not build, everything goes back to how it was.
+
+The app goes online only to read this repository, when it opens and once a day, and to publish your own changes when you press the button.
+
 ## What makes it different
 
 **Every mark has a cause.** When a shard lands on the oak, the physics write down where, how hard and in which direction. The

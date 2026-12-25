@@ -1,10 +1,18 @@
 import AppKit
 import SwiftUI
 
-/// GABRIEL · the window. `Gabriel repo look|update|publish WORDS` does the same without one, for a terminal and for tests.
+/// GABRIEL · the window. Without one, for a terminal and for tests: `Gabriel repo look|update|publish WORDS`, and
+/// `Gabriel say X Y WORDS` for a spot in the newest picture, X and Y from 0 to 1.
 @main enum Start {
     static func main() {
         let words = Array(CommandLine.arguments.dropFirst())
+        if words.first == "say", words.count > 3, let x = Double(words[1]), let y = Double(words[2]) {
+            guard let shot = Reader.shots().first(where: { $0.kind == .still }) else { print("NO: there is no picture yet"); exit(1) }
+            var spot = Spot(x: x, y: y)
+            spot.thing = Notes.thing(shot, spot)
+            do { print(try Notes.say(words.dropFirst(3).joined(separator: " "), shot, spot)) } catch { print("NO: "+error.localizedDescription); exit(1) }
+            return
+        }
         guard words.first == "repo" else { return Window_.main() }
         do {
             switch words.dropFirst().first {
