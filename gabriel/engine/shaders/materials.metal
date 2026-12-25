@@ -1,0 +1,606 @@
+// GABRIEL · procedural materials. Each one is a function of object-space position in millimetres.
+// `g` collects the slope of a height field in object space; the tracer turns it into a shading normal.
+// `ft` is the width in millimetres that the ray covers here: detail finer than that is not worth computing.
+struct Surf {
+    float3 base;
+    float rough, metal, ior, coat, coatRough, sss;
+    float3 sssR, emit;
+    float aniso;
+    float3 T;
+    float3 g;
+};
+
+// Short dashes lying along the grain: pores, flecks, fibres. c.x in dash lengths, c.y in row widths.
+inline float dashes(float2 c, uint sd, float dens) {
+    float best = 0;
+    int r0 = int(floor(c.y - .5f));
+    for (int r = r0; r <= r0 + 1; r++) {
+        float cx = c.x + 7.3f * h1f(ih(int3(r, int(sd), 77)));
+        int ix = int(floor(cx));
+        float3 z = h3f(ih(int3(ix, r, int(sd))));
+        if (z.x > dens) continue;
+        float hl = .16f + .32f * z.y, mid = hl + (1.f - 2.f * hl) * fract(z.z * 7.13f);
+        float dx = (cx - float(ix) - mid) / hl, dy = (c.y - float(r) - .5f - .3f * (z.z - .5f)) / (.2f + .24f * z.y);
+        best = max(best, 1.f - smoothstep(.3f, 1.f, dx * dx + dy * dy));
+    }
+    return best;
+}
+struct Wood {
+    float late, early, pore, ray, fib, h, tone;
+};
+// Growth rings around a heart below the board, cut by the surface: cathedrals and straight grain come for free.
+inline float fbl(Noise N, float3 p, int o, float f) {  // fractal noise that stops when its waves get shorter than the footprint
+    float s = 0, a = .5f;
+    for (int i = 0; i < o && f < .8f; i++) {
+        s += a * ns(N, p);
+        p = p * 2.03f + float3(17.1f, 3.7f, 9.2f);
+        a *= .5f;
+        f *= 2.03f;
+    }
+    return s;
+}
+inline Wood woodAt(Noise N, float3 q, float ac, uint sd, float heart, float ringW, float knots, float ft) {
+    float3 r = h3f(pcg(sd)), r2 = h3f(pcg(sd + 17u));
+    Wood w;
+    float tx = q.x + r.x * 4000.f;
+    float2 d = float2(q.y + heart * (.35f + r.y), q.z - (r.z - .5f) * 90.f) + q.x * float2(r2.x - .5f, r2.y - .5f) * float2(.075f, .05f);
+    d += 7.f * float2(ns(N, float3(tx * .0035f, d * .012f)), ns(N, float3(tx * .0035f + 9.f, d * .012f + 5.f)));
+    d += 1.2f * float2(ns(N, float3(tx * .013f, d * .07f)), ns(N, float3(tx * .013f + 4.f, d * .07f + 8.f)));
+    float rw = ringW * (.7f + .8f * r2.z), ph = length(d) / rw;
+    if (knots > 0.f) {
+        float2 k = float2(q.x - (r2.z - .5f) * 700.f, ac - (r.x - .5f) * 40.f);
+        k.x *= .55f;
+        float dk = length(k + 1.5f * float2(ns(N, float3(k * .15f, 3.f)), ns(N, float3(k * .15f, 8.f)))),
+              b = exp(-sq(dk / 13.f)) * step(r.y, knots);
+        ph = mix(ph, dk / 1.5f, smoothstep(.12f, .8f, b)) + b * 2.2f;
+    }
+    // no two years are alike: rings run wide and narrow, and each has its own tone
+    ph += 1.1f * ns(N, float3(ph * .23f, tx * .0009f, 3.3f)) + .30f * ns(N, float3(ph * .81f, tx * .0021f, 7.7f));
+    float f = fract(ph), yr = h1f(ih(int3(int(floor(ph)), int(sd), 5)));
+    w.tone = yr;
+    w.early = 1.f - smoothstep(.10f, .26f + .22f * yr, f);
+    w.late = smoothstep(.30f, .92f, f) * (1.f - smoothstep(.965f, 1.f, f));
+    if (ft > 1.4f) {  // too far away for single pores: their average darkens the springwood
+        w.pore = .20f * (.10f + .80f * w.early);
+        w.fib = 0;
+        w.ray = .05f;
+        w.h = 0;
+        if (ft > 9.f) w.late = .4f;
+        return w;
+    }
+    float wob = ac + .5f * ns(N, float3(tx * .012f, ac * .1f, 1.f)) + .10f * ns(N, float3(tx * .06f, ac * .5f, 6.f));
+    w.pore = max(dashes(float2(q.x / 8.f, wob / .40f), sd, .05f + .80f * w.early),
+        max(.8f * dashes(float2(q.x / 3.6f, wob / .22f), sd + 3u, .07f + .62f * w.early),
+            .55f * dashes(float2(q.x / 1.9f, wob / .15f), sd + 5u, .16f + .30f * w.early)));
+    w.fib = ns(N, float3(tx * .045f, q.y * 1.7f, wob * 4.3f)) + .6f * ns(N, float3(tx * .11f, q.y * 3.f, wob * 11.f));
+    if (ft < .12f)
+        w.fib += .55f * ns(N, float3(tx * .23f, q.y * 5.f, wob * 23.f + 3.f)) + .30f * ns(N, float3(tx * .9f, q.y * 9.f, wob * 31.f));
+    w.ray = max(dashes(float2(q.x / 15.f, wob / .85f), sd + 9u, .17f), .7f * dashes(float2(q.x / 7.f, wob / .5f), sd + 13u, .13f));
+    w.h = -.10f * w.pore + .012f * w.late + .016f * w.fib - .03f * w.ray;
+    return w;
+}
+// Round spots scattered through space. Returns coverage and its slope.
+inline float4 spots(float3 p, float cell, uint sd, float dens, float r0, float r1) {
+    float3 c = p / cell;
+    int3 b = int3(floor(c - .5f));
+    float4 o = 0;
+    for (int k = 0; k < 8; k++) {
+        int3 I = b + int3(k & 1, (k >> 1) & 1, k >> 2);
+        uint h = ih(I + int3(int(sd) * 7));
+        if (h1f(h) > dens) continue;
+        float3 z = h3f(pcg(h));
+        float r = mix(r0, r1, z.x * z.x * z.x) / cell;
+        float3 d = c - (float3(I) + .5f + (z.yzx - .5f) * .5f);
+        float l = length(d);
+        if (l < r) {
+            float u = l / r, m = 1.f - u * u;
+            m *= m;
+            if (m > o.x) o = float4(m, -4.f * (1.f - u * u) * u * d / max(l, 1e-6f) / (r * cell));
+        }
+    }
+    return o;
+}
+// Long hairline scratches in one direction of a plane.
+inline float hair(Noise N, float2 p, float ang, float width, uint sd, float thr) {
+    float c = cos(ang), s = sin(ang);
+    float2 q = float2(c * p.x + s * p.y, -s * p.x + c * p.y);
+    return smoothstep(thr, thr + .12f, ns(N, float3(q.x * .03f, q.y / width, float(sd))));
+}
+
+// Seven letters out of straight strokes, three millimetres tall. Returns the distance to the nearest stroke in millimetres
+// and the direction away from it.
+constant float4 STROKE[27] = {float4(1.7f, 2.6f, 1.2f, 3.f), float4(1.2f, 3.f, .5f, 3.f), float4(.5f, 3.f, 0, 2.4f),
+    float4(0, 2.4f, 0, .6f), float4(0, .6f, .5f, 0), float4(.5f, 0, 1.3f, 0), float4(1.3f, 0, 1.75f, .5f), float4(1.75f, .5f, 1.75f, 1.35f),
+    float4(1.75f, 1.35f, 1.0f, 1.35f),                                                       // G
+    float4(2.6f, 0, 3.6f, 3.f), float4(3.6f, 3.f, 4.6f, 0), float4(2.95f, 1.f, 4.25f, 1.f),  // A
+    float4(5.5f, 0, 5.5f, 3.f), float4(5.5f, 3.f, 6.9f, 2.3f), float4(6.9f, 2.3f, 5.5f, 1.6f), float4(5.5f, 1.6f, 7.1f, .8f),
+    float4(7.1f, .8f, 5.5f, 0),                                                                                                // B
+    float4(8.1f, 0, 8.1f, 3.f), float4(8.1f, 3.f, 9.6f, 2.25f), float4(9.6f, 2.25f, 8.1f, 1.5f), float4(8.7f, 1.5f, 9.7f, 0),  // R
+    float4(10.6f, 0, 10.6f, 3.f),                                                                                              // I
+    float4(11.6f, 0, 11.6f, 3.f), float4(11.6f, 3.f, 13.f, 3.f), float4(11.6f, 1.5f, 12.8f, 1.5f), float4(11.6f, 0, 13.f, 0),  // E
+    float4(14.f, 3.f, 14.f, 0)};  // L, and its foot below
+inline float stamp(float2 p, thread float2 &away) {
+    p = p * (15.4f / 17.f) + float2(7.7f, 1.5f);  // seventeen millimetres wide
+    away = 0;
+    if (any(p < float2(-.6f)) || any(p > float2(16.f, 3.6f))) return 9.f;
+    float d = 81.f;
+    float2 v = 0;
+    for (int i = 0; i < 28; i++) {
+        float4 k = i < 27 ? STROKE[i] : float4(14.f, 0, 15.4f, 0);
+        float2 e = k.zw - k.xy, a = p - k.xy, r = a - e * saturate(dot(a, e) / dot(e, e));
+        float l = dot(r, r);
+        if (l < d) {
+            d = l;
+            v = r;
+        }
+    }
+    d = sqrt(d);
+    away = v / max(d, 1e-4f);
+    return d * (17.f / 15.4f);
+}
+
+// Short nicks at any angle: what a tool box does to a tool. Coverage in x, slope across the nick in yz.
+inline float3 nicks(float2 p, float cell, uint sd, float dens) {
+    float2 c = p / cell;
+    int2 b = int2(floor(c - .5f));
+    float3 o = 0;
+    for (int k = 0; k < 4; k++) {
+        int2 I = b + int2(k & 1, k >> 1);
+        uint h = ih(int3(I, int(sd)));
+        if (h1f(h) > dens) continue;
+        float3 z = h3f(pcg(h)), y = h3f(pcg(h + 3u));
+        float an = z.x * 2.f * PI, L = mix(.10f, .62f, y.x * y.x), w = mix(.012f, .034f, y.y);
+        float2 t = float2(cos(an), sin(an)), d = c - (float2(I) + .5f + (z.yz - .5f) * .7f);
+        float u = dot(d, t) / L, v = dot(d, float2(-t.y, t.x)) + .05f * u * u * (y.z - .5f);
+        float r = abs(v) / (w * max(1.f - u * u, 0.f) + 1e-4f);
+        if (r < 1.f && 1.f - r * r > o.x) o = float3(1.f - r * r, float2(-t.y, t.x) * -v / (w * w));
+    }
+    return o;
+}
+
+inline void shade(Noise N, thread Surf &s, constant GMat &m, float3 qm, float3 n, float3 a, float4 ip, uint iseed, float ft) {
+    const bool fine = ft < 1.f;
+    s.base = m.base.rgb;
+    s.rough = m.base.w;
+    s.emit = m.emit.rgb;
+    s.metal = m.emit.w;
+    s.ior = m.spec.x;
+    s.coat = m.spec.y;
+    s.coatRough = m.spec.z;
+    s.sss = m.spec.w;
+    s.sssR = m.sss.rgb;
+    s.aniso = m.sss.w;
+    s.T = float3(1, 0, 0);
+    s.g = 0;
+    float3 q = qm * 1000.f;
+    uint sd = m.tex.y + iseed;
+#ifdef FLAT
+    return;
+#endif
+    switch (m.tex.x) {
+    case TEX_OAK:
+    case TEX_BOARD: {  // planks along x, tp: board width mm, heart depth, ring width, knots
+        float W = m.tp.x;
+        float zz = q.z / W;
+        int pl = int(floor(zz));
+        float e = (fract(zz) - .5f) * W;
+        float3 lq = float3(q.x, q.y, e);
+        bool top = abs(n.y) > .55f;
+        float ac = top ? e : q.y + 5.f;
+        uint ps = pcg(sd + uint(pl + 100));
+        Wood w = woodAt(N, lq, ac, ps, m.tp.y, m.tp.z, m.tp.w, ft);
+        float3 r = h3f(pcg(ps + 5u));
+        float3 late = s.base * float3(.54f, .47f, .40f), pore = s.base * float3(.15f, .115f, .09f);
+        float3 c = mix(s.base * 1.18f, late, w.late * (.40f + .60f * w.tone));
+        c *= mix(float3(1), float3(1.05f, 1.01f, .92f), w.early * .6f);
+        c *= 1.f + .20f * w.fib;
+        c = mix(c, c * float3(.60f, .55f, .50f), w.ray * .75f);
+        c = mix(c, pore, w.pore * .84f);
+        float big = fbl(N, float3(q.x * .004f, e * .011f, float(pl) * 3.1f), 3, ft * .011f),
+              mid = fbl(N, float3(q.x * .02f, e * .05f, float(pl) + 40.f), 3, ft * .05f);
+        c *= (.80f + .42f * r.x) * (1.f + .62f * big + .34f * mid);
+        c = mix(c, lum(c) * float3(1.02f, 1.f, .97f), saturate(.12f + .28f * r.y + .35f * big));
+        float edge = W * .5f - abs(e);
+        if (m.tex.x == TEX_OAK) c *= mix(.32f, 1.f, smoothstep(.4f, 3.6f, edge + 1.1f * mid));
+        s.base = max(c, .004f);
+        s.rough = clamp(s.rough + .16f * w.pore - .05f * w.late + .10f * mid + .1f * big, .2f, .95f);
+        if (fine) {
+            float dl = .13f;
+            float3 o = top ? float3(0, 0, dl) : float3(0, dl, 0);
+            Wood v = woodAt(N, lq + o, ac + dl, ps, m.tp.y, m.tp.z, m.tp.w, ft);
+            float sl = (v.h - w.h) / dl;
+            s.g = top ? float3(0, 0, sl) : float3(0, sl, 0);
+            float4 dent = nd(N, float3(q.x * .035f, e * .06f, float(pl) + 9.f));
+            s.g += float3(dent.y * .035f, 0, dent.w * .06f) * .16f;
+        }
+        break;
+    }
+    case TEX_ASH: {  // a turned handle along x
+        float rad = max(length(q.yz), 1.f), ac = atan2(q.z, q.y) * rad;
+        Wood w = woodAt(N, q, ac, sd, m.tp.y, m.tp.z, 0.f, ft);
+        float3 late = s.base * float3(.66f, .57f, .46f);
+        float3 c = mix(s.base * 1.02f, late, w.late * (.10f + .60f * w.tone * w.tone));
+        c *= 1.f + .13f * w.fib;
+        if (ft < 1.4f) {  // long open pores, the drawing of the wood
+            float wa = ac + .7f * ns(N, float3(q.x * .02f, ac * .2f, 3.f)),
+                  st = max(
+                      dashes(float2(q.x / 34.f, wa / .62f), sd + 21u, .26f), .7f * dashes(float2(q.x / 15.f, wa / .40f), sd + 25u, .30f));
+            c *= 1.f - float3(.36f, .42f, .46f) * st;
+        }
+        c = mix(c, c * .72f, w.ray * .5f);
+        c = mix(c, s.base * float3(.25f, .175f, .12f), w.pore * .66f);
+        float big = fbl(N, float3(q.x * .011f, q.y * .03f, q.z * .03f), 3, ft * .03f);
+        c *= 1.f + .3f * big;
+        float grip = smoothstep(70.f, 230.f, q.x);
+        c *= mix(1.f, .80f, grip * (.6f + .8f * big + .3f));
+        float raw = 1.f - smoothstep(m.tp.x - 1.f, m.tp.x + 1.f, q.x + .6f * w.fib);  // the tenon inside the eye was never varnished
+        c = mix(c, float3(lum(c)) * float3(1.10f, .98f, .80f) * 1.18f, raw * .6f);
+        c *= 1.f - raw * .5f * smoothstep(.05f, .4f, fbl(N, q * float3(.06f, .12f, .12f) + 4.f, 3, ft * .12f));
+        s.base = max(c, .004f);
+        s.coat = mix(s.coat, 0.f, raw);
+        s.rough = mix(s.rough + .1f * big + .1f * w.pore, .62f, raw);
+        s.coatRough += .10f * big + .05f * w.pore;
+        if (fine) {
+            float dl = .12f;
+            float3 t = normalize(float3(0, -q.z, q.y));
+            Wood v = woodAt(N, q + t * dl, ac + dl, sd, m.tp.y, m.tp.z, 0.f, ft);
+            s.g = t * (v.h - w.h) / dl * mix(.55f, 1.f, raw);
+        }
+        break;
+    }
+    case TEX_STEEL: {  // forged head: dark scale, bright wear, dents, scratches. a: wear, crack distance /4 mm, distance from the blow /160 mm
+        float blot = fbl(N, q * .085f + 11.f, 4, ft * .085f), fineb = fbl(N, q * .55f + 5.f, 3, ft * .55f);
+        float2 pl = abs(n.z) > .6f ? q.xy : abs(n.x) > .6f ? q.zy : q.xz;
+        float scr =
+            fine ? max(hair(N, pl, .35f, .07f, 3u, .43f), max(hair(N, pl + 9.f, -.7f, .06f, 5u, .47f), hair(N, pl, 1.35f, .09f, 8u, .48f)))
+                 : .03f;
+        float3 nk = 0;
+        if (ft < .5f) {
+            nk = nicks(pl, 4.6f, 1u, .62f);
+            float3 n2 = nicks(pl + 31.f, 2.3f, 2u, .5f);
+            if (n2.x > nk.x) nk = n2;
+        }
+        float wear = saturate(a.x * 1.30f - .20f + .55f * blot + .45f * fineb), scale = smoothstep(-.30f, .36f, blot + .38f * fineb);
+        float3 dark = float3(.070f, .075f, .084f), mid = float3(.205f, .213f, .228f), bare = float3(.58f, .58f, .58f);
+        float3 c = mix(mid, dark, scale * .92f);
+        c = mix(c, bare, max(max(wear * .92f, scr * .38f), smoothstep(.0f, .5f, nk.x) * .85f));
+        float4 pit = fine ? spots(q, 1.5f, 4u, .42f, .10f, .46f) : float4(0);
+        c *= 1.f - .6f * pit.x * (1.f - wear);
+        float rust = smoothstep(.22f, .5f, fbl(N, q * .11f + 40.f, 4, ft * .11f)) * (1.f - wear);
+        c = mix(c, float3(.15f, .095f, .062f), rust * .40f);
+        s.base = c;
+        s.metal = 1.f - .35f * rust;
+        s.rough = clamp(mix(.50f, .25f, wear) + .16f * fineb + .06f * scale - .10f * scr + .2f * rust, .16f, .8f);
+        if (fine) {
+            float4 d1 = nd(N, q * .19f), d2 = nd(N, q * .47f + 7.f), d3 = nd(N, q * 2.3f + 3.f);
+            s.g = d1.yzw * .19f * .28f + d2.yzw * .47f * .085f + d3.yzw * 2.3f * .0070f + pit.yzw * -.05f * (1.f - .7f * wear);
+            s.g += (abs(n.z) > .6f ? float3(nk.yz, 0) : abs(n.x) > .6f ? float3(0, nk.z, nk.y) : float3(nk.y, 0, nk.z)) * .0035f;
+            float sa = hair(N, pl + .05f, .35f, .07f, 3u, .43f);
+            s.g += (sa - hair(N, pl, .35f, .07f, 3u, .43f)) * float3(.3f, .3f, .1f);
+        }
+        // the maker's mark, struck into the cheek before the glaze: when the head breaks, so does the name
+        if (n.z > .5f && ft < 1.6f) {
+            float2 e;
+            float k = stamp(q.xy - float2(-.7f, -4.2f), e), w = 1.f - smoothstep(.10f, .30f, k),
+                  rim = smoothstep(.22f, .32f, k) * (1.f - smoothstep(.36f, .60f, k));
+            s.base = mix(mix(s.base, float3(.50f), rim * .8f), float3(.016f, .017f, .019f), w * .88f);
+            s.metal *= 1.f - .6f * w;
+            s.rough = mix(s.rough, .6f, w);
+            s.g += float3(e, 0) * (.55f * smoothstep(.05f, .22f, k) * (1.f - smoothstep(.26f, .50f, k)));
+        }
+        // porcelain truth: cracks run through the glaze, then the edges chip white
+        float dc = a.y * 4.f, reach = ip.x - a.z * 160.f;
+        if (reach > 0.f && a.y < .999f) {
+            float jag = .5f + .5f * (fine ? ns(N, q * .9f + 2.f) : 0.f),
+                  chip = ip.y * (.10f + .62f * jag * jag * jag) + .05f * saturate(reach / 12.f);
+            float lip = 1.f - smoothstep(chip * .82f, chip * 1.05f + .01f, dc),
+                  line = (1.f - ip.y) * (1.f - smoothstep(.03f, .085f, dc)) * saturate(reach / 3.f);
+            s.base = mix(s.base, float3(.78f, .77f, .745f), lip);
+            s.metal *= 1.f - lip;
+            s.rough = mix(s.rough, .42f, lip);
+            s.g *= 1.f - lip;
+            s.base = mix(s.base, float3(.012f), line * .92f);
+            s.metal *= 1.f - line;
+            if (fine) s.g += lip * ip.y * nd(N, q * 3.1f).yzw * .22f;
+        }
+        break;
+    }
+    case TEX_EGG: {
+        if (ft > 3.f) {  // from here an egg is one colour with a blush
+            s.base *= float3(.93f, .915f, .905f) * (1.f + float3(.10f, .15f, .18f) * fbl(N, q * .055f + 3.f, 2, ft * .055f));
+            break;
+        }
+        float3 w = q + .62f * float3(ns(N, q * .9f), ns(N, q * .9f + 5.f), ns(N, q * .9f + 9.f)) +
+                   .15f * float3(ns(N, q * 4.1f), ns(N, q * 4.1f + 5.f), ns(N, q * 4.1f + 9.f));
+        float big = fb(N, q * .055f + 3.f, 3), mid = fb(N, q * .35f, 3), end = smoothstep(-24.f, 24.f, q.x);
+        float clus = saturate(.64f + 2.1f * ns(N, q * .075f + 21.f) + .48f * end), ink = .62f + .75f * ns(N, q * .31f + 50.f);
+        float4 big1 = spots(w, 5.4f, 1u, .62f * clus, .40f, 2.1f), sm = spots(w, 1.7f, 2u, .95f * clus, .14f, .74f),
+               dust = spots(q, .80f, 3u, .15f + .80f * clus, .07f, .24f), pale = spots(w, 3.1f, 6u, .25f, .12f, .5f);
+        float3 c = s.base * (1.f + float3(.09f, .13f, .16f) * big + .05f * mid);
+        c = mix(c, c * float3(1.04f, .93f, .88f), end * .55f);
+        // pigment laid down in two layers: a faint one under the last of the shell, a dark one on top
+        float deep = saturate(spots(w + 3.f, 3.4f, 8u, .55f * clus, .3f, 1.2f).x * 2.2f);
+        c = mix(c, c * float3(.80f, .72f, .70f), deep * .55f);
+        float sp = max(saturate(big1.x * 3.4f), max(saturate(sm.x * 3.f) * .92f, saturate(dust.x * 2.f) * .75f));
+        sp *= saturate(ink);
+        c = mix(c, float3(.112f, .054f, .034f) * (1.f + .5f * mid), sp * .92f);
+        c = mix(c, c * 1.22f, pale.x * .5f * (1.f - sp));
+        s.base = c;
+        s.rough += .10f * mid + .10f * sp;
+        s.sss *= 1.f - .6f * sp;
+        if (fine) {
+            float4 pore = spots(q, .62f, 9u, .70f, .08f, .19f), pr2 = spots(q, 1.35f, 12u, .55f, .16f, .42f);
+            float4 o1 = nd(N, q * 1.15f), o2 = nd(N, q * .33f), o3 = nd(N, q * 3.4f);
+            s.g = pore.yzw * -.015f + pr2.yzw * -.030f + o1.yzw * 1.15f * .0105f + o2.yzw * .33f * .022f + o3.yzw * 3.4f * .0014f +
+                  sm.yzw * .004f;
+            s.base *= 1.f - .28f * max(pore.x, pr2.x);
+        }
+        break;
+    }
+    case TEX_PORCELAIN: {  // tp.x 0: glazed inside of the shell, 1: raw break
+        float raw = m.tp.x;
+        if (!fine) {
+            s.coat *= 1.f - raw;
+            break;
+        }
+        float4 k = nd(N, q * .22f), f = nd(N, q * 1.9f), gr = nd(N, q * 7.f);
+        s.base *= 1.f + .05f * k.x + .03f * f.x;
+        s.rough = clamp(s.rough + .06f * f.x, .08f, .9f);
+        s.coat *= 1.f - raw;
+        if (fine) s.g = k.yzw * .22f * .10f + f.yzw * 1.9f * mix(.004f, .035f, raw) + gr.yzw * 7.f * mix(0.f, .006f, raw);
+        break;
+    }
+    case TEX_GLAZE: {  // matte stoneware glaze over dark clay. a: how thin it lies (above .5 the clay is bare), distance to the nearest
+                       // crack /4 mm, when that crack opened. ip.x: the time that has passed since the load arrived
+        const float big = fbl(N, q * .045f, 3, ft * .045f), mid = fbl(N, q * .23f + 7.f, 3, ft * .23f);
+        const float bare = smoothstep(.52f, .70f, a.x + .10f * mid), thin = saturate(a.x * 2.f + .30f * mid + .22f * big);
+        float3 c = mix(float3(.0105f, .0255f, .0440f), float3(.0330f, .0660f, .0900f), saturate(.45f + .9f * big + .55f * mid));
+        c = mix(c, float3(.105f, .052f, .026f), smoothstep(.34f, .98f, thin) * .85f);
+        float g = 0;
+        if (ft < 2.5f) {  // iron in the clay comes through the glaze as speckles
+            const float fade = 1.f - smoothstep(1.f, 2.5f, ft);
+            const float4 a1 = spots(q, 2.9f, sd + 1u, .50f, .13f, .62f), a2 = spots(q, 1.1f, sd + 2u, .42f, .05f, .22f),
+                         a3 = spots(q, 6.7f, sd + 3u, .30f, .10f, .34f);
+            c = mix(c, float3(.020f, .011f, .008f), saturate(a1.x * 2.2f) * .80f * fade);
+            c = mix(c, float3(.055f, .036f, .024f), saturate(a2.x * 1.8f) * .55f * fade);
+            c = mix(c, float3(.17f, .165f, .15f), saturate(a3.x * 2.f) * .50f * fade);
+            g = a1.x * fade;
+        }
+        const float3 clay = float3(.250f, .137f, .080f) * (1.f + .55f * mid + .25f * big);
+        s.base = max(mix(c, clay, bare), .003f);
+        s.rough = clamp(mix(.43f + .12f * mid + .08f * g, .84f, bare), .2f, .95f);
+        s.coat *= (1.f - bare) * (1.f - .5f * thin);
+        if (fine) {
+            const float4 o1 = nd(N, q * .30f), o2 = nd(N, q * 1.25f), o3 = nd(N, q * 5.1f);
+            s.g = o1.yzw * .30f * .055f + o2.yzw * 1.25f * mix(.0085f, .030f, bare) + o3.yzw * 5.1f * mix(.0006f, .0100f, bare);
+            const float4 pin = spots(q, 3.7f, sd + 6u, .22f, .06f, .17f);  // pinholes left by gas in the kiln
+            s.g += pin.yzw * -.05f;
+            s.base *= 1.f - .7f * pin.x;
+        }
+        if (abs(n.y) > .45f && ft < 3.f) {  // the rings that a potter's finger leaves while the wheel turns: one long spiral
+            const float r = length(q.xz) + 1e-3f, w = r / 3.4f + .40f * ns(N, float3(r * .11f, 1.f, 5.f)) - atan2(q.z, q.x) / (2.f * PI);
+            const float k = smoothstep(4.f, 14.f, r) * (1.f - smoothstep(1.f, 3.f, ft)) * (1.f - bare) * (.7f + .8f * mid);
+            s.g += float3(q.x, 0, q.z) / r * (.034f * k * sin(2.f * PI * w));
+            s.base *= 1.f + .16f * k * cos(2.f * PI * w);  // the glaze lies thicker in the grooves
+        }
+        if (ip.x > a.z && a.z < .995f) {  // a crack that has run but not yet opened
+            const float d = a.y * 4.f, w = .055f + .10f * saturate((ip.x - a.z) * 9.f);
+            const float line = 1.f - smoothstep(w * .5f, w + .5f * ft, d);
+            s.base *= 1.f - .93f * line;
+            s.coat *= 1.f - line;
+            const float pale = (1.f - smoothstep(0.f, .55f, d)) * (1.f - line);
+            s.base = mix(s.base, float3(.30f, .26f, .22f), pale * .10f);
+        }
+        break;
+    }
+    case TEX_CLAY: {  // a fresh break: glaze seen from the side, then sintered clay with grog and pores. a.x: depth below the glaze /2.5 mm
+        const float dep = a.x * 2.5f, mid = fbl(N, q * .35f + 3.f, 3, ft * .35f);
+        float3 c =
+            mix(float3(.330f, .176f, .100f), float3(.215f, .150f, .110f), smoothstep(.7f, 2.0f, dep + .5f * mid)) * (1.f + .45f * mid);
+        if (ft < 1.6f) {
+            const float4 g1 = spots(q, 1.05f, sd + 1u, .62f, .12f, .42f), g2 = spots(q, .52f, sd + 2u, .60f, .05f, .20f),
+                         po = spots(q, .85f, sd + 3u, .48f, .06f, .24f);
+            c = mix(c, float3(.52f, .37f, .25f), saturate(g1.x * 1.6f) * .62f);
+            c = mix(c, float3(.075f, .045f, .032f), saturate(g2.x * 1.6f) * .60f);
+            c *= 1.f - .72f * saturate(po.x * 1.5f);
+            if (fine) {
+                const float4 o0 = nd(N, q * .75f), o1 = nd(N, q * 2.2f), o2 = nd(N, q * 6.5f);
+                s.g = o0.yzw * .75f * .10f + o1.yzw * 2.2f * .050f + o2.yzw * 6.5f * .011f + g1.yzw * .060f - po.yzw * .10f;
+            }
+        }
+        const float skin = 1.f - smoothstep(.20f, .30f + .3f * ft, dep + .07f * mid);  // a quarter of a millimetre of glass
+        s.base = max(mix(c, float3(.014f, .024f, .034f), skin), .003f);
+        const float near =
+            1.f -
+            smoothstep(.05f, .22f,
+                ft);  // glass breaks in shells. From close by each little hollow catches the sun, farther away they blur into one sheen
+        s.rough = mix(.86f, .62f - .32f * near, skin);
+        s.coat = 0;
+        if (near * skin > .01f) s.g = mix(s.g, (nd(N, q * .55f + 11.f).yzw * .34f + nd(N, q * 1.7f + 5.f).yzw * .30f) * near, skin);
+        break;
+    }
+    case TEX_VANE: {  // keratin: white because it is full of air. a.x: along the barb
+        s.base *= 1.f - .05f * a.y;
+        break;
+    }
+    case TEX_SPLIT: {  // oak torn open: pale, and combed along the grain
+        const float f1 = ns(N, float3(q.x * .030f, q.y * 2.6f, q.z * 2.6f)),
+                    f2 = ft < .5f ? ns(N, float3(q.x * .09f, q.y * 7.5f, q.z * 7.5f)) : 0.f,
+                    big = fbl(N, float3(q.x * .008f, q.y * .09f, q.z * .09f), 3, ft * .09f);
+        float3 c = mix(float3(.46f, .305f, .170f), float3(.66f, .480f, .290f), saturate(.5f + .75f * f1 + .5f * big));
+        c = mix(c, float3(.27f, .160f, .085f), saturate(-.25f - f1 - .55f * f2) * .9f);
+        c *= mix(1.f, .60f, (1.f - smoothstep(.15f, .75f, a.x)));  // near the old surface the oil has soaked in
+        s.base = c;
+        s.rough = .82f;
+        if (fine) {
+            const float e = .11f;
+            const float fy = ns(N, float3(q.x * .030f, (q.y + e) * 2.6f, q.z * 2.6f)),
+                        fz = ns(N, float3(q.x * .030f, q.y * 2.6f, (q.z + e) * 2.6f));
+            s.g = float3(0, fy - f1, fz - f1) / e * .055f;
+        }
+        break;
+    }
+    case TEX_PAINT: {  // brushed satin paint, tp.x 0: strokes along x, 1: along y
+        float2 p = m.tp.x > .5f ? q.yx : q.xy;
+        float st = ft < 2.5f ? ns(N, float3(p.x * .009f, p.y * .35f, q.z * .1f)) + .5f * ns(N, float3(p.x * .02f, p.y * .9f, q.z * .2f))
+                             : 0.f,
+              big = fbl(N, q * .006f + 2.f, 4, ft * .006f);
+        s.base *= 1.f + .20f * big + .055f * st;
+        s.rough = clamp(s.rough + .08f * big + .05f * st, .15f, .9f);
+        if (fine) {
+            float v =
+                ns(N, float3(p.x * .009f, (p.y + .3f) * .35f, q.z * .1f)) + .5f * ns(N, float3(p.x * .02f, (p.y + .3f) * .9f, q.z * .2f));
+            float sl = (v - st) / .3f * .05f;
+            s.g = m.tp.x > .5f ? float3(sl, 0, 0) : float3(0, sl, 0);
+        }
+        break;
+    }
+    case TEX_TILE: {  // hand-made glazed tiles on a wall facing z, tp: width, height, joint, running bond
+        float2 c = q.xy / m.tp.xy;
+        int row = int(floor(c.y));
+        if (m.tp.w > .5f) c.x += .5f * float(row & 1);
+        int2 I = int2(floor(c));
+        float2 f = (fract(c) - .5f) * m.tp.xy;
+        float3 r = h3f(ih(int3(I, 5))), r2 = h3f(ih(int3(I, 9)));
+        float2 e = m.tp.xy * .5f - abs(f);
+        float wob = ft < 6.f ? .8f * ns(N, float3(q.xy * .11f, 2.f)) : 0.f, d = min(e.x, e.y) - m.tp.z * .5f + wob;
+        float joint = 1.f - smoothstep(0.f, .9f, d);
+        float4 wv = nd(N, float3(q.xy * .022f, float(I.x + I.y * 7))),
+               w2 = ft < 9.f ? nd(N, float3(q.xy * .07f, float(I.x * 3 + I.y))) : float4(0);
+        float3 c0 = s.base * (.80f + .36f * r.x) * mix(float3(1), float3(.93f, .99f, 1.04f), r2.x);
+        c0 *= 1.f + .22f * wv.x + .08f * w2.x;
+        c0 *= mix(.72f, 1.f, smoothstep(0.f, 4.f, d));
+        s.base = mix(c0, float3(.27f, .26f, .245f), joint);
+        s.coat *= 1.f - joint;
+        s.rough = mix(s.rough, .9f, joint);
+        s.g = float3((r.yz - .5f) * .05f, 0) + float3(wv.yz * .022f * 1.0f + w2.yz * .07f * .14f, 0);
+        float rim = exp(-max(d, 0.f) / 1.7f);
+        s.g.xy += (e.x < e.y ? float2(sign(f.x), 0) : float2(0, sign(f.y))) * -.55f * rim * (1.f - joint);
+        break;
+    }
+    case TEX_METAL: {  // tp.x: tarnish, tp.y: brushing around y
+        float4 b1 = ft < 14.f ? nd(N, q * .05f) : float4(0), b2 = ft < 3.5f ? nd(N, q * .21f + 4.f) : float4(0);
+        float sm = fbl(N, q * .035f + 6.f, 4, ft * .035f), f = fbl(N, q * .4f, 3, ft * .4f);
+        s.base *= 1.f - m.tp.x * saturate(.4f + 1.4f * sm);
+        s.rough = clamp(s.rough + .22f * m.tp.x * sm + .06f * f, .05f, .9f);
+        float3 t = cross(float3(0, 1, 0), n);
+        s.T = dot(t, t) > .01f ? normalize(t) : float3(1, 0, 0);
+        s.g = b1.yzw * .05f * .25f + b2.yzw * .21f * .03f * m.tp.z;
+        break;
+    }
+    case TEX_STRIPES: {  // banded kitchen pottery, tp: period, share of blue, first band, last band
+        float y = q.y + .5f * ns(N, q * .06f), f = fract(y / m.tp.x);
+        float b = smoothstep(0.f, .03f, f) * (1.f - smoothstep(m.tp.y, m.tp.y + .03f, f)) * step(m.tp.z, y) * step(y, m.tp.w);
+        s.base = mix(s.base, m.sss.rgb * (1.f + .3f * ns(N, q * .15f)), b);
+        s.sss = 0;
+        s.g = nd(N, q * .05f).yzw * .05f * .3f;
+        break;
+    }
+    case TEX_PLASTER: {
+        float b = fbl(N, q * .01f, 4, ft * .01f);
+        s.base *= 1.f + .25f * b;
+        if (ft < 9.f) s.g = nd(N, q * .06f).yzw * .06f * .5f;
+        break;
+    }
+    case TEX_LEAF: {
+        float v = fbl(N, q * .12f, 3, ft * .12f);
+        s.base *= 1.f + .7f * v;
+        s.rough += .1f * v;
+        break;
+    }
+    case TEX_ENAMEL: {
+        float v = fbl(N, q * .03f, 3, ft * .03f);
+        s.base *= 1.f + .16f * v;
+        if (ft < 16.f) s.g = nd(N, q * .035f).yzw * .035f * .5f;
+        break;
+    }
+    case TEX_FLOOR: {
+        float2 c = q.xz / 300.f;
+        int2 I = int2(floor(c));
+        float3 r = h3f(ih(int3(I, 3)));
+        s.base *= .7f + .5f * r.x;
+        s.base *= 1.f + .3f * fbl(N, q * .02f, 3, ft * .02f);
+        break;
+    }
+    default: break;
+    }
+}
+
+// ---- baking: every texel asks the procedural material once -------------------------------------
+// Map A: colour, and a multiplier for the coat (turned wood) or the light under the surface (egg). Map B: slope, and
+// roughness as squared GGX width, the quantity that may be averaged.
+inline float auxOf(thread const Surf &s, constant GMat &m) {
+    return m.tex.x == TEX_EGG ? s.sss / max(m.spec.w, 1e-3f) : m.tex.x == TEX_ASH ? s.coat / max(m.spec.y, 1e-3f) : 1.f;
+}
+kernel void bake(uint2 p [[thread_position_in_grid]], constant GPatch &P [[buffer(0)]], constant GMat *mats [[buffer(1)]],
+    const device float3 *gp [[buffer(2)]], const device float3 *gn [[buffer(3)]], texture2d<float, access::write> A [[texture(0)]],
+    texture2d<float, access::write> B [[texture(1)]], Noise N [[texture(2)]]) {
+    float2 g = (float2(p) + .5f) / float2(P.size.xy) * float2(P.size.zw - 1u);
+    uint2 i = min(uint2(g), P.size.zw - 2u);
+    float2 f = g - float2(i);
+    uint a = i.y * P.size.z + i.x, b = a + P.size.z;
+    float3 q = mix(mix(gp[a], gp[a + 1], f.x), mix(gp[b], gp[b + 1], f.x), f.y),
+           n = normalize(mix(mix(gn[a], gn[a + 1], f.x), mix(gn[b], gn[b + 1], f.x), f.y));
+    Surf s;
+    shade(N, s, mats[P.what.x], q, n, float3(0), float4(0), 0, .02f);
+    float3 c = saturate(s.base);
+    A.write(float4(select(1.055f * pow(c, 1.f / 2.4f) - .055f, c * 12.92f, c < .0031308f), saturate(auxOf(s, mats[P.what.x]))), p);
+    B.write(float4(s.g, sq(sq(s.rough))), p);
+}
+inline float3 linear3(float3 c) { return select(pow((c + .055f) / 1.055f, 2.4f), c / 12.92f, c < .04045f); }
+// Half the size. Slopes that cancel out are not lost: they come back as roughness, so a pitted board looks dull from
+// afar instead of glittering.
+kernel void shrink(uint2 p [[thread_position_in_grid]], texture2d<float, access::read> A [[texture(0)]],
+    texture2d<float, access::read> B [[texture(1)]], texture2d<float, access::write> C [[texture(2)]],
+    texture2d<float, access::write> D [[texture(3)]]) {
+    uint2 S = uint2(A.get_width(), A.get_height()) - 1u;
+    float4 c = 0, d = 0;
+    float v = 0;
+    for (uint k = 0; k < 4u; k++) {
+        uint2 q = min(p * 2u + uint2(k & 1u, k >> 1), S);
+        float4 a = A.read(q), b = B.read(q);
+        c += float4(linear3(a.rgb), a.a) * .25f;
+        d += b * .25f;
+        v += dot(b.xyz, b.xyz) * .25f;
+    }
+    d.w = min(d.w + max(v - dot(d.xyz, d.xyz), 0.f), 1.f);
+    c = saturate(c);
+    C.write(float4(select(1.055f * pow(c.rgb, 1.f / 2.4f) - .055f, c.rgb * 12.92f, c.rgb < .0031308f), c.a), p);
+    D.write(d, p);
+}
+typedef array<texture2d<float>, 8> Maps;
+// Returns false when a point has no baked map.
+inline bool baked(thread Surf &s, constant GMat &m, constant GFrame &F, Maps A, Maps B, float3 q, float3 n, float ft) {
+    uint kind = m.tex.w & 15u, slot = m.tex.w >> 4;
+    float2 uv;
+    if (kind == BAKE_PLANE) {
+        if (n.y < .55f) return false;
+        for (uint k = 0; k < 3u; k++) {
+            uint i = slot + k;
+            uv = (q.xz - F.bake[i].xy) * F.bake[i].zw;
+            if (k == 2u || (all(uv > .002f) && all(uv < .998f) && ft * F.bakeT[i / 4u][i % 4u] < 5.f)) {
+                slot = i;
+                break;
+            }
+        }
+    } else uv = float2((q.x - F.bake[slot].x) * F.bake[slot].z, atan2(q.z, q.y) * (.5f / PI) + .5f);
+    constexpr sampler tri(coord::normalized, filter::linear, mip_filter::linear, address::repeat);
+    float lod = max(0.f, log2(max(ft * F.bakeT[slot / 4u][slot % 4u], 1e-3f)));
+    float4 a = A[slot].sample(tri, uv, level(lod)), b = B[slot].sample(tri, uv, level(lod));
+    s.base = a.rgb;
+    s.rough = sqrt(sqrt(b.w));
+    s.g = b.xyz;
+    s.emit = 0;
+    s.metal = 0;
+    s.ior = m.spec.x;
+    s.coat = m.spec.y;
+    s.coatRough = m.spec.z;
+    s.sss = m.spec.w;
+    s.sssR = m.sss.rgb;
+    s.aniso = 0;
+    s.T = float3(1, 0, 0);
+    if (m.tex.x == TEX_EGG) s.sss *= a.a;
+    else if (m.tex.x == TEX_ASH) s.coat *= a.a;
+    if (s.coat > 0.f) s.coatRough = sqrt(sqrt(sq(sq(s.coatRough)) + max(0.f, b.w - 1.6f * sq(sq(m.base.w)))));
+    return true;
+}
