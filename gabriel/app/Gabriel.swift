@@ -38,6 +38,12 @@ import SwiftUI
 /// Claude ends with the window, a film that is being drawn does not.
 final class Keeper: NSObject, NSApplicationDelegate {
     @MainActor static weak var model: Model?
+    /// After an update the Dock may still have the old icon in its memory, so the app shows its own and has itself listed anew.
+    func applicationDidFinishLaunching(_ n: Notification) {
+        LSRegisterURL(Bundle.main.bundleURL as CFURL, true)
+        if let name = Bundle.main.infoDictionary?["CFBundleIconFile"] as? String, let url = Bundle.main.url(forResource: name, withExtension: "icns"),
+           let icon = NSImage(contentsOf: url) { NSApp.applicationIconImage = icon }
+    }
     func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { true }
     @MainActor func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
         guard let claude = Self.model?.claude, claude.working else { return .terminateNow }
