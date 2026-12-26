@@ -45,11 +45,15 @@ enum Repo {
         step("Looking for what is new")
         _ = try must(git("fetch", "--quiet", "origin", "main"), "The repository could not be reached.")
         let old = try must(git("rev-parse", "HEAD"), "The engine's folder cannot be read.")
+        // a film that is only here and does not build today cannot say anything about the new version
+        let theirs = Set(git("ls-tree", "--name-only", "origin/main", "films/").out.split(separator: "\n").map { String($0.dropFirst(6)) })
+        func build(_ film: String) -> Ran { run("/bin/zsh", ["./gabriel", "build"], in: Home.engine, limit: 600, more: ["GABRIEL_FILM": film]) }
+        let half = Set(films().filter { !theirs.contains($0) }.filter { step("Building \(plain($0))"); return !build($0).ok })
         _ = try must(git("merge", "--ff-only", "--quiet", "origin/main"), "The new version touches files that were changed here as well. Ask your agent to bring the two together.")
         do {
-            for film in films() {
+            for film in films() where !half.contains(film) {
                 step("Building \(plain(film))")
-                _ = try must(run("/bin/zsh", ["./gabriel", "build"], in: Home.engine, limit: 600, more: ["GABRIEL_FILM": film]), "\(plain(film)) does not build.")
+                _ = try must(build(film), "\(plain(film)) does not build.")
             }
             step("Building the app")
             _ = try must(run("/bin/zsh", ["./gabriel", "app", "--build"], in: Home.engine, limit: 600), "The app does not build.")

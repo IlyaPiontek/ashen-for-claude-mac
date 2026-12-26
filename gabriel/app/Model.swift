@@ -20,7 +20,8 @@ import SwiftUI
     @Published var ask: Question?                 // before a final film
     @Published var typing = false
     @Published var elsewhere = UserDefaults.standard.bool(forKey: "elsewhere") { didSet { UserDefaults.standard.set(elsewhere, forKey: "elsewhere") } }
-    let claude = Claude()
+    let claude = Claude(), tray = Tray(), newTray = Tray()
+    @Published var naming = false                 // the window for a new film is open
     struct Question: Equatable { var film: String, frames: Int, how: String }
     private var maker: Process?
     private var timers: [Timer] = [], turn = 0, scanning = false
@@ -35,7 +36,9 @@ import SwiftUI
 
     func start() {
         guard timers.isEmpty else { return }
+        try? FileManager.default.removeItem(atPath: Given.waiting)      // left there by a window that was closed
         films = Repo.films()
+        Titles.read(films)
         if !films.contains(film), let f = Reader.shots().first?.film, films.contains(f) { film = f }
         if !films.contains(film) { film = films.contains("stubborn-egg") ? "stubborn-egg" : films.first ?? "" }
         tick()
@@ -50,11 +53,16 @@ import SwiftUI
         turn += 1
         let all = turn % 4 == 1, had = liveTime
         DispatchQueue.global(qos: .userInitiated).async {
-            let now = Reader.running(), waiting = Notes.waiting, shots = all ? Reader.shots() : nil
+            let now = Reader.running(), waiting = Notes.waiting, shots = all ? Reader.shots() : nil, films = all ? Repo.films() : nil
+            if let films { Titles.read(films) }
             var fresh: NSImage?
             if let l = now.first(where: \.picture), l.time != had, let data = FileManager.default.contents(atPath: "\(Home.live)/\(l.pid).jpg") { fresh = NSImage(data: data) }
             DispatchQueue.main.async {
                 self.scanning = false
+                if let films, films != self.films {
+                    self.films = films
+                    if !films.contains(self.film) { self.film = films.first ?? "" }
+                }
                 // somebody draws another film while nobody holds on to a picture: go along
                 if self.chosen == nil {
                     if let d = now.first(where: \.picture), d.pid != self.drawn?.pid { self.film = d.film }
@@ -89,6 +97,38 @@ import SwiftUI
     func follow() {
         choose(nil)
         if let d = drawn { film = d.film }
+    }
+
+    /// A new film, its first picture, and then the idea goes to Claude.
+    func create(_ title: String, _ folder: String, _ idea: String, _ tray: Tray) {
+        guard rests == nil else { return }
+        busy = "Making \(title)"
+        let tray = tray.emptied()                 // the window closes now and clears its own
+        DispatchQueue.global(qos: .userInitiated).async {
+            let why = Fresh.make(folder, title), films = Repo.films()
+            Titles.read(films)
+            DispatchQueue.main.async {
+                if let why { self.busy = nil; self.trouble = why; return }
+                self.films = films
+                self.pick(folder)
+                self.busy = "Drawing the first picture"
+                var files: (names: [String], about: String)?
+                do { files = try tray.hand(to: folder) } catch { self.trouble = error.localizedDescription }
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let drawn = Fresh.picture(folder)
+                    DispatchQueue.main.async {
+                        self.busy = nil
+                        self.look(online: false)
+                        if !drawn { self.trouble = "The film is there, but its first picture could not be drawn." }
+                        guard !idea.isEmpty || files != nil else { return }
+                        let about = [Fresh.order(title), files?.about].compactMap { $0 }.joined(separator: "\n\n")
+                        if self.elsewhere {
+                            do { _ = try Notes.leave(idea, about); self.said = "The other agent gets your idea with its next Gabriel command." } catch { self.trouble = error.localizedDescription }
+                        } else { self.claude.begin(idea, about: about, film: folder, files: files?.names ?? []) }
+                    }
+                }
+            }
+        }
     }
 
     // Whole films
@@ -169,16 +209,19 @@ import SwiftUI
 
     func send() {
         let text = words.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        guard busy == nil, !tray.busy, !text.isEmpty || !tray.good.isEmpty else { return }
+        let files: (names: [String], about: String)?
+        do { files = try tray.hand(to: film) } catch { trouble = error.localizedDescription; return }
         if !elsewhere {
-            let about = shown.map { s in spot.map { Notes.about(s, $0) } ?? Notes.looking(s) }
+            let about = [shown.map { s in spot.map { Notes.about(s, $0) } ?? Notes.looking(s) }, files?.about].compactMap { $0 }.joined(separator: "\n\n")
             if claude.working {
-                do { claude.also(text, note: try Notes.leave(text, about ?? "")) } catch { trouble = error.localizedDescription; return }
-            } else { claude.order(text, about: about, film: film) }
+                do { claude.also(text, note: try Notes.leave(text, about), files: files?.names ?? []) } catch { trouble = error.localizedDescription; return }
+            } else { claude.order(text, about: about, film: film, files: files?.names ?? []) }
             words = ""; self.spot = nil; said = nil
             return
         }
         do {
+            let text = [text, files?.about].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")
             var all = text
             if let shot = chosen, let spot { all = try Notes.say(text, shot, spot) } else { _ = try Notes.leave(text, shown.map(Notes.looking) ?? "") }
             NSPasteboard.general.clearContents()

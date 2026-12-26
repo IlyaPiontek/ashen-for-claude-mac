@@ -2,7 +2,8 @@ import AppKit
 import SwiftUI
 
 /// GABRIEL · the window. Without one, for a terminal and for tests: `Gabriel repo look|update|publish WORDS`, and
-/// `Gabriel say X Y WORDS` for a spot in the newest picture, X and Y from 0 to 1.
+/// `Gabriel say X Y WORDS` for a spot in the newest picture, X and Y from 0 to 1. `Gabriel give FILM FILES` and `Gabriel folder TITLE` show
+/// what becomes of files and names.
 @main enum Start {
     static func main() {
         let words = Array(CommandLine.arguments.dropFirst())
@@ -13,6 +14,14 @@ import SwiftUI
             do { print(try Notes.say(words.dropFirst(3).joined(separator: " "), shot, spot)) } catch { print("NO: "+error.localizedDescription); exit(1) }
             return
         }
+        if words.first == "give", words.count > 2 {           // Gabriel give FILM FILES: what Claude would be told of them
+            for f in words.dropFirst(2) {
+                let url = URL(fileURLWithPath: f)
+                do { let t = try Given.take(url); print("\(try Given.settle(t.folder, url.lastPathComponent, words[1])) holds \(t.about)") } catch { print("NO: \(url.lastPathComponent): \(error.localizedDescription)") }
+            }
+            return
+        }
+        if words.first == "folder" { return print(Fresh.folder(words.dropFirst().joined(separator: " "))) }
         guard words.first == "repo" else { return Window_.main() }
         do {
             switch words.dropFirst().first {
@@ -51,7 +60,15 @@ struct Window_: App {
             .defaultSize(width: 1400, height: 820)
             .commands {
                 CommandGroup(after: .appInfo) { Button("Look for Updates") { model.look(online: true) } }
-                CommandGroup(replacing: .newItem) { Button("Show Engine Folder") { NSWorkspace.shared.open(URL(fileURLWithPath: Home.engine)) } }
+                CommandGroup(replacing: .newItem) {
+                    Button("New Film…") { model.naming = true }.keyboardShortcut("n").disabled(model.rests != nil && !model.film.isEmpty)
+                    Button("Add Files…") { model.tray.choose() }.keyboardShortcut("o")
+                    Button("Show Files Given to Claude") {
+                        try? FileManager.default.createDirectory(atPath: Given.home, withIntermediateDirectories: true)
+                        NSWorkspace.shared.open(URL(fileURLWithPath: Given.home))
+                    }
+                    Button("Show Engine Folder") { NSWorkspace.shared.open(URL(fileURLWithPath: Home.engine)) }
+                }
             }
     }
 }

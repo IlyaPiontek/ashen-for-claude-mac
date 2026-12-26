@@ -36,6 +36,13 @@ A window for your Mac, built on your Mac in a few seconds. It shows every pictur
 *egg (eggshell)*. Claude changes the film, draws it and answers beside the picture. You can add something while it works, or stop it.
 An agent that you run elsewhere can have your words instead: it reads them with its next command.
 
+**Begin a film of your own.** *New Film* asks for a name and an idea. A few seconds later you see a starter scene, an egg on the
+kitchen table, and Claude builds your idea from it. Without the app: `./gabriel new my-film "My Film"`.
+
+**Give it something to go by.** Drop pictures, texts, PDFs, Word files, zip files or folders on the window, or use the paper clip.
+Claude looks at them for shapes, colours, moods or a script. They cannot be put into the film itself, because the engine draws everything
+from code. The copies stay in `given/` on your Mac, which is never published; what Claude looks at goes to Anthropic.
+
 **Buttons for the rest.** Preview, Final Film, Stop and Export. Drawing goes on when you close the window, and a film that was
 stopped continues where it was. If the scene has changed since, the app asks before it throws finished frames away.
 

@@ -43,7 +43,11 @@ struct Words_: View {
     }
     var body: some View {
         switch line.who {
-        case .person: Text(line.text).padding(8).background(.quaternary, in: .rect(cornerRadius: 8)).frame(maxWidth: .infinity, alignment: .trailing).textSelection(.enabled)
+        case .person:
+            VStack(alignment: .leading, spacing: 4) {
+                if !line.text.isEmpty { Text(line.text) }
+                ForEach(line.files ?? [], id: \.self) { Label($0, systemImage: "paperclip").font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle) }
+            }.padding(8).background(.quaternary, in: .rect(cornerRadius: 8)).frame(maxWidth: .infinity, alignment: .trailing).textSelection(.enabled)
         case .claude: Text(text).textSelection(.enabled)
         case .trouble: Label(line.text, systemImage: "exclamationmark.triangle").foregroundStyle(.orange).textSelection(.enabled)
         }
