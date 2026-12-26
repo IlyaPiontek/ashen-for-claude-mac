@@ -79,6 +79,7 @@ Every entry cost time once. The left column is what the picture or the log looke
 | A change to the source changes nothing | The build had failed, and the old program ran | The build stops loudly, and what is kept on disk carries the name of the sources it was made from |
 | A film is judged against another one | Both called their reference exposures the same | References carry the name of the film |
 | A feature that is switched off still costs time | A function constant is filled in after the compiler has arranged the code. The kernel for dust stayed 0.8 % longer, too little to be sure of on a warm chip | `#ifdef`. For proof compare the programs themselves: `MTLBinaryArchive` writes them to a file |
+| One film alone is quick, seven at once stand still. Ten small pictures take eight minutes | Every program wrote down the time of the chip that all of them had used together, so seven programs paid for it seven times. Beside a program without a limit the share also fell to a fifth | One clock for all of them: whoever comes first writes the time down. The share never falls below six tenths of the limit. Try more than two at once, and beside a stranger |
 | A fix does not fix | The cause was a good story, not a measurement | First a probe that counts the fault, then the cure, then the same probe again |
 
 ## Sound
