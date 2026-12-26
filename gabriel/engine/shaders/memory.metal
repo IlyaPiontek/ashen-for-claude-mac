@@ -35,10 +35,11 @@ inline uint claim(device atomic_uint *m, uint2 at, uint slots) {
 }
 inline void tell(device atomic_uint *m, uint s, float3 l) {
     atomic_fetch_add_explicit(&m[s * 8u + 1u], 1u, memory_order_relaxed);
-    const uint3 v = uint3(clamp(l, 0.f, 1e3f) * 65536.f);
+    const int3 v = int3(clamp(l, -1e3f, 1e3f) * 65536.f);  // a path that takes back what a pane keeps may end below zero
     for (uint c = 0; c < 3u; c++) {
-        const uint o = atomic_fetch_add_explicit(&m[s * 8u + 2u + c * 2u], v[c], memory_order_relaxed);
-        if (o + v[c] < o) atomic_fetch_add_explicit(&m[s * 8u + 3u + c * 2u], 1u, memory_order_relaxed);
+        const uint o = atomic_fetch_add_explicit(&m[s * 8u + 2u + c * 2u], uint(v[c]), memory_order_relaxed);
+        const uint up = uint(o + uint(v[c]) < o) - uint(v[c] < 0);
+        if (up) atomic_fetch_add_explicit(&m[s * 8u + 3u + c * 2u], up, memory_order_relaxed);
     }
 }
 // Afterwards it is two: its name, and its light with nine bits per colour and a common exponent.

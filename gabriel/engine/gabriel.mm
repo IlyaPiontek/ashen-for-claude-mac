@@ -711,7 +711,7 @@ void Renderer::learn(Film &film, Scene &s, const Settings &o) {
             if (in[1] < 32) continue;
             known++;
             double c[3], m = 1e-9;
-            for (int k = 0; k < 3; k++) m = std::max(m, c[k] = (in[2 + k * 2] + 4294967296. * in[3 + k * 2]) / 65536 / in[1]);
+            for (int k = 0; k < 3; k++) m = std::max(m, c[k] = (in[2 + k * 2] + 4294967296. * int32_t(in[3 + k * 2])) / 65536 / in[1]);
             int e = std::clamp(int(std::floor(std::log2(m))) + 1, -15, 15);  // nine bits per colour, one exponent for all three
             if (std::lround(m * std::exp2(9 - e)) > 511) e++;
             uint32_t v = uint32_t(e + 15) << 27;

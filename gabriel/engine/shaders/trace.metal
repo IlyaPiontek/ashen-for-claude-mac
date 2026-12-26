@@ -520,6 +520,8 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
         float4 V = float4(0, 0, 0, 1);        // powder in front of the first thing: what it adds, what it lets through
         float w[LIGHTS], tot = 0, asked = 1;  // what each light was expected to bring at the last surface, and how many were asked
         float pdf = -1.f, rmin = 0;
+        float gone = 0;                       // the way through panes since the last surface
+        half3 dim = 1;                        // and what they left of the light. In whole floats this took 4 % more time, so it takes 1
         float far = 0, axis = dot(rd, F.fwd.xyz);         // path length to the first thing that is not glass
         float wid = 0, spr = 2.f * F.right.w / float(W);  // how wide the ray has become, how fast it spreads
         bool first = true;
@@ -597,10 +599,12 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
                 float3 q = ro + rd * t - l.o.xyz;
                 float2 uv = float2(dot(q, l.u.xyz) / dot(l.u.xyz, l.u.xyz), dot(q, l.v.xyz) / dot(l.v.xyz, l.v.xyz));
                 if (any(abs(uv) > 1.f)) continue;
-                float mw = 1.f;
+                float3 mw = 1.f;
                 if (pdf > 0.f) {
-                    float pl = tot > 0.f ? asked * w[i] / tot * t * t / (c * l.n.w) : 0.f;
-                    mw = pdf * pdf / (pdf * pdf + pl * pl);
+                    // Whoever asked this light looked straight through all panes, as if they were not there. So a path that comes through
+                    // them also takes back what they keep: then its weight is below zero.
+                    float pl = tot > 0.f ? asked * w[i] / tot * sq(t + gone) / (c * l.n.w) : 0.f;
+                    mw = 1.f - pl * pl / (pdf * pdf + pl * pl) / max(float3(dim), 6e-8f);
                 }
                 float3 e = T * rectRad(l, uv) * mw;
                 if (b == 0 && l.e.w > 1.f) e *= outside(l, uv);
@@ -613,7 +617,7 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
                     aN += l.n.xyz;
                     aZ += (far + t) * axis;
                 }
-                float m = max3(e.r, e.g, e.b);
+                float m = max3(abs(e.r), abs(e.g), abs(e.b));
                 L += b > 1 && m > F.clampv.x ? e * F.clampv.x / m : e;
                 tm = -1.f;
                 break;
@@ -690,11 +694,14 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
                     if (b == 0) first = false;  // what a pixel shows is what lies behind the glass, not the faint image on it
                     rd = reflect(rd, hh);
                     ro = P.p + ng * 2e-5f;
-                } else {
-                    T *= S.base * ((1.f - f) / (1.f - pr));
+                    pdf = -1.f;  // nobody could ask for a light in this mirror, so it counts in full
+                } else {  // straight on: whatever light comes now has been asked already, only not what this pane does to it
+                    const float3 left = max(S.base, .03f) * (1.f - f);  // never quite black, or nothing could be taken back
+                    T *= left / (1.f - pr);
+                    dim *= half3(left);
+                    gone += h.distance;
                     ro = P.p - ng * 2e-5f;
                 }
-                pdf = -1.f;
                 continue;
             }
             if (GLASSY && (m.tex.z & 16u)) {  // solid glass: mirrored, or bent on its way in or out
@@ -835,6 +842,8 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
             if (dot(rd, ng) <= 0.f) break;
             ro = p;
             pdf = f.w;
+            gone = 0;
+            dim = 1;
             float al = ul.w < B.pc ? S.coatRough : ul.w < B.pc + B.ps ? S.rough : 1.f;
             spr = max(spr, al > .5f ? .5f : al * al * .6f);
             rmin = max(rmin, al > .5f ? F.clampv.y : al * .5f);

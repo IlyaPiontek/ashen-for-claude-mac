@@ -103,12 +103,47 @@ drawing, use as macOS reports it for the whole Mac:
   47.8, against 43.3 for the finished egg film. So this is a trade and not a free gain: the starter had been cleaner than the others.
 - Many tiny breaks do not work: half of the time in pieces of 10 ms is reported as 83 %. Hence bursts of about 0.7 s.
 
+## Thin glass
+
+Behind a pane the light of a window was counted twice. The test is a plain floor, a window above it and a pane in between, 512 to
+2,048 samples a pixel. The truth is found by chance alone: paths that never ask the window and only sometimes meet it. With three panes
+they were given 30 bounces instead of nine, or they would end too early.
+
+| Light on the floor, 100 % is without a pane | Before | Now | By chance |
+|---|---|---|---|
+| One clear pane | 195.1 % | 93.7 % | 93.7 % |
+| Three clear panes | 184.7 % | 82.3 % | 82.2 % |
+| A tinted pane, in the colours it holds back | 157.6 % | 56.2 % | 56.2 % |
+| A very large window | 187.5 % | 94.0 % | 94.1 % |
+
+![Above: before. Below: now. The pane covers the right half](thin-glass/pane.jpg)
+
+Whoever asks a window still looks straight through all panes, as if they were not there. The path that really goes through takes back what
+they keep. So the mean is right without a single extra ray, and only the few percent that a pane keeps are left to chance.
+
+In the films the glass stands in the background. Only what is seen through it was too bright, about 1.7 times in the bottles
+behind the burst (frame 58 of the egg). Its frame 196 and [the four test frames of the feather](thin-glass/feather.jpg) stay the
+same. Lamps and the sun still pass thin glass undimmed: no path can meet them, so there is nobody to take anything back.
+
+![The egg film, frame 58, at 100 %. Above: before. Below: now](thin-glass/bottles.jpg)
+
+| 64 and 40 samples, six neighbours on either side | Before | Now |
+|---|---|---|
+| Egg, against the long exposure of the same version | 45.23 dB | 45.45 dB |
+| Egg, both against the right light | 40.18 dB | 45.45 dB |
+| Feather, both against the right light | 42.81 dB | 42.81 dB |
+
+The price: between nothing and 2 % more time. The Mac was in use, so it cannot be told more closely (`bench --versus` in rounds, while
+nobody else was drawing: the middle round says 0.6 % for the egg and 1.6 % for the feather).
+
 ## What did not
 
 | Idea | Result |
 |---|---|
 | Other shapes of thread groups | no difference |
 | Smooth a solid ball by what lies behind it, like thin glass | 39.9 dB instead of 43.4. The picture in a ball moves unlike the things in it |
+| Ask every pane on the way of a shadow ray how much it keeps | right, but 11 to 24 % slower, even where there is no glass: the longer program alone costs 10 % |
+| Let thin glass stop the shadow rays, and leave the window behind it to chance | right and free, but 20 dB more noise behind a pane |
 | Fast-trace acceleration structures | next to nothing on this scene |
 | Giving up dim paths earlier | saves less time than it costs in noise |
 | Cheaper choice of lights deeper in the path | same |
