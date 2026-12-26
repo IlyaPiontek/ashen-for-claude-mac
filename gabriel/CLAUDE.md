@@ -62,8 +62,10 @@ Inspection camera, close enough to see a scratch: `still 210 --eye .05,.03,.06 -
 | `engine/sheet.h`, `sheet.mm` | Draws the stats sheets and labels |
 | `engine/live.h`, `live.mm` | What the app reads: `out/.live`. Also `pick` and `notes` |
 | `app/` | The Mac app in Swift. `Library.swift` reads `out/`, `Repo.swift` updates and publishes, `Claude.swift` starts Claude Code for an order, `Film.swift` the buttons for whole films, `Room.swift` is the window and `Talk.swift` the conversation in it. `build.sh` makes it here |
+| `app/icon/` | The logo as the app uses it. `make.sh` draws it again from `films/logo/logo.cpp`, in a minute |
 | `tools/film.sh` | `./gabriel film`: the whole way to a film, and which version of the scene its frames show |
 | `films/kitchen/` | What all scenes share: table, kitchen, window, room, egg |
+| `films/logo/` | The logo: one picture, not a film. It has no `film.cpp`, so the app does not list it |
 | `films/stubborn-egg/` | Scene 1: `take.cpp` consequences, `hammer.cpp`, `swing.cpp` hand and clock, `film.cpp` camera and light |
 | `films/heavy-feather/` | Scene 4: `take.cpp` the chain of events, `flight.cpp` the way down, `crockery.cpp`, `oak.cpp`, `feather.cpp`, `barbs.cpp`, `calm.cpp` what shivers faster than a film can show, `smoke.cpp` dust, `film.cpp` camera and light |
 

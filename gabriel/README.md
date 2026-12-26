@@ -1,3 +1,5 @@
+<img src="app/icon/icon.png" width="160" alt="The logo: an egg with wings and a halo">
+
 # GABRIEL
 
 **Ashen for Claude.** A film engine for Macs with Apple silicon, written by Claude, directed by Ilya Piontek.
