@@ -20,9 +20,10 @@ namespace gab {
 class Pace {
     static constexpr double BREAK = .3;    // seconds. What was used too much adds up to this, then comes a break
     static constexpr double CREDIT = .15;  // a break that came by itself counts for this many seconds of the next one
-    std::atomic<double> own{0}, *book = &own;  // until when the time used so far is paid for, on the clock of this Mac
+    std::atomic<double> own[2] = {0, 0}, *book = own;  // on the clock of this Mac: until when the time used so far is paid for,
+                                                       // and until when the chip's work is written down
     std::deque<std::pair<id<MTLCommandBuffer>, double>> sent;  // with the time that was guessed for it
-    double guess = .01, until = 0;
+    double guess = .01;
     std::atomic<double> share{1};  // ours at the moment
     dispatch_source_t watch = nil;
     double seen = 0;
@@ -50,7 +51,8 @@ class Pace {
             if (b < 0) return;
             seen += b * .01;
             if (++looks < 60) return;
-            share = std::clamp(share + .5 * (limit - seen / looks), .3 * limit, limit);
+            // Somebody who takes the whole chip cannot be made up for. Then we give way a little, but a film must go on.
+            share = std::clamp(share + .5 * (limit - seen / looks), .6 * limit, limit);
             seen = looks = 0;
         }
     }
@@ -58,8 +60,13 @@ class Pace {
         for (; sent.size() > left; sent.pop_front()) {
             auto &[cb, thought] = sent.front();
             [cb waitUntilCompleted];
-            const double took = std::max(0., cb.GPUEndTime - std::max(until, cb.GPUStartTime));  // they may overlap
-            until = std::max(until, cb.GPUEndTime);
+            // They may overlap, with ours and with those of another Gabriel program. Two at once are one busy chip, so whoever comes
+            // first writes the time down, and the other one only what goes beyond it.
+            const double from = cb.GPUStartTime, to = cb.GPUEndTime;
+            double done = book[1];
+            if (done > to + 60) book[1] = done = 0;  // written before the Mac was started again
+            while (done < to && !book[1].compare_exchange_weak(done, to)) {}
+            const double took = std::max(0., to - std::max(done, from));
             shift((took - thought) / share);
             guess = std::clamp(took, .0005, .05);
         }
