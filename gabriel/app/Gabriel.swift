@@ -26,11 +26,29 @@ import SwiftUI
     }
 }
 
+/// Claude ends with the window, a film that is being drawn does not.
+final class Keeper: NSObject, NSApplicationDelegate {
+    @MainActor static weak var model: Model?
+    func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { true }
+    @MainActor func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
+        guard let claude = Self.model?.claude, claude.working else { return .terminateNow }
+        let a = NSAlert()
+        a.messageText = "Claude is still at work"
+        a.informativeText = "What it has changed so far stays. The rest is not done."
+        a.addButton(withTitle: "Keep Working")
+        a.addButton(withTitle: "Quit")
+        if a.runModal() == .alertFirstButtonReturn { return .terminateCancel }
+        claude.stop()
+        return .terminateNow
+    }
+}
+
 struct Window_: App {
+    @NSApplicationDelegateAdaptor private var keeper: Keeper
     @StateObject private var model = Model()
     var body: some Scene {
-        Window("Gabriel", id: "main") { Room().environmentObject(model).frame(minWidth: 820, minHeight: 520).preferredColorScheme(.dark) }
-            .defaultSize(width: 1240, height: 780)
+        Window("Gabriel", id: "main") { Room().environmentObject(model).frame(minWidth: 960, minHeight: 560).preferredColorScheme(.dark).onAppear { Keeper.model = model } }
+            .defaultSize(width: 1400, height: 820)
             .commands {
                 CommandGroup(after: .appInfo) { Button("Look for Updates") { model.look(online: true) } }
                 CommandGroup(replacing: .newItem) { Button("Show Engine Folder") { NSWorkspace.shared.open(URL(fileURLWithPath: Home.engine)) } }

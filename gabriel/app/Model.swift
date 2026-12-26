@@ -14,15 +14,30 @@ import SwiftUI
     @Published var repo = Repo.State()
     @Published var busy: String?                  // a step of an update or of publishing
     @Published var trouble: String?
+    @Published var film = UserDefaults.standard.string(forKey: "film") ?? "" { didSet { UserDefaults.standard.set(film, forKey: "film") } }   // the one the buttons work on
+    @Published var films: [String] = []
+    @Published var making: Maker.Kind?            // started here with a button
+    @Published var ask: Question?                 // before a final film
+    @Published var typing = false
+    @Published var elsewhere = UserDefaults.standard.bool(forKey: "elsewhere") { didSet { UserDefaults.standard.set(elsewhere, forKey: "elsewhere") } }
+    let claude = Claude()
+    struct Question: Equatable { var film: String, frames: Int, how: String }
+    private var maker: Process?
     private var timers: [Timer] = [], turn = 0, scanning = false
     private var liveTime = 0.0
 
-    var live: Running? { running.first { $0.picture } }
+    /// What is being drawn, and the same when it is of the film in the menu. Menu and picture always show one film,
+    /// because Claude is told of the picture and its commands work on the film in the menu.
+    var drawn: Running? { running.first { $0.picture } }
+    var live: Running? { drawn.flatMap { $0.film == film ? $0 : nil } }
     /// The picture in the middle. A live one only while nobody chose another.
-    var shown: Shot? { chosen ?? (live == nil ? shots.first : nil) }
+    var shown: Shot? { chosen ?? (live == nil ? shots.first { $0.film == film } : nil) }
 
     func start() {
         guard timers.isEmpty else { return }
+        films = Repo.films()
+        if !films.contains(film), let f = Reader.shots().first?.film, films.contains(f) { film = f }
+        if !films.contains(film) { film = films.contains("stubborn-egg") ? "stubborn-egg" : films.first ?? "" }
         tick()
         look(online: true)
         timers = [Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in Task { @MainActor in self?.tick() } },
@@ -40,6 +55,11 @@ import SwiftUI
             if let l = now.first(where: \.picture), l.time != had, let data = FileManager.default.contents(atPath: "\(Home.live)/\(l.pid).jpg") { fresh = NSImage(data: data) }
             DispatchQueue.main.async {
                 self.scanning = false
+                // somebody draws another film while nobody holds on to a picture: go along
+                if self.chosen == nil {
+                    if let d = now.first(where: \.picture), d.pid != self.drawn?.pid { self.film = d.film }
+                    else if let a = shots?.first, let b = self.shots.first, a.path != b.path, a.date > b.date, self.films.contains(a.film) { self.film = a.film }
+                }
                 if now != self.running { self.running = now }
                 if waiting != self.waiting { self.waiting = waiting }
                 if let shots, shots != self.shots {
@@ -47,7 +67,7 @@ import SwiftUI
                     if let c = self.chosen, !shots.contains(where: { $0.path == c.path }) { self.choose(nil) }
                 }
                 if let fresh { self.livePicture = fresh; self.liveTime = now.first(where: \.picture)?.time ?? 0 }
-                if self.live == nil, self.livePicture != nil { self.livePicture = nil; self.liveTime = 0 }
+                if self.drawn == nil, self.livePicture != nil { self.livePicture = nil; self.liveTime = 0 }
             }
         }
     }
@@ -57,12 +77,81 @@ import SwiftUI
         chosen = shot
         spot = nil
         said = nil
+        if let f = shot?.film, films.contains(f) { film = f }
+    }
+
+    /// From the menu: show the newest of that film.
+    func pick(_ name: String) {
+        guard name != film else { return }
+        choose(nil); spot = nil
+        film = name
+    }
+    func follow() {
+        choose(nil)
+        if let d = drawn { film = d.film }
+    }
+
+    // Whole films
+
+    var drawing: Bool { making != nil || !running.isEmpty }
+    /// Why the buttons rest, or nil.
+    var rests: String? {
+        busy != nil ? "Wait until this is done" : drawing ? "Gabriel is drawing" : claude.working ? "Claude is changing something. Wait, or stop it" : film.isEmpty ? "There is no film" : nil
+    }
+    func askFinal() {
+        let film = film
+        DispatchQueue.global(qos: .userInitiated).async {
+            let s = Maker.state(film, .final)
+            DispatchQueue.main.async { self.ask = Question(film: film, frames: s.frames, how: s.how) }
+        }
+    }
+    func make(_ kind: Maker.Kind, _ how: String? = nil) {
+        ask = nil
+        guard rests == nil else { return }
+        choose(nil)                               // follow it
+        let film = film
+        do {
+            making = kind
+            maker = try Maker.start(film, kind, how) { why in
+                self.making = nil; self.maker = nil
+                if let why { self.trouble = why.isEmpty ? "The film could not be drawn." : why }
+            }
+        } catch { making = nil; trouble = error.localizedDescription }
+    }
+    /// Finished frames stay, so it can go on later.
+    func stopDrawing() {
+        maker?.terminate()
+        for r in running { kill(r.pid, SIGTERM) }
+    }
+    func export() {
+        guard let s = shown else { return }
+        let panel = NSSavePanel(), end = s.url.pathExtension
+        panel.nameFieldStringValue = "\(plain(s.film)) \(s.title).\(end)"
+        panel.canCreateDirectories = true
+        panel.begin { answer in
+            guard answer == .OK, let to = panel.url else { return }
+            DispatchQueue.global(qos: .userInitiated).async {
+                let r = Result { try Self.copy(s.url, to) }
+                DispatchQueue.main.async {
+                    switch r {
+                    case .success: self.said = "Saved as \(to.lastPathComponent)."
+                    case .failure(let e): self.trouble = e.localizedDescription
+                    }
+                }
+            }
+        }
+    }
+    nonisolated static func copy(_ from: URL, _ to: URL) throws {
+        let part = to.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).\(to.pathExtension)")
+        defer { try? FileManager.default.removeItem(at: part) }
+        try FileManager.default.copyItem(at: from, to: part)
+        if rename(part.path, to.path) != 0 { throw CocoaError(.fileWriteUnknown) }
     }
 
     /// Somebody clicked. A picture that is only passing by is held on to first.
     func point(_ x: Double, _ y: Double, frame: Double? = nil) {
         if chosen == nil {
-            if let l = live { guard let s = Notes.freeze(l) else { return }; shots.insert(s, at: 0); chosen = s } else { chosen = shots.first }
+            if let l = live { guard let s = Notes.freeze(l) else { return }; shots.insert(s, at: 0); chosen = s } else { chosen = shown }
         }
         guard let shot = chosen, shot.kind != .sheet else { return }
         said = nil
@@ -80,14 +169,23 @@ import SwiftUI
 
     func send() {
         let text = words.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, let shot = chosen, let spot else { return }
+        guard !text.isEmpty else { return }
+        if !elsewhere {
+            let about = shown.map { s in spot.map { Notes.about(s, $0) } ?? Notes.looking(s) }
+            if claude.working {
+                do { claude.also(text, note: try Notes.leave(text, about ?? "")) } catch { trouble = error.localizedDescription; return }
+            } else { claude.order(text, about: about, film: film) }
+            words = ""; self.spot = nil; said = nil
+            return
+        }
         do {
-            let all = try Notes.say(text, shot, spot)
+            var all = text
+            if let shot = chosen, let spot { all = try Notes.say(text, shot, spot) } else { _ = try Notes.leave(text, shown.map(Notes.looking) ?? "") }
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(all, forType: .string)
             words = ""
             self.spot = nil
-            said = "Your agent gets this with its next Gabriel command. It is copied too, in case you want to paste it into the chat."
+            said = "The other agent gets this with its next Gabriel command. It is copied too, in case you want to paste it into the chat."
         } catch { trouble = error.localizedDescription }
     }
 

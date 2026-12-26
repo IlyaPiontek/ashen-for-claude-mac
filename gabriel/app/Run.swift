@@ -3,6 +3,14 @@ import Foundation
 /// Runs a program and waits for it. Never on the main thread.
 struct Ran { var code: Int32, out: String, err: String; var ok: Bool { code == 0 } }
 
+/// An app opened in Finder knows few places to look for programs.
+func surroundings(_ more: [String: String]) -> [String: String] {
+    var env = ProcessInfo.processInfo.environment
+    env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    return env.merging(more) { $1 }
+}
+
 func run(_ tool: String, _ words: [String], in folder: String, limit: Double = 60, more: [String: String] = [:]) -> Ran {
     let p = Process(), out = Pipe(), err = Pipe()
     p.executableURL = URL(fileURLWithPath: tool)
@@ -11,10 +19,7 @@ func run(_ tool: String, _ words: [String], in folder: String, limit: Double = 6
     p.standardInput = FileHandle.nullDevice
     p.standardOutput = out
     p.standardError = err
-    var env = ProcessInfo.processInfo.environment
-    env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-    env["GIT_TERMINAL_PROMPT"] = "0"
-    p.environment = env.merging(more) { $1 }
+    p.environment = surroundings(more)
     do { try p.run() } catch { return Ran(code: -1, out: "", err: error.localizedDescription) }
     // both pipes at once, or a talkative program waits for a reader forever
     var said = Data()
