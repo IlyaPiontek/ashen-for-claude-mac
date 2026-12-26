@@ -117,6 +117,7 @@ public:
     virtual bool card(const Report &, const std::string &) { return false; }  // the numbers on one sheet
 };
 Film *makeFilm();      // every film source provides this
+inline float gpuShare = .7f;  // how much of the time the chip may work for us. Set it before the first Renderer
 inline int trial = 0;  // 1 while `bench --versus` runs the second side: whatever is to be compared may ask for it
 
 // What a quick, small run of the film found out about every tile of a frame: how much noise one sample a pixel would leave in the
@@ -140,7 +141,7 @@ struct Settings {
         0;  // samples a pixel for a tile whose need is as big as its cost. The same for the whole film: calm frames get less. 0: spp decides
 };
 struct Stats {
-    double trace = 0, post = 0, cpu = 0, rays = 0, spp = 0, noise = 0;
+    double trace = 0 /* seconds of the chip, breaks not counted */, post = 0, cpu = 0, rays = 0, spp = 0, noise = 0;
     size_t tris = 0, inst = 0;
     int slices = 0;  // moments the shutter really saw
 };

@@ -17,7 +17,7 @@ You need a Mac with Apple silicon (M3 or later traces rays in hardware) and Appl
 
 ```
 ./gabriel still 58     one picture, out/stubborn-egg/still_0058.png
-./gabriel film preview the whole film at half size, in minutes
+./gabriel film preview the whole film at half size, in minutes; after a change only the frames that look different
 ./gabriel film final   the whole film → out/stubborn-egg/stubborn-egg.mp4; stop it whenever you like, it goes on from there
 ```
 
@@ -44,7 +44,8 @@ Claude looks at them for shapes, colours, moods or a script. They cannot be put 
 from code. The copies stay in `given/` on your Mac, which is never published; what Claude looks at goes to Anthropic.
 
 **Buttons for the rest.** Preview, Final Film, Stop and Export. Drawing goes on when you close the window, and a film that was
-stopped continues where it was. If the scene has changed since, the app asks before it throws finished frames away.
+stopped continues where it was. If the scene has changed since, only the frames that look different are drawn again. How much
+of the graphics chip GABRIEL may use is in the menu: 70 % at most.
 
 **Always up to date.** When this repository has something new, one click brings it in and builds it. If it does not build, everything
 goes back to how it was.
@@ -69,7 +70,8 @@ the wood, just deep enough to raise a splinter. The egg rolls because the hammer
 again, motion blur from up to 104 moments per frame.
 
 **Fast on purpose.** Plain path tracing takes 15 times as long for a picture with the same error. The whole film
-renders in 18 minutes on a MacBook Air. Every idea was measured, and those that did not pay were deleted.
+renders in 18 minutes on a MacBook Air with the whole chip (`--gpu 100`). Usually GABRIEL takes 70 % of it, so that you can go on
+working, and after a change it draws only the frames that look different. Every idea was measured, and those that did not pay were deleted.
 → [How speed is measured](docs/benchmarks.md)
 
 ![The numbers](docs/stubborn-egg/card.jpg)

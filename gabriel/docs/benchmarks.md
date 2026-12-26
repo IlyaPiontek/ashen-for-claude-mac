@@ -80,6 +80,29 @@ paths find the sun by chance. A plain floor, two balls, and two bars in the way,
 | Cost in a film with a marble | about a fifth more time than the same glass without its bright patch |
 | Cost in a film without glass | none: the chip gets the same program, byte for byte, and draws the same picture |
 
+## Seventy percent, and still quick
+
+The chip is held at 70 % so that the Mac stays usable (`engine/pace.h`). Measured on the starter film, a MacBook Air with nothing else
+drawing, use as macOS reports it for the whole Mac:
+
+| | Before | Now |
+|---|---|---|
+| Use of the chip, mean of a run | 72 to 100 % | 65 to 68 % |
+| Two programs at once | not measured | 60 % |
+| 30 frames of a preview, from nothing | 12.4 and 12.7 s | 16.7 and 17.7 s |
+| Two finished frames at full size with the twelve that lend to them | 72.7 s | 39.6 and 46.4 s, with 28 samples instead of 64 |
+| Frames drawn again when the egg moves differently in the last second (of 120) | 120 | 30 |
+| Frames drawn again after a change of sound, grading or title | 120 | 0 |
+
+- **The limit costs time.** Where nothing else helps, a film from nothing takes about 1.4 times as long. That is so for The Stubborn Egg,
+  which needs its 64 samples. `--gpu 100` gives everything back.
+- **Only what changed is drawn** (`engine/prints.h`). The kept frames and the new ones together were the same, bit for bit, as all of them
+  drawn from nothing. Comparing takes half a second for the first film and 7 seconds for the feather.
+- **As few samples as are enough.** The preview knows how much noise a film will have. `render` takes the fewest samples that leave as much
+  as The Stubborn Egg has (`CLEAN` in `engine/main.mm`, `--clean 0` or `--spp N` to do without). The starter then has 43.6 dB instead of
+  47.8, against 43.3 for the finished egg film. So this is a trade and not a free gain: the starter had been cleaner than the others.
+- Many tiny breaks do not work: half of the time in pieces of 10 ms is reported as 83 %. Hence bursts of about 0.7 s.
+
 ## What did not
 
 | Idea | Result |

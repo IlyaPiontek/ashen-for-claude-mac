@@ -10,11 +10,12 @@ If a scene needs something, write it.
 ./gabriel still 58            one frame at full size → out/stubborn-egg/still_0058.png   (--scale .5 --spp 32 for a quick look)
 ./gabriel still 58 --steady 6 the same frame with samples from its neighbours, as in the final film
 ./gabriel preview             the whole film at half size, in minutes. It also finds out where the final one needs its samples
-./gabriel render              every frame; finished ones are kept, so it resumes. After changing a scene delete out/<film>/light/
-                              and out/<film>/preview/, then run preview again: it keeps finished frames too
-./gabriel film preview        preview and movie in one; frames of an older scene are thrown away first   (--keep: not)
+./gabriel render              every frame; finished ones are kept, so it resumes. When some no longer fit the scene it ends with 3:
+                              --changed draws those again, --keep leaves them. `preview` draws them again without asking
+./gabriel render --fits       how many finished frames still fit, without drawing   (`preview --fits`)
+./gabriel film preview        preview and movie in one. After a change only the frames that look different are drawn   (--fresh: all)
 ./gabriel film final          preview, render and movie in one, goes on where it was stopped. Ends with 3 if finished frames are of another
-                              version of the scene: --fresh throws them away, --keep goes on with them. `film state` says how things stand
+                              version of the scene: --changed, --keep, or --fresh for all of them. `film state` says how things stand
 ./gabriel movie               grade, sound, encode. Seconds, because the light is already on disk
                               (--out out/<film>/preview for the small one, --png --from 90 --to 99 for single pictures)
 ./gabriel sound               the sound track alone
@@ -34,7 +35,12 @@ tools/compare.sh              two films of the same scene, one above the other, 
 `GABRIEL_FILM=name ./gabriel …` picks another folder in `films/`: `stubborn-egg` (scene 1, the default) or `heavy-feather` (scene 4).
 Every folder there with a `film.cpp` is a film, and the app lists it under the `title` it gives itself.
 
-`render` and `bench` take the sample plan from `out/<film>/preview/need`, so run `preview` first. `--guide 0` does without.
+Every command takes `--gpu N`, the share of the graphics chip it may use, in percent: 70 when nothing is said, 100 for all of it.
+`GAB_GPU` does the same, and the app sets it. Several Gabriel programs share one limit. Seconds in logs and in `bench` are seconds of
+the chip, breaks not counted.
+
+`render` and `bench` take the sample plan from `out/<film>/preview/need`, so run `preview` first. `--guide 0` does without. From the same
+plan `render` finds out how many samples are enough, never more than the film's `samples`. `--spp N` sets them by hand.
 
 **You may have been started by the app.** Then its rules are in your system prompt: plain words, one still after a change, no preview or
 final film, because the person has buttons for those.
@@ -62,6 +68,8 @@ Inspection camera, close enough to see a scratch: `still 210 --eye .05,.03,.06 -
 | `engine/dust.h` | Air, and the powder it carries |
 | `engine/keep.h` | Keeps physics on disk, named after the sources they were made from |
 | `engine/sheet.h`, `sheet.mm` | Draws the stats sheets and labels |
+| `engine/prints.h` | A fingerprint for every frame, to find out which ones a change has touched. Whatever a frame depends on must be in it |
+| `engine/pace.h` | Bursts and breaks: keeps the chip below the limit. Every command buffer goes through it |
 | `engine/live.h`, `live.mm` | What the app reads: `out/.live`. Also `pick` and `notes` |
 | `app/` | The Mac app in Swift. `Library.swift` reads `out/`, `Repo.swift` updates and publishes, `Claude.swift` starts Claude Code for an order, `Film.swift` the buttons for whole films, `NewFilm.swift` begins one, `Given.swift` takes files from the person and makes them readable, `Room.swift` is the window and `Talk.swift` the conversation in it. `build.sh` makes it here |
 | `app/icon/` | The logo as the app uses it. `make.sh` draws it again from `films/logo/logo.cpp`, in a minute |

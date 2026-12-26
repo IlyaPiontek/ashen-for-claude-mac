@@ -55,11 +55,15 @@ final class Keeper: NSObject, NSApplicationDelegate {
 struct Window_: App {
     @NSApplicationDelegateAdaptor private var keeper: Keeper
     @StateObject private var model = Model()
+    @AppStorage("chip") private var chip = 70
     var body: some Scene {
         Window("Gabriel", id: "main") { Room().environmentObject(model).frame(minWidth: 960, minHeight: 560).preferredColorScheme(.dark).onAppear { Keeper.model = model } }
             .defaultSize(width: 1400, height: 820)
             .commands {
-                CommandGroup(after: .appInfo) { Button("Look for Updates") { model.look(online: true) } }
+                CommandGroup(after: .appInfo) {
+                    Button("Look for Updates") { model.look(online: true) }
+                    Picker("Use of the Graphics Chip", selection: $chip) { ForEach(Chip.choices, id: \.0) { Text($0.1).tag($0.0) } }
+                }
                 CommandGroup(replacing: .newItem) {
                     Button("New Film…") { model.naming = true }.keyboardShortcut("n").disabled(model.rests != nil && !model.film.isEmpty)
                     Button("Add Files…") { model.tray.choose() }.keyboardShortcut("o")
