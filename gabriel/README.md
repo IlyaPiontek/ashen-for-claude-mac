@@ -1,4 +1,4 @@
-<img src="app/icon/icon.png" width="160" alt="The logo: an egg with wings and a halo">
+<img src="app/icon/icon.png" width="160" alt="The logo: a clapperboard with an egg on it, wings and a halo">
 
 # GABRIEL
 

@@ -1,4 +1,4 @@
-// The logo of GABRIEL · the stubborn egg has become an angel. One picture, drawn by the engine it stands for.
+// The logo of GABRIEL · a clapperboard with the wings and the halo of an angel. One picture, drawn by the engine it stands for.
 //   app/icon/make.sh   draws it large, cuts it to the shape of a Mac icon and puts it where the app is built from
 // There is no film.cpp here on purpose: the app lists films by that name, and this is none.
 #include "kitchen.h"
@@ -6,7 +6,8 @@
 class Logo : public Film {
     Egg E;
     Mats M;
-    int iEgg = 0, iHalo = 0, iRoom = 0, iWing = 0;
+    int iBoard = 0, iPin = 0, iArm = 0, iSign = 0, iHalo = 0, iRoom = 0, iWing = 0;
+    static constexpr float W = 52 * MM, H = 35 * MM, STICK = 9 * MM, OPEN = 17 * DEG;  // the board, its sticks, and how far they are apart
 
     // Floor and wall in one sweep, so that nothing but light is behind the egg.
     static Mesh sweep(uint8_t mat) {
@@ -66,6 +67,28 @@ class Logo : public Film {
         return m;
     }
 
+    // One of the two sticks, from its lower left corner: dark and light pieces cut at a slant, side by side.
+    static void stick(Mesh &dark, Mesh &light, float lean) {
+        const int N = 6;
+        const float step = W / (N - .5f), slant = lean * STICK * .8f;
+        for (int k = -2; k < N + 2; k++) {
+            const float a = step * (k + (lean < 0 ? .5f : 0.f)), b = a + step;
+            std::vector<f2> o = {simd_make_float2(a, 0), simd_make_float2(b, 0), simd_make_float2(b + slant, STICK), simd_make_float2(a + slant, STICK)};
+            for (int side = 0; side < 2; side++) {  // what stands out at the ends is cut off
+                std::vector<f2> cut;
+                auto in = [&](f2 p) { return side ? W - p.x : p.x; };
+                for (size_t j = 0; j < o.size(); j++) {
+                    const f2 p = o[j], q = o[(j + 1) % o.size()];
+                    const float u = in(p), v = in(q);
+                    if (u >= 0) cut.push_back(p);
+                    if ((u > 0 && v < 0) || (u < 0 && v > 0)) cut.push_back(p + (q - p) * (u / (u - v)));
+                }
+                o = cut;
+            }
+            if (o.size() > 2) slab(k & 1 ? light : dark, ident(), o, 8 * MM, .35f * MM, 5);
+        }
+    }
+
 public:
     Logo() {
         name = "logo", title = "Gabriel";
@@ -81,7 +104,33 @@ public:
         shell.spec.w = .8f;
         shell.sss = simd_make_float4(.0012f, .0006f, .0004f, 0);
         const uint8_t egg = s.material(shell);
-        iEgg = s.add(eggMesh(E, egg));
+        const uint8_t brass = s.material(mk(V(1.f, .70f, .30f), .22f, 1));
+        const uint8_t slate = s.material(mk(V(.016f, .018f, .022f), .38f, 0, 1.5f, .6f, .18f));
+        Mesh dark, light, pin;
+        dark.name = "board", light.name = "stripes", pin.name = "hinge";
+        dark.mat = slate, light.mat = egg, pin.mat = brass;
+        Mesh armDark = dark, armLight = light;
+        rbox(dark, move(V(0, H * .5f, 0)), V(W, H, 6.5f * MM), 2.2f * MM, 8);
+        Mesh lowDark = armDark, lowLight = armLight;
+        stick(lowDark, lowLight, 1);
+        dark.add(lowDark, move(V(-W * .5f, H + .3f * MM, 0)));
+        light.add(lowLight, move(V(-W * .5f, H + .3f * MM, 0)));
+        stick(armDark, armLight, -1);
+        const m4 hinge = move(V(-W * .5f + 5.2f * MM, H + STICK - .2f * MM, 0));  // it holds the two sticks together
+        rbox(dark, hinge * move(V(0, -.6f * MM, 0)), V(8.6f * MM, 12.5f * MM, 9.4f * MM), 1.6f * MM, 6);
+        const float R = 2.5f * MM, r = .8f * MM, z = 5.6f * MM;
+        std::vector<f2> pr = {simd_make_float2(1e-7f, -z)};
+        for (int k = 0; k <= 12; k++) pr.push_back(simd_make_float2(R - r + r * std::cos(PI * .5f * (1 - k / 12.f)), -z + r - r * std::sin(PI * .5f * (1 - k / 12.f))));
+        for (int k = 0; k <= 12; k++) pr.push_back(simd_make_float2(R - r + r * std::cos(PI * .5f * k / 12.f), z - r + r * std::sin(PI * .5f * k / 12.f)));
+        pr.push_back(simd_make_float2(1e-7f, z));
+        lathe(pin, hinge * rot(V(1, 0, 0), PI / 2), pr, 96);
+        iPin = s.add(std::move(pin));
+        iBoard = s.add(std::move(dark)), s.add(std::move(light));
+        iArm = s.add(std::move(armDark)), s.add(std::move(armLight));
+        Mesh sign;
+        sign.name = "sign", sign.mat = egg;
+        sign.add(eggMesh(E, egg), scale(V(.46f, .46f, .30f)) * rot(V(0, 0, 1), -90 * DEG));
+        iSign = s.add(std::move(sign));
         iHalo = s.add(ring(gold, 17.f * MM, 2.0f * MM));
         iWing = s.add(wing(egg));
         iRoom = s.add(sweep(wall));
@@ -95,9 +144,10 @@ public:
             l.e = simd_make_float4(e, 2);
             s.light.push_back(l);
         };
-        rect(V(-.40f, .30f, .24f), V(0, .03f, 0), .18f, .24f, V(1.f, .94f, .85f) * 16.f);  // the window: large and soft
+        rect(V(-.40f, .30f, .24f), V(0, .03f, 0), .20f, .26f, V(1.f, .94f, .85f) * 17.f);  // the window: large and soft
         rect(V(.33f, .14f, -.06f), V(0, .03f, 0), .08f, .30f, V(.30f, .80f, 1.f) * 16.f);  // two cool edges from behind
         rect(V(-.30f, .16f, -.16f), V(0, .03f, 0), .08f, .26f, V(.35f, .85f, 1.f) * 8.f);
+        rect(V(.10f, .22f, .45f), V(0, .04f, 0), .24f, .20f, V(1.f, .95f, .88f) * 3.2f);  // a little from the front, so that white stays white
         auto ball = [&](f3 c, float r, f3 e) {
             GLight l = {};
             l.o = simd_make_float4(c, LIGHT_SPHERE);
@@ -107,24 +157,27 @@ public:
         };
         ball(V(0, .112f, -.200f), .026f, V(.05f, .66f, 1.f) * 27.f);  // the glow behind it
         // the halo gives more light than a picture can show without burning it out. This is the rest of it
-        ball(V(0, 68.f * MM, 0), .004f, V(1.f, .47f, .10f) * 20.f);
+        ball(V(-3 * MM, 73.f * MM, 0), .004f, V(1.f, .47f, .10f) * 20.f);
         s.env[0] = s.env[1] = s.env[2] = simd_make_float4(.085f, .10f, .11f, 0);
     }
     void pose(Scene &s, float) override {
         s.inst.clear();
         s.put(iRoom);
-        s.put(iEgg, move(V(0, E.L * .5f, 0)) * rot(V(0, 0, 1), -90 * DEG), SKIN);
+        s.put(iBoard), s.put(iBoard + 1), s.put(iPin);
+        const m4 arm = move(V(-W * .5f, H + STICK + .6f * MM, 0)) * rot(V(0, 0, 1), OPEN);
+        s.put(iArm, arm), s.put(iArm + 1, arm);
+        s.put(iSign, move(V(0, H * .5f, 3.2f * MM)));
         for (float side : {1.f, -1.f}) {
             m4 mirror = ident();
             mirror.columns[0].x = side;
-            s.put(iWing, mirror * move(V(14.f * MM, 27.f * MM, -9.f * MM)) * rot(V(0, 1, 0), 14 * DEG), SKIN);
+            s.put(iWing, mirror * move(V(23.f * MM, 24.f * MM, -7.f * MM)) * rot(V(0, 1, 0), 14 * DEG), SKIN);
         }
-        s.put(iHalo, move(V(0, 69.f * MM, 0)) * rot(V(0, 0, 1), -9 * DEG) * rot(V(1, 0, 0), 12 * DEG));
+        s.put(iHalo, move(V(-3 * MM, 74.f * MM, 0)) * rot(V(0, 0, 1), OPEN) * rot(V(1, 0, 0), 12 * DEG));
     }
     Camera camera(float) override {
         Camera c;
-        c.at = V(0, .0385f, 0);
-        c.eye = c.at + V(0, .066f, .47f);
+        c.at = V(0, .0395f, 0);
+        c.eye = c.at + V(0, .062f, .475f);
         c.focal = 88, c.fstop = 16;
         c.focus = len(c.eye - c.at) - .012f;
         return c;
