@@ -17,7 +17,7 @@ You need a Mac with Apple silicon (M3 or later traces rays in hardware) and Appl
 
 ```
 ./gabriel still 58     one picture, out/stubborn-egg/still_0058.png
-./gabriel film preview the whole film at half size, in minutes
+./gabriel film preview the whole film at half size, in minutes; after a change only the frames that look different
 ./gabriel film final   the whole film → out/stubborn-egg/stubborn-egg.mp4; stop it whenever you like, it goes on from there
 ```
 

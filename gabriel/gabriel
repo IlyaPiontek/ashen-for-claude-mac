@@ -13,6 +13,6 @@ for s in $SRC; do o=$B/${${s:h}:t}_${${s:t}//./_}.o; objs+=$o; need=0; [[ ! -f $
   if (( need )); then stale=1; clang++ $FLAGS -x objective-c++ -c $s -o $o & pids+=$!; fi; done
 for p in $pids; do wait $p || { echo "build failed" >&2; exit 1; }; done
 for o in $objs; do [[ $o -nt $BIN ]] && stale=1; done  # built for the other film meanwhile, or never linked
-if (( stale )) || [[ ! -x $BIN ]]; then clang++ $objs -o $BIN -framework Metal -framework Foundation -framework QuartzCore -framework CoreGraphics -framework ImageIO -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework AppKit -framework CoreText -framework UniformTypeIdentifiers -framework AudioToolbox -lcompression; fi
+if (( stale )) || [[ ! -x $BIN ]]; then clang++ $objs -o $BIN -framework Metal -framework Foundation -framework QuartzCore -framework CoreGraphics -framework ImageIO -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework AppKit -framework CoreText -framework UniformTypeIdentifiers -framework AudioToolbox -framework IOKit -lcompression; fi
 [[ $1 == build ]] && { echo "built $BIN"; exit 0; }
 exec $BIN "$@"

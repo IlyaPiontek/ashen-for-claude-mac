@@ -2,6 +2,7 @@
 #import <Foundation/Foundation.h>
 #include "gabriel.h"
 #include "live.h"
+#include "prints.h"
 #include "sheet.h"
 #include <fstream>
 #include <map>
@@ -14,6 +15,7 @@ using namespace gab;
 #ifndef GAB_ROOT
 #define GAB_ROOT "."
 #endif
+constexpr double CLEAN = .0026;  // the noise left in a finished frame of The Stubborn Egg with its 64 samples. Cleaner than that is time wasted
 constexpr int TEST_W = 960, TEST_H = 540;  // size of the benchmark frames
 static bool exists(const std::string &p) {
     struct stat s;
@@ -278,7 +280,29 @@ struct Guides {
             rate *= spp / (s / want.size());
         }
     }
+    // The noise that is left in these frames with so many samples, as the eye sees it.
+    double noise(double spp, const std::vector<int> &frames) {
+        share(spp, frames);
+        double s = 0, n = 0;
+        for (int f : frames)
+            if (const Guide *g = at(f))
+                for (size_t i = 0; i < g->need.size(); i++, n++)
+                    s += g->need[i] / std::clamp(std::sqrt(g->need[i] / g->cost[i]) * rate, 8., spp * 8);
+        return std::sqrt(s / std::max(1., n));
+    }
+    // As few samples as are enough for a picture as clean as CLEAN, and never more than the film asks for.
+    int enough(int most, const std::vector<int> &frames, double clean) {
+        for (int spp : {16, 20, 24, 28, 32, 40, 48})
+            if (spp < most && noise(spp, frames) <= clean) return spp;
+        return most;
+    }
 };
+
+static std::string hex(uint64_t x) {
+    char b[24];
+    snprintf(b, 24, "%016llx", (unsigned long long)x);
+    return b;
+}
 
 int main(int argc, char **argv) {
     @autoreleasepool {
@@ -292,6 +316,7 @@ int main(int argc, char **argv) {
             return 0;
         }
         if (quick) cmd = "render";
+        gpuShare = a.f("gpu", getenv("GAB_GPU") ? strtof(getenv("GAB_GPU"), 0) : 70) / 100;
         std::unique_ptr<Film> film(makeFilm());
         Settings o;
         o.spp = int(a.f("spp", quick ? 24 : cmd == "render" ? film->samples : 128));
@@ -337,7 +362,8 @@ int main(int argc, char **argv) {
                    "  pick <frame> <x> <y>   what is there in the picture, x and y from 0 to 1\n"
                    "  notes               what the person who watches in the app has said\n"
                    "  film preview|final  the whole way to a film in one command; it goes on where it was stopped\n"
-                   "  app                 build and open the Mac app\n",
+                   "  app                 build and open the Mac app\n"
+                   "Each of them takes --gpu N: the share of the graphics chip it may use, in percent. Usually 70\n",
                 film->name.c_str());
             return 0;
         }
@@ -400,6 +426,24 @@ int main(int argc, char **argv) {
             printf("%s/sound.wav · %.2f s of sound in %.1f s · peak %.3f\n", out.c_str(), v.size() / 96000.f, now() - s0, peak);
             return 0;
         }
+        const bool frames = cmd == "render";
+        std::unique_ptr<Prints> prints;
+        if (frames)
+            prints.reset(new Prints(*film, s, o, std::to_string(reach) + "/" + a.s("tune", "") + (dn ? "" : "raw") + (o.look ? "look" : "")));
+        std::vector<uint64_t> print;
+        if (frames && a.has("fits")) {  // how many finished frames still show this scene, without drawing
+            const auto had = Prints::read(out + "/light/prints");
+            print = prints->of(*film, s, reach);
+            int n = 0, fit = 0;
+            for (int f = 0; f < film->frames; f++) {
+                char b[64];
+                snprintf(b, 64, "/light/%04d.gbl", f);
+                if (!exists(out + b)) continue;
+                n++, fit += had.count(f) && had.at(f) == print[f];
+            }
+            printf("%d of %d finished frames still fit\n", fit, n);
+            return 0;
+        }
         Renderer r;
         double tl = now();
         r.load(s);
@@ -450,11 +494,35 @@ int main(int argc, char **argv) {
                 snprintf(b, 64, form, f);
                 return out + b;
             };
+            // Finished frames that show something else by now. For a preview they just go; for the final film somebody has to say so.
+            const double p0 = now();
+            print = prints->of(*film, s, reach);
+            if (!a.has("keep")) {
+                const auto had = Prints::read(out + "/light/prints");
+                std::vector<int> old;
+                int fine = 0;
+                for (int f = A; f <= B; f++)
+                    if (exists(file(f))) had.count(f) && had.at(f) == print[f] ? void(fine++) : old.push_back(f);
+                if (!old.empty() && !quick && !a.has("changed")) {
+                    fprintf(stderr, "%zu of %zu finished frames show another version of this scene. Say --changed to draw them again, or --keep.\n", old.size(),
+                        old.size() + fine);
+                    return 3;
+                }
+                for (int f : old) unlink(file(f).c_str()), unlink(file(f, "/need/%04d.need").c_str());
+                if (fine + old.size()) printf("%d finished frames still fit, %zu are drawn again · compared in %.1f s\n", fine, old.size(), now() - p0);
+            }
             std::vector<int> todo;
             for (int f = A; f <= B; f++)
                 if (!exists(file(f))) todo.push_back(f);
             std::vector<int> all(film->frames);
             std::iota(all.begin(), all.end(), 0);
+            if (!guides.of.empty() && !a.has("spp") && a.f("clean", CLEAN) > 0) {
+                std::vector<int> some;  // every fourth frame tells enough
+                for (int f = 0; f < film->frames; f += 4) some.push_back(f);
+                const int asked = o.spp;
+                o.spp = guides.enough(asked, some, a.f("clean", CLEAN));
+                printf("%d samples a pixel, %d asked for · noise %.5f\n", o.spp, asked, guides.noise(o.spp, some));
+            }
             guides.share(o.spp, all);
             live.now(quick ? "preview" : "render", int(todo.size()));
             double w0 = now(), mark = w0, rays = 0;
@@ -486,7 +554,11 @@ int main(int argc, char **argv) {
                 if (reach && !o.guide) study(r, f, *px, o.w, o.h).save(file(f, "/need/%04d.need"));
                 const std::string p = file(f);
                 const int W = o.w, H = o.h;
-                dispatch_group_async(g, wq, ^{ save(p, *px, W, H); });
+                const std::string mark_ = std::to_string(f) + " " + hex(print[f]) + "\n", list = out + "/light/prints";
+                dispatch_group_async(g, wq, ^{
+                    save(p, *px, W, H);
+                    std::ofstream(list, std::ios::app) << mark_;  // after the frame, so that one that was cut off never counts
+                });
                 done++;
                 log << "= " << f << " " << now() - mark << std::endl;  // everything this frame cost, sleep not counted
                 mark = now();

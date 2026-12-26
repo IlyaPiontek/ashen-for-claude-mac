@@ -4,10 +4,17 @@ import Foundation
 struct Ran { var code: Int32, out: String, err: String; var ok: Bool { code == 0 } }
 
 /// An app opened in Finder knows few places to look for programs.
+/// How much of the graphics chip the engine may use, in percent. The menu "Gabriel" sets it; it counts from the next drawing on.
+enum Chip {
+    static let choices = [(30, "Gentle: up to 30%"), (50, "Half: up to 50%"), (70, "Usual: up to 70%")]
+    static var share: Int { let n = UserDefaults.standard.integer(forKey: "chip"); return choices.contains { $0.0 == n } ? n : 70 }
+}
+
 func surroundings(_ more: [String: String]) -> [String: String] {
     var env = ProcessInfo.processInfo.environment
     env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
     env["GIT_TERMINAL_PROMPT"] = "0"
+    env["GAB_GPU"] = "\(Chip.share)"             // for the engine, also when Claude calls it
     return env.merging(more) { $1 }
 }
 

@@ -243,7 +243,7 @@ struct Asking: View {
         case "none": return ("Draw the final film of \(name)?", Self.wait)
         case "same": return ("Go on with the final film of \(name)?", "\(q.frames) frames are finished already. "+Self.wait)
         case "done": return ("The final film of \(name) is finished", "Nothing has changed since. Starting over draws all of it again and replaces it.")
-        default: return ("\(name) has changed since the last final film", "\(q.frames) finished frames show an older version. Starting over deletes them. Keeping them is faster, but the film may then mix old and new.")
+        default: return ("\(name) has changed since the last final film", "Of the \(q.frames) finished frames, only those that look different now are drawn again. Keeping all is faster, but the film may then mix old and new.")
         }
     }
     var body: some View {
@@ -256,8 +256,8 @@ struct Asking: View {
             case "none", "same": Button(q.how == "none" ? "Draw Final Film" : "Go On") { model.make(.final) }.buttonStyle(.borderedProminent)
             case "done": Button("Start Over", role: .destructive) { model.make(.final, "--fresh") }
             default:
-                Button("Keep Them") { model.make(.final, "--keep") }
-                Button("Start Over", role: .destructive) { model.make(.final, "--fresh") }
+                Button("Keep All") { model.make(.final, "--keep") }
+                Button("Update Film") { model.make(.final, "--changed") }.buttonStyle(.borderedProminent)
             }
         }.padding(12).background(.bar)
     }

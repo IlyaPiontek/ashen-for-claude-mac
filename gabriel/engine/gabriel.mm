@@ -4,6 +4,7 @@
 #import <CoreGraphics/CoreGraphics.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include "gabriel.h"
+#include "pace.h"
 #include <array>
 #include <numeric>
 #include <sstream>
@@ -72,6 +73,7 @@ static uint32_t pack10(f3 a) {
 struct Renderer::Impl {
     id<MTLDevice> dev;
     id<MTLCommandQueue> q;
+    Pace pace;
     enum {
         P_TRACE,
         P_LEARN,
@@ -199,7 +201,7 @@ struct Renderer::Impl {
         [c setTexture:noise atIndex:0];
         [c dispatchThreads:MTLSizeMake(64, 64, 64) threadsPerThreadgroup:MTLSizeMake(4, 4, 4)];
         [c endEncoding];
-        [cb commit];
+        pace.commit(cb);
     }
     id<MTLTexture> block(int W, int H, int D) {
         MTLTextureDescriptor *t = [MTLTextureDescriptor new];
@@ -369,8 +371,7 @@ struct Renderer::Impl {
             bkT[k / 4][k % 4] = b.w / b.sx;
             b.p = b.n = {};
         }
-        [cb commit];
-        [cb waitUntilCompleted];
+        pace.run(cb);
         if (cb.error) {
             fprintf(stderr, "bake: %s\n", cb.error.localizedDescription.UTF8String);
             exit(1);
@@ -487,8 +488,7 @@ double Renderer::yardstick() {
         [e setBuffer:o offset:0 atIndex:0];
         d->run(e, d->kern[Impl::P_YARD], 1920, 1080);
         [e endEncoding];
-        [cb commit];
-        [cb waitUntilCompleted];
+        d->pace.run(cb);
         return cb.GPUEndTime - cb.GPUStartTime;
     }
 }
@@ -574,8 +574,7 @@ void Renderer::load(Scene &s) {
             keep.push_back(ib);
             keep.push_back(sc);
         }
-        [cb commit];
-        [cb waitUntilCompleted];
+        d->pace.run(cb);
         if (cb.error) {
             fprintf(stderr, "BLAS build: %s\n", cb.error.localizedDescription.UTF8String);
             exit(1);
@@ -589,8 +588,7 @@ void Renderer::load(Scene &s) {
             [d->live addAllocation:c];
         }
         [e endEncoding];
-        [cb commit];
-        [cb waitUntilCompleted];
+        d->pace.run(cb);
         [d->live commit];
         [d->live requestResidency];
         for (auto &m : s.mesh) {
@@ -917,7 +915,7 @@ Stats Renderer::trace(Film &film, Scene &s, float t, const Settings &o) {
                 d->run(e, d->kern[Impl::P_SURVEY], tw, th);
             }
             [e endEncoding];
-            if (at < pilots) [cb commit];
+            if (at < pilots) d->pace.commit(cb);
             [cbs addObject:cb];
         }
         st.spp = led ? each : per * slices;
@@ -930,17 +928,20 @@ Stats Renderer::trace(Film &film, Scene &s, float t, const Settings &o) {
             st.noise = d->share((float *)d->plan.contents, tw, th, left, pilots * per, slices - pilots, o.target);
             st.spp = pilots * per + left * (slices - pilots);
             for (size_t i = 0; i < d->spent.size(); i++) d->spent[i] = pilots * per + q[i] * (slices - pilots);
-            for (int k = pilots; k < slices; k++) [cbs[k] commit];
+            for (int k = pilots; k < slices; k++) d->pace.commit(cbs[k]);
         }
         st.cpu = now() - c0;
         [cbs.lastObject waitUntilCompleted];
+        d->pace.settle();
+        double until = 0;
         for (id<MTLCommandBuffer> cb in cbs) {
+            st.trace += std::max(0., cb.GPUEndTime - std::max(until, cb.GPUStartTime));  // they may overlap
+            until = std::max(until, cb.GPUEndTime);
             if (cb.error) {
                 fprintf(stderr, "trace: %s\n", cb.error.localizedDescription.UTF8String);
                 exit(1);
             }
         }
-        st.trace = cbs.lastObject.GPUEndTime - cbs.firstObject.GPUStartTime;
         const float *r = (const float *)d->sqr.contents;
         for (size_t i = 0, n = size_t(o.w) * o.h; i < n; i++) st.rays += r[i * 4 + 3];
     }
@@ -959,8 +960,7 @@ void Renderer::resolve(const Settings &o, bool denoise) {
             d->over(e, d->soft);
         }
         [e endEncoding];
-        [cb commit];
-        [cb waitUntilCompleted];
+        d->pace.run(cb);
         d->lab += cb.GPUEndTime - cb.GPUStartTime;
     }
 }
@@ -979,8 +979,7 @@ void Renderer::hold(int f, Film &film, Scene &s, float t, const Settings &o) {
             d->layer(e, h.soft);
         }
         [e endEncoding];
-        [cb commit];
-        [cb waitUntilCompleted];
+        d->pace.run(cb);
         d->lab += cb.GPUEndTime - cb.GPUStartTime;
         h.at = f;
         h.spent = d->spent, h.price = d->price;
@@ -1072,8 +1071,7 @@ void Renderer::steady(int f, int reach) {
         d->clean(e, t, d->HDR, d->tune + 3);
         if (h[0]->dusty) d->over(e, h[0]->soft);
         [e endEncoding];
-        [cb commit];
-        [cb waitUntilCompleted];
+        d->pace.run(cb);
         d->lab += cb.GPUEndTime - cb.GPUStartTime;
     }
 }
@@ -1116,8 +1114,7 @@ void Renderer::develop(const GPost &look) {
         [e setTexture:d->OUT atIndex:3];
         d->run(e, d->kern[Impl::P_GRADE], d->w, d->h);
         [e endEncoding];
-        [cb commit];
-        [cb waitUntilCompleted];
+        d->pace.run(cb);
     }
 }
 void Renderer::read(std::vector<uint16_t> &v) {
