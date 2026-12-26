@@ -12,6 +12,9 @@ If a scene needs something, write it.
 ./gabriel preview             the whole film at half size, in minutes. It also finds out where the final one needs its samples
 ./gabriel render              every frame; finished ones are kept, so it resumes. After changing a scene delete out/<film>/light/
                               and out/<film>/preview/, then run preview again: it keeps finished frames too
+./gabriel film preview        preview and movie in one; frames of an older scene are thrown away first   (--keep: not)
+./gabriel film final          preview, render and movie in one, goes on where it was stopped. Ends with 3 if finished frames are of another
+                              version of the scene: --fresh throws them away, --keep goes on with them. `film state` says how things stand
 ./gabriel movie               grade, sound, encode. Seconds, because the light is already on disk
                               (--out out/<film>/preview for the small one, --png --from 90 --to 99 for single pictures)
 ./gabriel sound               the sound track alone
@@ -30,6 +33,9 @@ tools/compare.sh              two films of the same scene, one above the other, 
 `GABRIEL_FILM=name ./gabriel …` picks another folder in `films/`: `stubborn-egg` (scene 1, the default) or `heavy-feather` (scene 4).
 
 `render` and `bench` take the sample plan from `out/<film>/preview/need`, so run `preview` first. `--guide 0` does without.
+
+**You may have been started by the app.** Then its rules are in your system prompt: plain words, one still after a change, no preview or
+final film, because the person has buttons for those.
 
 **Somebody may be watching.** The app shows every picture while you draw it. When the person clicks a spot and says something, your next
 `gabriel` command prints it under THE PERSON WATCHING SAID SOMETHING, with the frame, the spot and the name of what is there. Do that
@@ -55,7 +61,8 @@ Inspection camera, close enough to see a scratch: `still 210 --eye .05,.03,.06 -
 | `engine/keep.h` | Keeps physics on disk, named after the sources they were made from |
 | `engine/sheet.h`, `sheet.mm` | Draws the stats sheets and labels |
 | `engine/live.h`, `live.mm` | What the app reads: `out/.live`. Also `pick` and `notes` |
-| `app/` | The Mac app in Swift. `Library.swift` reads `out/`, `Repo.swift` updates and publishes, `Room.swift` is the window. `build.sh` makes it here |
+| `app/` | The Mac app in Swift. `Library.swift` reads `out/`, `Repo.swift` updates and publishes, `Claude.swift` starts Claude Code for an order, `Film.swift` the buttons for whole films, `Room.swift` is the window and `Talk.swift` the conversation in it. `build.sh` makes it here |
+| `tools/film.sh` | `./gabriel film`: the whole way to a film, and which version of the scene its frames show |
 | `films/kitchen/` | What all scenes share: table, kitchen, window, room, egg |
 | `films/stubborn-egg/` | Scene 1: `take.cpp` consequences, `hammer.cpp`, `swing.cpp` hand and clock, `film.cpp` camera and light |
 | `films/heavy-feather/` | Scene 4: `take.cpp` the chain of events, `flight.cpp` the way down, `crockery.cpp`, `oak.cpp`, `feather.cpp`, `barbs.cpp`, `calm.cpp` what shivers faster than a film can show, `smoke.cpp` dust, `film.cpp` camera and light |

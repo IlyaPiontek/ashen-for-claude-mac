@@ -86,6 +86,7 @@ void Live::keep(Renderer &r, float f, const Settings &o, float fps, const std::s
 }
 
 int hear() {
+    if (const char *e = getenv("GAB_EARS"); e && *e == '0') return 0;  // nobody reads what this command prints
     int n = 0;
     @autoreleasepool {
         folder(place(@"heard"));

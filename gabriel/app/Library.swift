@@ -162,9 +162,18 @@ enum Notes {
     /// Leave it for the next command an agent runs. Returns the same words for the clipboard.
     static func say(_ words: String, _ shot: Shot, _ spot: Spot) throws -> String {
         let where_ = about(shot, spot)
-        let name = String(format: "%.0f-%04d.json", Date().timeIntervalSince1970*1000, Int.random(in: 0..<10000))
-        try Reader.put(["about": where_, "says": words, "film": shot.film, "picture": shot.path, "x": spot.x, "y": spot.y], Home.live+"/said/"+name)
+        _ = try leave(words, where_, ["film": shot.film, "picture": shot.path, "x": spot.x, "y": spot.y])
         return "About \(where_): \(words)"
+    }
+    /// Returns the name of the note.
+    static func leave(_ words: String, _ about: String, _ more: [String: Any] = [:]) throws -> String {
+        let name = String(format: "%.0f-%04d.json", Date().timeIntervalSince1970*1000, Int.random(in: 0..<10000))
+        try Reader.put(more.merging(["about": about, "says": words]) { $1 }, Home.live+"/said/"+name)
+        return name
+    }
+    /// What is on screen, when nobody pointed at anything.
+    static func looking(_ shot: Shot) -> String {
+        "The person is looking at \(shot.film), "+(shot.kind == .still ? shot.frame.map { "frame \(Int($0.rounded())), " } ?? "" : "the whole film, ")+"in \(shot.path)"
     }
 
     static var waiting: Int { Reader.list(Home.live+"/said").filter { $0.hasSuffix(".json") }.count }

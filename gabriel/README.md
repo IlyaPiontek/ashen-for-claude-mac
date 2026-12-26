@@ -15,8 +15,8 @@ You need a Mac with Apple silicon (M3 or later traces rays in hardware) and Appl
 
 ```
 ./gabriel still 58     one picture, out/stubborn-egg/still_0058.png
-./gabriel render       the whole film; stop it whenever you like, it resumes
-./gabriel movie        grade, sound, encode → out/stubborn-egg/stubborn-egg.mp4
+./gabriel film preview the whole film at half size, in minutes
+./gabriel film final   the whole film → out/stubborn-egg/stubborn-egg.mp4; stop it whenever you like, it goes on from there
 ```
 
 The first command builds the engine in a few seconds. Nothing is downloaded.
@@ -28,11 +28,24 @@ The first command builds the engine in a few seconds. Nothing is downloaded.
 ```
 
 A window for your Mac, built on your Mac in a few seconds. It shows every picture while it is drawn and keeps the earlier ones.
-Click a spot, say what should change there, and your agent reads it with its next command: the frame, the spot and the name of what
-you clicked on, such as *egg (eggshell)*. When this repository has something new, one click brings it in and builds it. If it does
-not build, everything goes back to how it was.
 
-The app goes online only to read this repository, when it opens and once a day, and to publish your own changes when you press the button.
+**Say what you want.** Click a spot, or just write: *make the handle a little darker*. The app starts
+[Claude Code](https://claude.com/claude-code) on your Mac, with the frame, the spot and the name of what you clicked on, such as
+*egg (eggshell)*. Claude changes the film, draws it and answers beside the picture. You can add something while it works, or stop it.
+An agent that you run elsewhere can have your words instead: it reads them with its next command.
+
+**Buttons for the rest.** Preview, Final Film, Stop and Export. Drawing goes on when you close the window, and a film that was
+stopped continues where it was. If the scene has changed since, the app asks before it throws finished frames away.
+
+**Always up to date.** When this repository has something new, one click brings it in and builds it. If it does not build, everything
+goes back to how it was.
+
+What to know about Claude in the app: it needs Claude Code installed and signed in, and it uses your plan. It is given tools to read
+and change files in this repository and to run `./gabriel`, but none for the internet, and it may not commit or publish. That is a
+fence and not a wall: films are programs, and what it writes into one runs on your Mac with your rights when the film is drawn.
+
+The app itself goes online only to read this repository, when it opens and once a day, and to publish your own changes when you press
+the button. What you say to Claude goes to Anthropic, as in Claude Code.
 
 ## What makes it different
 

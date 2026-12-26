@@ -5,30 +5,37 @@ struct Room: View {
     @EnvironmentObject var model: Model
     @State private var publishing = false
     @State private var note = ""
+    @AppStorage("talk") private var talk = true
 
     var body: some View {
         NavigationSplitView {
             Shelf().navigationSplitViewColumnWidth(min: 210, ideal: 240, max: 340)
         } detail: {
             VStack(spacing: 0) {
-                if model.repo.hasUpdate { News() }
+                if model.repo.hasUpdate { News(claude: model.claude) }
+                if let q = model.ask { Asking(q: q) }
                 Stage().frame(maxWidth: .infinity, maxHeight: .infinity)
-                Foot()
+                Foot(claude: model.claude)
             }
+            // always the same smallest size, whatever comes and goes in here: AppKit ends an app whose window changes it while it is laid out
+            .frame(minWidth: 460, maxWidth: .infinity, minHeight: 360, maxHeight: .infinity)
             .background(Color(white: 0.09))
+            .inspector(isPresented: $talk) { Talk(claude: model.claude).inspectorColumnWidth(min: 240, ideal: 300, max: 460) }
         }
         .navigationTitle(title)
         .navigationSubtitle(model.running.first?.line ?? "")
         .toolbar {
             ToolbarItemGroup {
                 if let step = model.busy { ProgressView().controlSize(.small); Text(step).foregroundStyle(.secondary) }
-                if model.live != nil, model.chosen != nil {
-                    Button { model.choose(nil) } label: { Label("Follow live", systemImage: "dot.radiowaves.left.and.right") }.help("Show what is being drawn now")
+                if model.drawn != nil, model.live == nil || model.chosen != nil {
+                    Button { model.follow() } label: { Label("Follow live", systemImage: "dot.radiowaves.left.and.right") }.help("Show what is being drawn now")
                 }
+                Work(claude: model.claude)
                 if model.repo.unpublished {
                     Button { publishing = true } label: { Label("Publish", systemImage: "arrow.up.circle") }
                         .help("\(model.repo.changed.count) changed files and \(model.repo.ahead) saved versions are not on GitHub yet").disabled(model.busy != nil)
                 }
+                Button { talk.toggle() } label: { Label("Conversation", systemImage: "text.bubble") }.help(talk ? "Hide the conversation" : "Show the conversation")
             }
         }
         .sheet(isPresented: $publishing) { Publish(note: $note, open: $publishing) }
@@ -51,9 +58,9 @@ struct Shelf: View {
     }
     var body: some View {
         List(selection: Binding(get: { model.shown?.path }, set: { p in model.choose(model.shots.first { $0.path == p }) })) {
-            if let l = model.live {
+            if let l = model.drawn {
                 Section("Now") {
-                    Button { model.choose(nil) } label: {
+                    Button { model.follow() } label: {
                         HStack {
                             if let p = model.livePicture { Image(nsImage: p).resizable().aspectRatio(contentMode: .fill).frame(width: 64, height: 36).clipShape(.rect(cornerRadius: 4)) }
                             VStack(alignment: .leading) { Text("Frame \(l.frame)"); Text(plain(l.film)).font(.caption).foregroundStyle(.secondary) }
@@ -65,7 +72,7 @@ struct Shelf: View {
                 Section(plain(film)) { ForEach(model.shots.filter { $0.film == film }) { Row(shot: $0).tag($0.path) } }
             }
         }
-        .overlay { if model.shots.isEmpty && model.live == nil { ContentUnavailableView("Nothing drawn yet", systemImage: "film", description: Text("Pictures appear here as your agent draws them.")) } }
+        .overlay { if model.shots.isEmpty && model.drawn == nil { ContentUnavailableView("Nothing drawn yet", systemImage: "film", description: Text("Pictures appear here as they are drawn.")) } }
     }
 }
 
@@ -108,8 +115,8 @@ struct Stage: View {
                         still = await Task.detached { NSImage(contentsOf: url) }.value
                     }
                 }
-            } else if let live = model.livePicture { Canvas_(image: live) } else {
-                ContentUnavailableView("Waiting for a picture", systemImage: "photo", description: Text("Open the engine's folder with Claude and ask for a scene."))
+            } else if model.live != nil, let live = model.livePicture { Canvas_(image: live) } else {
+                ContentUnavailableView("No picture of \(plain(model.film)) yet", systemImage: "photo", description: Text("Press Preview, or say below what you want to see."))
             }
         }.padding(12)
     }
@@ -178,7 +185,7 @@ struct Cinema: View {
             }
             HStack {
                 Button { toggle() } label: { Image(systemName: plays ? "pause.fill" : "play.fill").frame(width: 20) }
-                    .keyboardShortcut(model.spot == nil ? KeyboardShortcut(.space, modifiers: []) : nil)  // in a note a space is a space
+                    .keyboardShortcut(model.typing ? nil : KeyboardShortcut(.space, modifiers: []))  // in a sentence a space is a space
                     .accessibilityLabel(plays ? "Pause" : "Play")
                 Slider(value: Binding(get: { time }, set: { t in time = t; model.spot = nil; player.seek(to: CMTime(seconds: t, preferredTimescale: 6000), toleranceBefore: .zero, toleranceAfter: .zero) }), in: 0...length)
                 Text("frame \(Int(frame(time)))").monospacedDigit().foregroundStyle(.secondary).frame(width: 90, alignment: .trailing)
@@ -221,38 +228,98 @@ struct Screen: NSViewRepresentable {
     func updateNSView(_ view: Sheet, context: Context) { view.film.player = player }
 }
 
-/// Where to say what should change.
+/// Before a final film, which takes long and may throw work away.
+struct Asking: View {
+    @EnvironmentObject var model: Model
+    let q: Model.Question
+    private static let wait = "This takes from twenty minutes to several hours. Your Mac stays awake meanwhile. You can stop at any time and go on later."
+    private var says: (String, String) {
+        let name = plain(q.film)
+        switch q.how {
+        case "none": return ("Draw the final film of \(name)?", Self.wait)
+        case "same": return ("Go on with the final film of \(name)?", "\(q.frames) frames are finished already. "+Self.wait)
+        case "done": return ("The final film of \(name) is finished", "Nothing has changed since. Starting over draws all of it again and replaces it.")
+        default: return ("\(name) has changed since the last final film", "\(q.frames) finished frames show an older version. Starting over deletes them. Keeping them is faster, but the film may then mix old and new.")
+        }
+    }
+    var body: some View {
+        HStack(alignment: .top) {
+            Image(systemName: "film")
+            VStack(alignment: .leading, spacing: 2) { Text(says.0).fontWeight(.semibold); Text(says.1).foregroundStyle(.secondary).lineLimit(3) }
+            Spacer()
+            Button("Cancel") { model.ask = nil }.keyboardShortcut(.cancelAction)
+            switch q.how {
+            case "none", "same": Button(q.how == "none" ? "Draw Final Film" : "Go On") { model.make(.final) }.buttonStyle(.borderedProminent)
+            case "done": Button("Start Over", role: .destructive) { model.make(.final, "--fresh") }
+            default:
+                Button("Keep Them") { model.make(.final, "--keep") }
+                Button("Start Over", role: .destructive) { model.make(.final, "--fresh") }
+            }
+        }.padding(12).background(.bar)
+    }
+}
+
+/// Which film, and what to do with it.
+struct Work: View {
+    @EnvironmentObject var model: Model
+    @ObservedObject var claude: Claude
+    var body: some View {
+        Picker("Film", selection: Binding(get: { model.film }, set: { model.pick($0) })) { ForEach(model.films, id: \.self) { Text(plain($0)).tag($0) } }
+            .pickerStyle(.menu).help("The film that the buttons and Claude work on")
+        if model.drawing {
+            Button { model.stopDrawing() } label: { Label("Stop", systemImage: "stop.fill") }.labelStyle(.titleAndIcon).help("Stop drawing. Finished frames stay.")
+        } else {
+            Button { model.make(.preview) } label: { Label("Preview", systemImage: "hare") }.labelStyle(.titleAndIcon).disabled(model.rests != nil)
+                .help(model.rests ?? "Draw the whole film at half size, in minutes")
+            Button { model.askFinal() } label: { Label("Final Film", systemImage: "film") }.labelStyle(.titleAndIcon).disabled(model.rests != nil)
+                .help(model.rests ?? "Draw the whole film at full size")
+        }
+        Button { model.export() } label: { Label("Export", systemImage: "square.and.arrow.down") }.labelStyle(.titleAndIcon).disabled(model.shown == nil).help("Save a copy of what you see")
+    }
+}
+
+/// Where to say what should change, here or anywhere.
 struct Foot: View {
     @EnvironmentObject var model: Model
+    @ObservedObject var claude: Claude
     @FocusState private var typing: Bool
+    private var empty: Bool { model.words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let s = model.spot {
-                HStack(spacing: 6) {
+            HStack(spacing: 6) {
+                if let s = model.spot {
                     Image(systemName: "scope")
                     if let t = s.thing { Text(t.name).fontWeight(.medium) } else if s.asking { Text("Looking what is there…").foregroundStyle(.secondary) } else { Text("This spot").fontWeight(.medium) }
-                    Spacer()
-                    Button("Cancel") { model.spot = nil }.keyboardShortcut(.cancelAction)
+                    Button { model.spot = nil } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain).foregroundStyle(.secondary).keyboardShortcut(.cancelAction)
+                        .accessibilityLabel("Forget this spot")
+                } else {
+                    Text(model.said ?? "Click a spot in the picture to talk about it, or just say what you want.").foregroundStyle(.secondary).lineLimit(1)
                 }
-                HStack {
-                    TextField("What should change here?", text: $model.words, axis: .vertical).lineLimit(1...4).textFieldStyle(.roundedBorder).focused($typing).onSubmit { model.send() }
-                    Button("Send") { model.send() }.buttonStyle(.borderedProminent).disabled(model.words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            } else {
-                HStack {
-                    Text(model.said ?? "Click a spot in the picture to tell your agent what should change there.").foregroundStyle(.secondary)
-                    Spacer()
-                    if model.waiting > 0 { Text(model.waiting == 1 ? "1 note waits for your agent" : "\(model.waiting) notes wait for your agent").foregroundStyle(.orange) }
-                }
+                Spacer()
+                if model.elsewhere, model.waiting > 0 { Text(model.waiting == 1 ? "1 note waits" : "\(model.waiting) notes wait").foregroundStyle(.orange) }
+                Menu(model.elsewhere ? "To another agent" : "To Claude") {
+                    Picker("Who gets it", selection: $model.elsewhere) {
+                        Text("Claude starts right away").tag(false)
+                        Text("A note for an agent I run elsewhere").tag(true)
+                    }.pickerStyle(.inline)
+                }.menuStyle(.borderlessButton).fixedSize().foregroundStyle(.secondary)
+            }.frame(height: 20)
+            HStack {
+                TextField(model.spot == nil ? "What should Gabriel do?" : "What should change here?", text: $model.words, axis: .vertical).lineLimit(1...4).textFieldStyle(.roundedBorder)
+                    .focused($typing).onSubmit { model.send() }
+                Button("Send") { model.send() }.buttonStyle(.borderedProminent).disabled(empty)
+                    .help(claude.working && !model.elsewhere ? "Claude is at work and hears this with its next step" : "")
             }
         }
-        .frame(minHeight: 54).padding(12).background(.bar)  // as high as with a note in it, so the picture does not jump
-        .onChange(of: model.spot == nil) { _, none in typing = !none }
+        .padding(12).background(.bar)
+        .onChange(of: model.spot) { old, new in if old == nil, new != nil { typing = true } }
+        .onChange(of: typing) { _, now in model.typing = now }
     }
 }
 
 struct News: View {
     @EnvironmentObject var model: Model
+    @ObservedObject var claude: Claude
     var body: some View {
         HStack(alignment: .top) {
             Image(systemName: "sparkles")
@@ -262,8 +329,8 @@ struct News: View {
                 if model.repo.news.count > 4 { Text("and more").foregroundStyle(.secondary) }
             }
             Spacer()
-            Button("Update") { model.update() }.buttonStyle(.borderedProminent).disabled(model.busy != nil || !model.running.isEmpty)
-                .help(model.running.isEmpty ? "Bring it in, build it and open the app again" : "Gabriel is drawing. Update when it is done.")
+            Button("Update") { model.update() }.buttonStyle(.borderedProminent).disabled(model.busy != nil || model.drawing || claude.working)
+                .help(model.drawing || claude.working ? "Update when nothing is being drawn and Claude is done" : "Bring it in, build it and open the app again")
         }.padding(12).background(.bar)
     }
 }

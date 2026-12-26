@@ -336,6 +336,7 @@ int main(int argc, char **argv) {
                    "  bench               the fixed speed test                   [--steady 6 --note TEXT --log]\n"
                    "  pick <frame> <x> <y>   what is there in the picture, x and y from 0 to 1\n"
                    "  notes               what the person who watches in the app has said\n"
+                   "  film preview|final  the whole way to a film in one command; it goes on where it was stopped\n"
                    "  app                 build and open the Mac app\n",
                 film->name.c_str());
             return 0;
