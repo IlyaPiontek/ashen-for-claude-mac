@@ -39,7 +39,8 @@ Every command takes `--gpu N`, the share of the graphics chip it may use, in per
 `GAB_GPU` does the same, and the app sets it. Several Gabriel programs share one limit. Seconds in logs and in `bench` are seconds of
 the chip, breaks not counted.
 
-`render` and `bench` take the sample plan from `out/<film>/preview/need`, so run `preview` first. `--guide 0` does without.
+`render` and `bench` take the sample plan from `out/<film>/preview/need`, so run `preview` first. `--guide 0` does without. From the same
+plan `render` finds out how many samples are enough, never more than the film's `samples`. `--spp N` sets them by hand.
 
 **You may have been started by the app.** Then its rules are in your system prompt: plain words, one still after a change, no preview or
 final film, because the person has buttons for those.

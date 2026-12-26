@@ -56,6 +56,8 @@ class Prints {
             }
             if (!i || k != m.m[i - 1]) q.word(i << 8 | uint64_t(place[k]));
         }
+        q.num(m.ball);  // solid glass: the engine works with the ball itself, not only with its triangles
+        if (m.ball > 0 && m.mat < s.mat.size()) q.raw(&s.mat[m.mat], sizeof(GMat));
         return q.h;
     }
     void thing(Print &q, const Inst &i) const {
