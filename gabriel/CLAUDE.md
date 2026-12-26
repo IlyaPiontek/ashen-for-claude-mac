@@ -74,6 +74,20 @@ Inspection camera, close enough to see a scratch: `still 210 --eye .05,.03,.06 -
 | `films/stubborn-egg/` | Scene 1: `take.cpp` consequences, `hammer.cpp`, `swing.cpp` hand and clock, `film.cpp` camera and light |
 | `films/heavy-feather/` | Scene 4: `take.cpp` the chain of events, `flight.cpp` the way down, `crockery.cpp`, `oak.cpp`, `feather.cpp`, `barbs.cpp`, `calm.cpp` what shivers faster than a film can show, `smoke.cpp` dust, `film.cpp` camera and light |
 
+## Solid glass
+
+```
+const uint8_t blue = s.glass(V(.01f, .07f, .65f), 2 * R);   // in build: what is left of white light after this many metres of it
+iMarble = s.add(glassBall(R, blue));
+s.put(iMarble, move(p));                                    // in pose, like anything else: SOLID, not GLASS
+```
+
+It bends light, tints it with depth, and up to eight balls gather the sun into a bright patch. The engine reads place and size of a ball
+from its mesh, so there is nothing else to set. Other closed shapes bend light too, but behind them there is a plain shadow. A smaller
+`glassBall` in the same glass, but in a mesh of its own, is a bubble. Something solid inside is seen through the glass, but
+the sun does not light it and the bright patch does not know about it. `GLASS` as a mask is for thin panes and bottles, which let shadows pass.
+How it was tested: `docs/benchmarks.md`.
+
 ## Rules
 
 1. **A film is a pure function of time.** `pose(t)` may not depend on the frame before. That is why frames can be rendered in any

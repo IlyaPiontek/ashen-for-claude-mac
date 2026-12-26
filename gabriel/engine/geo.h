@@ -10,6 +10,7 @@ struct Mesh {
     std::vector<uint32_t> i;
     std::vector<uint8_t> m;  // material per triangle
     uint8_t mat = 0;         // material for the next triangles
+    float ball = 0;          // radius, if this is one ball of solid glass and nothing else: see glassBall
     size_t tris() const { return i.size() / 3; }
     uint32_t v(f3 P, f3 N, f3 A = V(0)) {
         p.push_back(P);
@@ -139,6 +140,17 @@ inline void lathe(Mesh &m, const m4 &xf, const std::vector<f2> &prof, int seg = 
 }
 
 // Smooth curve through points (Catmull-Rom), n samples per span.
+// A ball around the origin. Made of solid glass (Scene::glass) it gathers the sun: the engine knows its shape from `ball`.
+inline Mesh glassBall(float r, uint8_t mat, int n = 256) {
+    Mesh m;
+    m.mat = mat;
+    m.ball = r;
+    std::vector<f2> pr;
+    for (int k = 0; k <= n; k++) pr.push_back(simd_make_float2(std::max(1e-6f * r, r * std::sin(PI * k / n)), -r * std::cos(PI * k / n)));
+    lathe(m, ident(), pr, n * 2);
+    for (size_t k = 0; k < m.p.size(); k++) m.n[k] = unit(m.p[k]);
+    return m;
+}
 inline std::vector<f3> curve(const std::vector<f3> &c, int n) {
     std::vector<f3> o;
     int N = int(c.size());

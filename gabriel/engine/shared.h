@@ -35,10 +35,11 @@ struct GMat {
     float4 sss;   // rgb mean free path in metres, anisotropy
     float4 tp;    // texture parameters
     uint4 tex;    // x: texture function  y: seed  z: flags (1 thin glass, 2 emission is for the eye only, 4 takes damage from contacts,
-                  // 8 a leaf that lets light through, tp.x of it)
+                  // 8 a leaf that lets light through, tp.x of it, 16 solid glass: base is what is left of the light after tp.x metres)
                   // w: baked maps, kind + 16 * first slot (BAKE_PLANE has three slots from fine to coarse, BAKE_TURNED one)
 };
 
+enum { BALLS = 8 };  // of solid glass, that gather the sun: how many there may be
 enum { LIGHT_RECT = 0, LIGHT_SUN = 1, LIGHT_SPHERE = 2, LIGHTS = 12 };  // the last one: how many there may be
 struct GLight {
     float4 o;  // rect: centre, w type · sun: direction to the sun · sphere: centre
@@ -71,6 +72,7 @@ struct GFrame {
                     // green · colour of the brown kind, w: the same for blue
     uint4
         plan;  // x: 1 when the tile plan sets the sample count  y: planned slices before this one  z: samples before the plan  w: tiles across
+    float4 ball[2 * BALLS];  // of solid glass: centre, radius (0: there are no more) · what a metre swallows, index of refraction
 };
 struct GView {                   // one frame's camera, for finding a pixel again in the frames before and after
     float4 eye, right, up, fwd;  // right and up carry the tangent of the half field in w

@@ -75,6 +75,17 @@ struct Scene {
         mat.push_back(m);
         return uint8_t(mat.size() - 1);
     }
+    // Solid glass: it bends light and swallows some of it on the way. `left` is what remains of white light after `deep` metres.
+    // Put it as SOLID. Any closed shape will do, and a hole in it is a bubble. But only a mesh from `glassBall` gathers the sun into a
+    // bright patch; behind every other shape there is a plain shadow.
+    uint8_t glass(f3 left, float deep, float ior = 1.52f) {
+        GMat m = {};
+        m.base = simd_make_float4(left, .02f);
+        m.spec.x = ior;
+        m.tp.x = deep;
+        m.tex.z = 16;
+        return material(m);
+    }
 };
 struct Camera {
     f3 eye = {0, .1f, 1}, at = {0, 0, 0};

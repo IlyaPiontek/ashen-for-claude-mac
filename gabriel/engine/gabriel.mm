@@ -97,6 +97,7 @@ struct Renderer::Impl {
     };
     typedef std::array<id<MTLComputePipelineState>, KERNELS> Pipes;
     Pipes kern, side[2];  // the kernels in use; and two versions of them, to be timed against each other
+    bool glassy = false;  // is anything made of solid glass?
     id<MTLTexture> noise;
     id<MTLBuffer> plan;
     NSMutableArray<id<MTLAccelerationStructure>> *blas;
@@ -166,6 +167,7 @@ struct Renderer::Impl {
             stringWithString:@"#include <metal_stdlib>\n#include <metal_raytracing>\nusing namespace metal; using namespace raytracing;\n"];
         for (NSString *k in [@(define.c_str()) componentsSeparatedByString:@","])
             if (k.length) [s appendFormat:@"#define %@%s\n", k, [k containsString:@" "] ? "" : " 1"];  // switches for experiments
+        if (glassy) [s appendString:@"#define BENDS 1\n"];
         [s appendString:sobolTable()];
         for (const char *f : {"engine/shared.h", "engine/shaders/lib.metal", "engine/shaders/materials.metal",
                  "engine/shaders/memory.metal", "engine/shaders/trace.metal", "engine/shaders/post.metal"}) {
@@ -602,6 +604,11 @@ void Renderer::load(Scene &s) {
         }
         d->mats = [d->dev newBufferWithBytes:s.mat.data() length:s.mat.size() * sizeof(GMat) options:MTLResourceStorageModeShared];
         d->nMat = s.mat.size();
+        for (auto &m : s.mat)
+            if (m.tex.z & 16 && !d->glassy) {  // solid glass needs other kernels. Whoever has none pays nothing for it
+                d->glassy = true;
+                d->kern = d->side[0] = d->compile(getenv("GAB_DEFINE") ?: "");
+            }
         for (int k = 0; k < 2; k++) {
             Damage &g = s.damage[k];
             int W = std::max(1, g.w), H = std::max(1, g.h);
@@ -855,6 +862,19 @@ Stats Renderer::trace(Film &film, Scene &s, float t, const Settings &o) {
             F.bakeT[1] = d->bkT[1];
             F.live[0] = simd_make_float4(s.live[0], recall || o.learn ? s.patch : 0);
             F.live[1] = simd_make_float4(s.live[1], Impl::SLOTS);
+            for (size_t j = 0, b = 0; j < n; j++) {
+                const Inst &i = s.inst[j];
+                const Mesh &m = s.mesh[i.mesh];
+                if (m.ball <= 0 || !di[j].mask) continue;
+                if (b == BALLS) {
+                    fprintf(stderr, "more than %d balls of glass, and the shader has no room for them\n", BALLS);
+                    exit(1);
+                }
+                const GMat &g = s.mat[m.mat];
+                auto eat = [&](float left) { return -std::log(std::max(left, 1e-4f)) / g.tp.x; };
+                F.ball[b * 2] = simd_make_float4(i.xf.columns[3].xyz, m.ball * len(i.xf.columns[0].xyz));
+                F.ball[b++ * 2 + 1] = simd_make_float4(eat(g.base.x), eat(g.base.y), eat(g.base.z), g.spec.x);
+            }
             if (d->dusty) {
                 F.air[0] = simd_make_float4(s.air.lo, 1);
                 F.air[1] = simd_make_float4(1 / s.air.size, 0);

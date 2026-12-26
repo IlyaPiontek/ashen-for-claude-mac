@@ -63,6 +63,10 @@ Every entry cost time once. The left column is what the picture or the log looke
 | A sliver in the crack stands the other way round for one picture | A piece turns by the mean of what its grains do, and past half a turn that mean changes its sign | What it jumps by is taken out |
 | A small triangle in the middle of a shard, as if drawn with a pen | A ring of cracks had cut out a crumb, but it never left its hole | A crack that closes on itself frees nothing. The heap keeps the two apart, the picture shows them as one |
 
+| Bubbles in glass look like beads | `Mesh::add` turns normals the right way round again, so a ball put in inside out is a ball | A path counts whether it is inside. Which way a normal points no longer matters |
+| The sun shines through a wall, but only by way of a glass ball | Light that was worked out by a formula had never asked what stands in between | A shadow ray on either side of the ball |
+| A faint edge on the floor, far from the ball | The formula gave up at a certain distance, where there was still light | Let it reach as far as the light does. It cost nothing |
+
 ## Measuring
 
 | Symptom | Cause | Cure |
@@ -74,6 +78,7 @@ Every entry cost time once. The left column is what the picture or the log looke
 | A number improves, the picture does not | The average hides stains | Error maps by tile, and a second measure for slow stains |
 | A change to the source changes nothing | The build had failed, and the old program ran | The build stops loudly, and what is kept on disk carries the name of the sources it was made from |
 | A film is judged against another one | Both called their reference exposures the same | References carry the name of the film |
+| A feature that is switched off still costs time | A function constant is filled in after the compiler has arranged the code. The kernel for dust stayed 0.8 % longer, too little to be sure of on a warm chip | `#ifdef`. For proof compare the programs themselves: `MTLBinaryArchive` writes them to a file |
 | A fix does not fix | The cause was a good story, not a measurement | First a probe that counts the fault, then the cure, then the same probe again |
 
 ## Sound
