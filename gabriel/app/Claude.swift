@@ -1,5 +1,26 @@
 import Foundation
 
+/// Which Claude works, and how hard it thinks about an order. The model is chosen when a conversation begins and stays: another one would
+/// have to read all of it again. The effort may change with every order, and that costs nothing. How this was measured: docs/benchmarks.md
+enum Mind: String, CaseIterable {
+    case auto, light, thorough
+    var name: String { switch self { case .auto: "Automatic"; case .light: "Saving"; case .thorough: "Always Thorough" } }
+    static var chosen: Mind { Mind(rawValue: UserDefaults.standard.string(forKey: "mind") ?? "") ?? .auto }
+    static var model: String { chosen == .light ? "sonnet" : "opus" }
+
+    /// Told by what is on the table, not by words: people write in many languages.
+    static func effort(_ words: String, files: Int, begins: Bool) -> String {
+        switch chosen {
+        case .light: return "medium"
+        case .thorough: return "high"
+        case .auto:
+            if begins || files > 0 || words.count > 600 { return "high" }
+            let asks = words.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("?")
+            return asks && words.count < 200 ? "low" : "medium"
+        }
+    }
+}
+
 /// Claude, started from the window. One conversation about this engine, one order at a time.
 /// It is the Claude Code on this Mac with the plan the person is signed in with. It may read and change files in the engine's
 /// folder and run `./gabriel`. It has no internet tools, does not commit and does not push.
@@ -12,22 +33,23 @@ import Foundation
         var date = Date()
         var files: [String]?
     }
-    private struct Kept: Codable { var session: String?, lines: [Line] }
+    private struct Kept: Codable { var session: String?, lines: [Line], model: String? }
 
     @Published private(set) var lines: [Line] = []
     @Published private(set) var working = false
     @Published private(set) var doing = ""
-    private var session: String?, process: Process?, stopped = false
+    @Published private(set) var mind = ""        // which Claude is at work and how hard it thinks, for the line under the conversation
+    private var session: String?, model: String?, process: Process?, stopped = false, effort = ""
     private var later: [String] = []             // notes left while it worked. It hears them with its next command, or as the next order
     private static let file = Home.live+"/chat.json"
 
     init() {
         guard let d = FileManager.default.contents(atPath: Self.file), let k = try? JSONDecoder().decode(Kept.self, from: d) else { return }
-        lines = k.lines; session = k.session
+        lines = k.lines; session = k.session; model = k.model
     }
     private func keep() {
         try? FileManager.default.createDirectory(atPath: Home.live, withIntermediateDirectories: true)
-        if let d = try? JSONEncoder().encode(Kept(session: session, lines: lines.suffix(200))) { try? d.write(to: URL(fileURLWithPath: Self.file), options: .atomic) }
+        if let d = try? JSONEncoder().encode(Kept(session: session, lines: lines.suffix(200), model: model)) { try? d.write(to: URL(fileURLWithPath: Self.file), options: .atomic) }
     }
     private func add(_ who: Line.Who, _ text: String, _ files: [String] = []) { lines.append(Line(who: who, text: text, files: files.isEmpty ? nil : files)); keep() }
 
@@ -53,27 +75,29 @@ import Foundation
     private static let mayNot = ["Bash(./gabriel app*)", "Bash(git push *)", "Bash(git commit *)"]
 
     /// `about` is what the person looks at or points at. They need not read it, Claude does.
-    func order(_ words: String, about: String, film: String, files: [String] = []) {
+    func order(_ words: String, about: String, film: String, files: [String] = [], begins: Bool = false) {
         guard !working else { return }
         add(.person, words, files)
         let said = words.isEmpty ? "The person gave you files and said nothing else. Look at them, say in a sentence or two what you see, and ask what to do with them." : words
-        start((about.isEmpty ? "" : about+"\n\n")+said, film: film)
+        start((about.isEmpty ? "" : about+"\n\n")+said, film: film, effort: Mind.effort(words, files: files.count, begins: begins))
     }
     /// The first order for a new film. What was said about other films stays on screen, but Claude begins with a clear head.
     func begin(_ idea: String, about: String, film: String, files: [String]) {
         guard !working else { return add(.trouble, "Claude was at work, so your idea was not sent: \(idea)") }
         session = nil
-        order(idea, about: about, film: film, files: files)
+        order(idea, about: about, film: film, files: files, begins: true)
     }
 
     /// Something said while it works.
     func also(_ words: String, note: String, files: [String] = []) { add(.person, words, files); later.append(note) }
 
-    private func start(_ prompt: String, film: String, again: Bool = false) {
+    private func start(_ prompt: String, film: String, effort: String, again: Bool = false) {
         guard let tool = Self.tool else {
             return add(.trouble, "Claude Code is not installed on this Mac. Install it from claude.com/claude-code, open it once and sign in.")
         }
-        var words = ["-p", "--output-format", "stream-json", "--verbose", "--setting-sources", "project", "--strict-mcp-config", "--permission-mode", "acceptEdits",
+        let model = session == nil ? Mind.model : self.model ?? "opus"       // chats from before this was kept were with Opus
+        self.model = model
+        var words = ["-p", "--model", model, "--effort", effort]+(model == "opus" ? ["--fallback-model", "sonnet"] : [])+["--output-format", "stream-json", "--verbose", "--setting-sources", "project", "--strict-mcp-config", "--permission-mode", "acceptEdits",
                      "--tools", "Bash,Read,Edit,Write,Glob,Grep", "--allowedTools"]+Self.may+["--disallowedTools"]+Self.mayNot+["--append-system-prompt", Self.rules]
         if let session { words += ["--resume", session] }
         let p = Process(), into = Pipe(), out = Pipe(), err = Pipe()
@@ -86,7 +110,7 @@ import Foundation
         p.environment = env
         p.standardInput = into; p.standardOutput = out; p.standardError = err
         do { try p.run() } catch { return add(.trouble, error.localizedDescription) }
-        process = p; working = true; stopped = false; doing = "Thinking"
+        process = p; working = true; stopped = false; doing = "Thinking"; self.effort = effort
         DispatchQueue.global().async { try? into.fileHandleForWriting.write(contentsOf: Data(prompt.utf8)); try? into.fileHandleForWriting.close() }
         DispatchQueue.global().async {
             var complaint = Data()
@@ -108,7 +132,7 @@ import Foundation
             group.wait()
             p.waitUntilExit()
             let said = String(decoding: complaint, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines), code = p.terminationStatus, whole = ended
-            DispatchQueue.main.async { self.done(prompt, film, code, whole, said, again) }
+            DispatchQueue.main.async { self.done(prompt, film, effort, code, whole, said, again) }
         }
     }
 
@@ -116,6 +140,8 @@ import Foundation
     private func hear(_ d: [String: Any]) {
         if let s = d["session_id"] as? String, d["type"] as? String != "result" || d["is_error"] as? Bool != true { session = s }
         switch d["type"] as? String {
+        case "system":
+            if d["subtype"] as? String == "init", let m = d["model"] as? String { mind = Self.short(m)+" · "+effort+" effort" }
         case "assistant":
             for part in (d["message"] as? [String: Any])?["content"] as? [[String: Any]] ?? [] {
                 if part["type"] as? String == "text", let t = (part["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty { add(.claude, t); doing = "Thinking" }
@@ -131,9 +157,9 @@ import Foundation
         }
     }
 
-    private func done(_ prompt: String, _ film: String, _ code: Int32, _ whole: Bool, _ said: String, _ again: Bool) {
+    private func done(_ prompt: String, _ film: String, _ effort: String, _ code: Int32, _ whole: Bool, _ said: String, _ again: Bool) {
         working = false; doing = ""; process = nil
-        if (lost || said.contains("No conversation found")) && !again && !stopped { lost = false; session = nil; keep(); return start(prompt, film: film, again: true) }
+        if (lost || said.contains("No conversation found")) && !again && !stopped { lost = false; session = nil; keep(); return start(prompt, film: film, effort: effort, again: true) }
         lost = false
         if stopped { add(.trouble, "Stopped.") } else if !whole { add(.trouble, said.isEmpty ? "Claude ended without an answer (\(code))." : String(said.suffix(600))) }
         // what nobody heard meanwhile is the next order
@@ -144,7 +170,7 @@ import Foundation
             return about.isEmpty ? says : says.isEmpty ? about : "\(about): \(says)"
         }
         later = []
-        if !open.isEmpty && !stopped { start(open.joined(separator: "\n\n"), film: film) }
+        if !open.isEmpty && !stopped { start(open.joined(separator: "\n\n"), film: film, effort: Mind.effort(open.joined(), files: 0, begins: false)) }
     }
 
     func stop() {
@@ -159,6 +185,12 @@ import Foundation
     func fresh() {
         guard !working else { return }
         session = nil; lines = []; keep()
+    }
+
+    /// claude-opus-5-6 → Opus 5.6
+    nonisolated static func short(_ model: String) -> String {
+        let p = model.replacingOccurrences(of: "claude-", with: "").split(separator: "-").map(String.init).prefix { !($0.count > 3 && $0.allSatisfy(\.isNumber)) }
+        return ([p.first?.capitalized ?? "Claude", p.dropFirst().joined(separator: ".")]).filter { !$0.isEmpty }.joined(separator: " ")
     }
 
     /// What it does, for somebody who does not read code.

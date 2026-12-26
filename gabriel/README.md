@@ -50,6 +50,11 @@ of the graphics chip GABRIEL may use is in the menu: 70 % at most.
 **Always up to date.** When this repository has something new, one click brings it in and builds it. If it does not build, everything
 goes back to how it was.
 
+**As much thinking as an order needs.** Claude Opus works on your films. The app decides how hard it thinks: a lot for a new film or
+when you give it files, normally for a change, little for a question. What it chose stands under the conversation. In the menu, under
+How Claude Works, you can also pick Saving, which uses Claude Sonnet and about half as much of your plan, or Always Thorough. A
+conversation stays with the Claude it began with. How we chose this is in `docs/benchmarks.md`.
+
 What to know about Claude in the app: it needs Claude Code installed and signed in, and it uses your plan. It is given tools to read
 and change files in this repository and to run `./gabriel`, but none for the internet, and it may not commit or publish. That is a
 fence and not a wall: films are programs, and what it writes into one runs on your Mac with your rights when the film is drawn.

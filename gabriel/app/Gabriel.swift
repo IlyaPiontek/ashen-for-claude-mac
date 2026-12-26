@@ -62,6 +62,7 @@ struct Window_: App {
     @NSApplicationDelegateAdaptor private var keeper: Keeper
     @StateObject private var model = Model()
     @AppStorage("chip") private var chip = 70
+    @AppStorage("mind") private var mind = Mind.auto.rawValue
     var body: some Scene {
         Window("Gabriel", id: "main") { Room().environmentObject(model).frame(minWidth: 960, minHeight: 560).preferredColorScheme(.dark).onAppear { Keeper.model = model } }
             .defaultSize(width: 1400, height: 820)
@@ -69,6 +70,7 @@ struct Window_: App {
                 CommandGroup(after: .appInfo) {
                     Button("Look for Updates") { model.look(online: true) }
                     Picker("Use of the Graphics Chip", selection: $chip) { ForEach(Chip.choices, id: \.0) { Text($0.1).tag($0.0) } }
+                    Picker("How Claude Works", selection: $mind) { ForEach(Mind.allCases, id: \.rawValue) { Text($0.name).tag($0.rawValue) } }
                 }
                 CommandGroup(replacing: .newItem) {
                     Button("New Film…") { model.naming = true }.keyboardShortcut("n").disabled(model.rests != nil && !model.film.isEmpty)
