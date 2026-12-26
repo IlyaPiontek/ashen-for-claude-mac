@@ -103,6 +103,29 @@ drawing, use as macOS reports it for the whole Mac:
   47.8, against 43.3 for the finished egg film. So this is a trade and not a free gain: the starter had been cleaner than the others.
 - Many tiny breaks do not work: half of the time in pieces of 10 ms is reported as 83 %. Hence bursts of about 0.7 s.
 
+## Which Claude, and how hard it thinks
+
+The app starts Claude Code for every order. The same orders, given as the app gives them, each run once in a copy of its own. Cost is what
+the same work would cost at the prices of the API. On a plan it is a measure of how much of the plan is used.
+
+| Order | Claude | Cost | Time of the model | What came out |
+|---|---|---|---|---|
+| "How long is the film, and what happens in it?" | Haiku 5.5, medium | $0.004 | 10 s | right about the length, but it saw the egg roll across the table |
+| | Sonnet 5.6, low | $0.05 | 8 s | right |
+| | Opus 5.6, low | $0.09 | 8 s | right |
+| | Opus 5.6, medium | $0.09 | 9 s | right |
+| Egg duck egg blue, more speckles, camera closer and lower | Sonnet 5.6, medium | $0.40 | 83 s | mint green, faint speckles, reported as a strong blue |
+| | Opus 5.6, low | $0.71 | 72 s | as asked |
+| | Opus 5.6, medium | $0.82 | 90 s | as asked, speckles a little finer |
+| A new film: a brass bell swings, rings and comes to rest | Sonnet 5.6, high | $1.46 | 356 s | good. The dark iron hook looks like chrome, the scratches are coarse |
+| | Opus 5.6, medium | $2.69 | 370 s | good, close to the next one |
+| | Opus 5.6, high | $2.87 | 448 s | the best: the clapper shows as it swings, black hook, fine scratches |
+
+- **Hence:** Opus, with high effort for a new film or for files, medium for a change, low for a question. "Saving" in the menu is Sonnet.
+- **Effort is nearly free to change, the model is not.** Within one conversation another effort kept everything that was already read
+  (8.8 of 8.8 thousand tokens). Another model read it again. So the model is chosen when a conversation begins.
+- **What this cannot say:** once each is no more than an impression, and nobody has tried high effort for files against medium.
+
 ## What did not
 
 | Idea | Result |

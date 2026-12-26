@@ -23,11 +23,12 @@ struct Talk: View {
             HStack(spacing: 8) {
                 if claude.working {
                     ProgressView().controlSize(.small)
-                    Text(claude.doing).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                    Text(claude.doing).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).help(claude.mind)
                     Spacer()
                     Button("Stop Claude") { claude.stop() }
                 } else {
-                    Text("Uses your Claude plan").font(.caption).foregroundStyle(.tertiary)
+                    Text(claude.mind.isEmpty ? "Uses your Claude plan" : claude.mind).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
+                        .help("Uses your Claude plan. To change it, open the menu Gabriel, How Claude Works. Another Claude comes in with the next new conversation")
                     Spacer()
                     Button("New Conversation") { claude.fresh() }.disabled(claude.lines.isEmpty).help("Claude forgets what was said. The films stay as they are.")
                 }

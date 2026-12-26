@@ -71,7 +71,7 @@ Inspection camera, close enough to see a scratch: `still 210 --eye .05,.03,.06 -
 | `engine/prints.h` | A fingerprint for every frame, to find out which ones a change has touched. Whatever a frame depends on must be in it |
 | `engine/pace.h` | Bursts and breaks: keeps the chip below the limit. Every command buffer goes through it |
 | `engine/live.h`, `live.mm` | What the app reads: `out/.live`. Also `pick` and `notes` |
-| `app/` | The Mac app in Swift. `Library.swift` reads `out/`, `Repo.swift` updates and publishes, `Claude.swift` starts Claude Code for an order, `Film.swift` the buttons for whole films, `NewFilm.swift` begins one, `Given.swift` takes files from the person and makes them readable, `Room.swift` is the window and `Talk.swift` the conversation in it. `build.sh` makes it here |
+| `app/` | The Mac app in Swift. `Library.swift` reads `out/`, `Repo.swift` updates and publishes, `Claude.swift` starts Claude Code for an order and decides how hard it thinks (`Mind`), `Film.swift` the buttons for whole films, `NewFilm.swift` begins one, `Given.swift` takes files from the person and makes them readable, `Room.swift` is the window and `Talk.swift` the conversation in it. `build.sh` makes it here |
 | `app/icon/` | The logo as the app uses it. `make.sh` draws it again from `films/logo/logo.cpp`, in a minute |
 | `tools/film.sh` | `./gabriel film`: the whole way to a film, and which version of the scene its frames show |
 | `tools/new.sh` | `./gabriel new`. It knows a few lines of the starter by heart |
