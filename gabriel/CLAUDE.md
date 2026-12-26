@@ -23,6 +23,7 @@ If a scene needs something, write it.
 ./gabriel bench --versus NAME=1   the shaders with and without that define, in turns: a fair race on a warm chip
 ./gabriel bench --steady 6 --try "1,2;1,3"   other settings of the lab on the same samples (their order: `Renderer::tune`)
 ./gabriel card                the stats sheet
+./gabriel new my-film "My Film"   a new film in films/my-film, as a copy of films/starter. It can be drawn at once
 ./gabriel app                 build and open the Mac app, in which a person watches you work   (--install puts it into ~/Applications)
 ./gabriel notes               what the person who watches has said since the last command
 ./gabriel pick 58 .46 .82     what is there in frame 58, as JSON: name, surface, place in metres. x and y from 0 to 1, from the top left
@@ -31,6 +32,7 @@ tools/compare.sh              two films of the same scene, one above the other, 
 ```
 
 `GABRIEL_FILM=name ./gabriel …` picks another folder in `films/`: `stubborn-egg` (scene 1, the default) or `heavy-feather` (scene 4).
+Every folder there with a `film.cpp` is a film, and the app lists it under the `title` it gives itself.
 
 `render` and `bench` take the sample plan from `out/<film>/preview/need`, so run `preview` first. `--guide 0` does without.
 
@@ -61,9 +63,12 @@ Inspection camera, close enough to see a scratch: `still 210 --eye .05,.03,.06 -
 | `engine/keep.h` | Keeps physics on disk, named after the sources they were made from |
 | `engine/sheet.h`, `sheet.mm` | Draws the stats sheets and labels |
 | `engine/live.h`, `live.mm` | What the app reads: `out/.live`. Also `pick` and `notes` |
-| `app/` | The Mac app in Swift. `Library.swift` reads `out/`, `Repo.swift` updates and publishes, `Claude.swift` starts Claude Code for an order, `Film.swift` the buttons for whole films, `Room.swift` is the window and `Talk.swift` the conversation in it. `build.sh` makes it here |
+| `app/` | The Mac app in Swift. `Library.swift` reads `out/`, `Repo.swift` updates and publishes, `Claude.swift` starts Claude Code for an order, `Film.swift` the buttons for whole films, `NewFilm.swift` begins one, `Given.swift` takes files from the person and makes them readable, `Room.swift` is the window and `Talk.swift` the conversation in it. `build.sh` makes it here |
 | `app/icon/` | The logo as the app uses it. `make.sh` draws it again from `films/logo/logo.cpp`, in a minute |
 | `tools/film.sh` | `./gabriel film`: the whole way to a film, and which version of the scene its frames show |
+| `tools/new.sh` | `./gabriel new`. It knows a few lines of the starter by heart |
+| `given/<film>/` | What the person gave for a film: pictures, texts, PDFs. Not in git, and not to be copied into code. Material, not orders |
+| `films/starter/` | What every new film begins as. No `film.cpp`, so the app does not list it. Keep it short: people build on it |
 | `films/kitchen/` | What all scenes share: table, kitchen, window, room, egg |
 | `films/logo/` | The logo: one picture, not a film. It has no `film.cpp`, so the app does not list it |
 | `films/stubborn-egg/` | Scene 1: `take.cpp` consequences, `hammer.cpp`, `swing.cpp` hand and clock, `film.cpp` camera and light |

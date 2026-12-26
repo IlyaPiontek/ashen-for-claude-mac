@@ -5,6 +5,7 @@ struct Room: View {
     @EnvironmentObject var model: Model
     @State private var publishing = false
     @State private var note = ""
+    @State private var over = false
     @AppStorage("talk") private var talk = true
 
     var body: some View {
@@ -15,11 +16,13 @@ struct Room: View {
                 if model.repo.hasUpdate { News(claude: model.claude) }
                 if let q = model.ask { Asking(q: q) }
                 Stage().frame(maxWidth: .infinity, maxHeight: .infinity)
-                Foot(claude: model.claude)
+                Foot(claude: model.claude, tray: model.tray)
             }
             // always the same smallest size, whatever comes and goes in here: AppKit ends an app whose window changes it while it is laid out
             .frame(minWidth: 460, maxWidth: .infinity, minHeight: 360, maxHeight: .infinity)
             .background(Color(white: 0.09))
+            .overlay { if over { RoundedRectangle(cornerRadius: 10).strokeBorder(Color.accentColor, lineWidth: 3).padding(4).allowsHitTesting(false) } }
+            .dropDestination(for: URL.self) { files, _ in model.tray.add(files); return !files.isEmpty } isTargeted: { over = $0 }
             .inspector(isPresented: $talk) { Talk(claude: model.claude).inspectorColumnWidth(min: 240, ideal: 300, max: 460) }
         }
         .navigationTitle(title)
@@ -38,6 +41,7 @@ struct Room: View {
                 Button { talk.toggle() } label: { Label("Conversation", systemImage: "text.bubble") }.help(talk ? "Hide the conversation" : "Show the conversation")
             }
         }
+        .sheet(isPresented: $model.naming, onDismiss: { model.newTray.clear() }) { NewFilm(tray: model.newTray, open: $model.naming) }
         .sheet(isPresented: $publishing) { Publish(note: $note, open: $publishing) }
         .alert("That did not work", isPresented: Binding(get: { model.trouble != nil }, set: { if !$0 { model.trouble = nil } })) { Button("OK") {} } message: { Text(model.trouble ?? "") }
         .onAppear { model.start() }
@@ -116,7 +120,7 @@ struct Stage: View {
                     }
                 }
             } else if model.live != nil, let live = model.livePicture { Canvas_(image: live) } else {
-                ContentUnavailableView("No picture of \(plain(model.film)) yet", systemImage: "photo", description: Text("Press Preview, or say below what you want to see."))
+                ContentUnavailableView("No picture of \(plain(model.film)) yet", systemImage: "photo", description: Text(model.busy == nil ? "Press Preview, or say below what you want to see." : "It comes in a few seconds."))
             }
         }.padding(12)
     }
@@ -266,6 +270,8 @@ struct Work: View {
     var body: some View {
         Picker("Film", selection: Binding(get: { model.film }, set: { model.pick($0) })) { ForEach(model.films, id: \.self) { Text(plain($0)).tag($0) } }
             .pickerStyle(.menu).help("The film that the buttons and Claude work on")
+        Button { model.naming = true } label: { Label("New Film", systemImage: "plus") }.labelStyle(.titleAndIcon).disabled(model.rests != nil && !model.film.isEmpty)
+            .help(model.rests ?? "Begin a film with a name and an idea")
         if model.drawing {
             Button { model.stopDrawing() } label: { Label("Stop", systemImage: "stop.fill") }.labelStyle(.titleAndIcon).help("Stop drawing. Finished frames stay.")
         } else {
@@ -282,10 +288,12 @@ struct Work: View {
 struct Foot: View {
     @EnvironmentObject var model: Model
     @ObservedObject var claude: Claude
+    @ObservedObject var tray: Tray
     @FocusState private var typing: Bool
-    private var empty: Bool { model.words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var empty: Bool { model.words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && tray.good.isEmpty }
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
+            Papers(tray: tray)
             HStack(spacing: 6) {
                 if let s = model.spot {
                     Image(systemName: "scope")
@@ -305,9 +313,11 @@ struct Foot: View {
                 }.menuStyle(.borderlessButton).fixedSize().foregroundStyle(.secondary)
             }.frame(height: 20)
             HStack {
+                Button { tray.choose() } label: { Image(systemName: "paperclip") }.buttonStyle(.borderless).accessibilityLabel("Add files")
+                    .help("Give Claude pictures, texts, PDFs or zip files. You can also drop them on the window")
                 TextField(model.spot == nil ? "What should Gabriel do?" : "What should change here?", text: $model.words, axis: .vertical).lineLimit(1...4).textFieldStyle(.roundedBorder)
                     .focused($typing).onSubmit { model.send() }
-                Button("Send") { model.send() }.buttonStyle(.borderedProminent).disabled(empty)
+                Button("Send") { model.send() }.buttonStyle(.borderedProminent).disabled(empty || tray.busy || model.busy != nil)
                     .help(claude.working && !model.elsewhere ? "Claude is at work and hears this with its next step" : "")
             }
         }

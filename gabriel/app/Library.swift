@@ -51,7 +51,22 @@ struct Running: Equatable {
     }
 }
 
-func plain(_ film: String) -> String { film.split(separator: "-").map { $0.prefix(1).uppercased()+$0.dropFirst() }.joined(separator: " ") }
+/// The titles that the films give themselves, by folder.
+enum Titles {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var known: [String: String] = [:]
+    static func of(_ film: String) -> String? { lock.withLock { known[film] } }
+    static func read(_ films: [String]) {
+        var all: [String: String] = [:]
+        for f in films {
+            guard let text = try? String(contentsOfFile: "\(Home.engine)/films/\(f)/film.cpp", encoding: .utf8), let m = text.firstMatch(of: #/\btitle = "((?:\\.|[^"\\])+)"/#) else { continue }
+            all[f] = String(m.1).replacing(#/\\(.)/#) { String($0.1) }
+        }
+        lock.withLock { known = all }
+    }
+}
+
+func plain(_ film: String) -> String { Titles.of(film) ?? film.split(separator: "-").map { $0.prefix(1).uppercased()+$0.dropFirst() }.joined(separator: " ") }
 
 enum Reader {
     static let disk = FileManager.default

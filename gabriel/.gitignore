@@ -5,3 +5,4 @@ bench/diff_*.png
 .DS_Store
 bench/steady_*.png
 bench/ref_*.png
+given/

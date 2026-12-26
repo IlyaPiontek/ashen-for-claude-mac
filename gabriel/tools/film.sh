@@ -27,7 +27,7 @@ if [[ $KIND == final && $(state $O) == other && $HOW != --fresh && $HOW != --kee
   echo "There are $(frames $O) finished frames of another version of this scene. Say --fresh or --keep." >&2; exit 3
 fi
 $ROOT/gabriel build
-BIN=$ROOT/build/$FILM-film; cp -f $ROOT/build/$FILM $BIN  # its own copy: somebody may change and build the scene meanwhile
+BIN=$ROOT/build/$FILM.film; cp -f $ROOT/build/$FILM $BIN  # its own copy: somebody may change and build the scene meanwhile
 /usr/bin/caffeinate -i -w $$ &                             # the Mac stays awake as long as this runs
 export GAB_EARS=0                                          # what a person says is for an agent, and none is reading here
 
