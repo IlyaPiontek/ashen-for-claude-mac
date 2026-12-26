@@ -396,6 +396,71 @@ kernel void mist(uint2 p [[thread_position_in_grid]], constant GFrame &F [[buffe
     }
 }
 
+// ---- solid glass --------------------------------------------------------------------------------
+inline float mirrored(float c, float eta) {  // Fresnel, exact. eta: index on this side over index on the other
+    const float s2 = eta * eta * (1.f - c * c);
+    if (s2 >= 1.f) return 1.f;
+    const float t = sqrt(1.f - s2), a = (eta * c - t) / (eta * c + t), b = (c - eta * t) / (c + eta * t);
+    return .5f * (a * a + b * b);
+}
+constant float SPARK = 60.f, KNOT = 90.f;  // brightest glint of the sun on glass; how often a ball may fold its light over itself
+constant int STEPS = 8, HALVINGS = 7;  // to find those rays: where to look, and how closely
+// The sun is too small for a path to find it through a ball of glass by chance. But the way through a ball is known: a ray that meets
+// it at a distance a from its axis leaves it at a known place in a known direction. So for every point p the rays that end there can be
+// found, up to three of them. Each brings the light of a thin ring, squeezed into the ring where it lands. d points to a spot on the sun,
+// all lengths are in radii. Returns the reflected light for a sun of strength 1.
+inline float3 through(float4 ball, float4 glass, constant GLight &sun, thread const Tracer &sh, instance_acceleration_structure tlas,
+    thread const Bsdf &B, float3 v, float3 t1, float3 b1, float3 n, float3 ng, float3 p, float3 d, thread float &rays) {
+    const float R = ball.w, ior = glass.w;
+    const float3 q = (p - ball.xyz) / R, ax = -d;
+    const float z = dot(q, ax), rho = max(length(q - ax * z), 1e-4f);
+    if (z < .2f || z > 60.f || rho > 1.f + z * 14.f || dot(q, q) < 1.f) return 0;
+    const float3 e = (q - ax * z) / rho;
+    // The outermost rays are bent by more than 1.5, bring next to nothing and land anywhere: here is where that begins.
+    const float2 far = float2(ior * cos(.75f) - 1.f, ior * sin(.75f));
+    const float top = far.x > 0.f ? min(far.y / length(far), .9995f) : .9995f;
+    float3 sum = 0;
+    float was = 0, h0 = 0;
+    for (int k = 1; k <= STEPS; k++) {
+        const float x = float(k) / float(STEPS), now = top * x * (2.f - x);  // closer steps towards the rim, where light bends most
+        const float ti = asin(now), tt = asin(now / ior), ph = 2.f * tt - ti;
+        const float h1 = sin(ph) - tan(2.f * (ti - tt)) * (z - cos(ph));  // how far from the axis it lands
+        for (int s = -1; s <= 1; s += 2) {  // on the side where it came in, or it has crossed the axis
+            const float want = float(s) * rho;
+            if ((h0 - want) * (h1 - want) >= 0.f) continue;
+            float lo = was, hi = now, a = was, dev = 0, th = 0, pe = 0, tr = 0;
+            const bool up = h1 > h0;
+            for (int i = 0; i < HALVINGS; i++) {
+                a = .5f * (lo + hi);
+                th = asin(a), tr = asin(a / ior), pe = 2.f * tr - th, dev = 2.f * (th - tr);
+                if ((sin(pe) - tan(dev) * (z - cos(pe)) < want) == up) lo = a;
+                else hi = a;
+            }
+            const float3 in = -ax * cos(th) + e * (float(s) * a), out = ax * cos(pe) + e * (float(s) * sin(pe)), w = normalize(out - q);
+            if (dot(w, ng) <= 0.f || dot(w, ax) >= 0.f) continue;
+            float g;
+            const float2 uv = sunGate(sun, ball.xyz + in * R, d, g);
+            if (g <= 0.f || !pane(uv, sun.p)) continue;
+            // how the ring grows with its distance from the axis
+            const float dt = 1.f / max(cos(th), 1e-3f), dr = 1.f / (ior * cos(tr)), dp = 2.f * dr - dt, dd = 2.f * (dt - dr), ta = tan(dev);
+            const float slope = cos(pe) * dp - (1.f + ta * ta) * dd * (z - cos(pe)) - ta * sin(pe) * dp;
+            const float ring = min(a / max(rho * abs(slope), 1e-6f), KNOT), f = mirrored(cos(th), 1.f / ior);
+            const float3 l = evalBsdf(B, v, float3(dot(w, t1), dot(w, b1), dot(w, n))).rgb * exp(-glass.rgb * (2.f * R * cos(tr))) *
+                             (sq(1.f - f) * ring / max(-dot(w, ax), .05f));
+            if (all(l <= 0.f)) continue;
+            // nothing may stand between the ball and this point, nor between the ball and the sun
+            rays += 1.f;
+            if (sh.intersect(ray(p, w, 0.f, length(out - q) * R * .9995f), tlas, M_SHADOW).type != intersection_type::none) continue;
+            rays += 1.f;
+            if (sh.intersect(ray(ball.xyz + in * (R * 1.0002f + 2e-5f), d, 0.f, 20.f), tlas, M_SHADOW).type == intersection_type::none)
+                sum += l;
+        }
+        was = now;
+        h0 = h1;
+    }
+    return sum;
+}
+
 constant uint ASK = 2, STOP = 2;  // lights asked at the first surface; bounces before a dim path may be given up
 constant float GLINT = .24f;      // least share of rays that follow the faint mirror image in glass
 kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buffer(0)]],
@@ -458,6 +523,8 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
         float far = 0, axis = dot(rd, F.fwd.xyz);         // path length to the first thing that is not glass
         float wid = 0, spr = 2.f * F.right.w / float(W);  // how wide the ray has become, how fast it spreads
         bool first = true;
+        bool clear = true, bent = false, wet = false;  // nothing but glass so far; solid glass since the last thing; inside of it
+        float3 thirst = 0;                             // what a metre of this glass swallows
         uint patch = NOWHERE;  // while learning: the patch this path tells about, and what a unit of light is worth there
         float unit = 1;
         for (uint b = 0; b < F.ctl.x; b++) {
@@ -508,6 +575,17 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
                     V = float4(mist.sample(stack, float3(s * float2(.5f, -.5f) + .5f, (u * float(SHEETS - 1) + .5f) / float(SHEETS))));
                 }
             }
+            // The sun itself, seen in solid glass or through it. Paths that come from a surface leave it to `through`.
+            if (GLASSY && bent && (clear || SLOW) && h.type == intersection_type::none)
+                for (uint i = 0; i < nl; i++) {
+                    constant GLight &l = lights[i];
+                    if (int(l.o.w + .5f) != LIGHT_SUN || dot(rd, l.o.xyz) < 0.f || length(cross(rd, l.o.xyz)) > l.n.x) continue;
+                    float g;
+                    const float2 uv = sunGate(l, ro, rd, g);
+                    if (g <= 0.f || !pane(uv, l.p)) continue;
+                    const float3 e = T * l.e.rgb;
+                    L += clear ? e * min(1.f, SPARK / max(max3(e.r, e.g, e.b), 1e-6f)) : e;
+                }
             // area lights live outside the geometry; a path that runs into one is weighed against having asked for it
             for (uint i = 0; i < nl; i++) {
                 constant GLight &l = lights[i];
@@ -547,6 +625,7 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
                 L += T * e;
                 break;
             }
+            if (GLASSY && wet) T *= exp(-thirst * h.distance);
             // Has this light been asked before?
             const float cell = F.live[0].w;
             if (!SLOW && !first && patch == NOWHERE && cell > 0.f && wid + h.distance * spr > cell && h.distance > NEAR * cell) {
@@ -589,7 +668,7 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
             if (dot(n, rd) > -.02f) n = normalize(n - rd * (dot(n, rd) + .02f));
             S.rough = max(S.rough, rmin);
             S.coatRough = max(S.coatRough, rmin);
-            if (any(S.emit > 0.f) && ((m.tex.z & 2u) == 0u || b == 0)) L += T * S.emit;
+            if (any(S.emit > 0.f) && ((m.tex.z & 2u) == 0u || b == 0 || (GLASSY && clear && bent))) L += T * S.emit;
             if (first && !(m.tex.z & 1u)) {
                 first = false;
                 seen += 1.f;
@@ -618,6 +697,27 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
                 pdf = -1.f;
                 continue;
             }
+            if (GLASSY && (m.tex.z & 16u)) {  // solid glass: mirrored, or bent on its way in or out
+                float3 s = normalize(xfV(P.I->o2w, P.no));
+                if (dot(s, rd) > 0.f) s = -s;
+                const float eta = wet ? m.spec.x : 1.f / m.spec.x, f = mirrored(-dot(rd, s), eta);
+                const float pr = f >= 1.f ? 1.f : b == 0 && !SLOW ? GLINT + (1.f - 1.6f * GLINT) * f : f;
+                const bool back = next4(R).x < pr;
+                T *= back ? f / pr : (1.f - f) / (1.f - pr);
+                rd = back ? reflect(rd, s) : normalize(refract(rd, s, eta));
+                const float3 to = back ? ng : -ng;  // the side of the surface where it goes on, whatever the smooth normal says
+                rd = normalize(rd + to * max(1e-3f - dot(rd, to), 0.f));
+                ro = P.p + to * 2e-5f;
+                if (!back) {
+                    wet = !wet;
+                    thirst = -log(max(m.base.rgb, 1e-4f)) / m.tp.x;
+                }
+                bent = true;
+                pdf = -1.f;
+                if (max3(T.r, T.g, T.b) < 1e-4f) break;
+                continue;
+            }
+            clear = bent = false;
             float3 t1, b1;
             basis(n, t1, b1);
             float3 v = float3(-dot(rd, t1), -dot(rd, b1), max(-dot(rd, n), 1e-4f));
@@ -689,6 +789,17 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
             // evenly spread over the odds.
             const uint ask = LEARN && patch == NOWHERE ? 0u : b == 0 && !SLOW ? ASK : 1u;
             asked = float(ask);
+            if (GLASSY && !SLOW && ask > 0u)
+                for (uint i = 0; i < nl; i++) {
+                    if (int(lights[i].o.w + .5f) != LIGHT_SUN) continue;
+                    const LS l = sampleLight(lights[i], p, ul.yz);
+                    float3 e = 0;
+                    for (uint j = 0; j < BALLS && F.ball[j * 2u].w > 0.f; j++)
+                        e += through(F.ball[j * 2u], F.ball[j * 2u + 1u], lights[i], sh, tlas, B, v, t1, b1, n, ng, p, l.w, rays);
+                    e *= T * lights[i].e.rgb / l.pdf;
+                    const float mx = max3(e.r, e.g, e.b);
+                    L += b > 0 && mx > F.clampv.x ? e * F.clampv.x / mx : e;
+                }
             for (uint j = 0; j < ask && tot > 0.f; j++) {
                 float r = fract(ul.x + float(j) / float(ask)) * tot;
                 uint i = 0;

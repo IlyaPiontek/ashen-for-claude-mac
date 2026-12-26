@@ -6,6 +6,11 @@
 // nothing is looked up.
 constant bool LEARN [[function_constant(1)]];
 constant bool DUSTY [[function_constant(2)]];  // is there powder in the air of this frame?
+#ifdef BENDS  // is anything in this film made of solid glass? Known before the shaders are compiled, so that films without any carry
+constant bool GLASSY = true;  // no trace of it. As a function constant it left the kernel for dust 0.8 % longer
+#else
+constant bool GLASSY = false;
+#endif
 constant uint NOWHERE = 0xffffffffu, PROBES = 12;
 constant float NEAR = 4.f;  // a path must have flown this many patches, or it would notice how coarse they are
 

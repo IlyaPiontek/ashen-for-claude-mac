@@ -160,7 +160,7 @@ int pick(Film &film, Scene &s, float frame, float x, float y, const Settings &o)
             const uint8_t mat = h.tri < m.m.size() ? m.m[h.tri] : m.mat;
             const f3 p = c.eye + d * h.t;
             return [@{
-                @"thing" : @(m.name.c_str()), @"surface" : @(mat < s.mat.size() ? surface(s.mat[mat].tex.x) : ""), @"material" : @(mat),
+                @"thing" : @(m.name.c_str()), @"surface" : @(mat < s.mat.size() ? s.mat[mat].tex.z & 16 ? "solid glass" : surface(s.mat[mat].tex.x) : ""), @"material" : @(mat),
                 @"mesh" : @(s.inst[h.inst].mesh), @"number" : @(s.inst[h.inst].id), @"at" : @[ neat(p.x), neat(p.y), neat(p.z) ], @"away" : neat(h.t)
             } mutableCopy];
         };

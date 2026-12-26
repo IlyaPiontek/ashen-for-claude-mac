@@ -62,11 +62,30 @@ These came with the second film. They were measured at 32 samples on frames 60, 
 | Work the cloud out once the way the lens sees it, for 96 distances, instead of looking into it 14 times with every ray | no faster, but the grain in the dust is gone |
 | **Ask how many samples a film needs.** One strong beam makes less noise than four soft windows | 40 instead of 64, a third less time, for @@DB@@ dB on the final cut |
 
+## Solid glass
+
+The sun is so small that a path almost never finds it through a ball of glass. But the way through a ball is known, so the engine works
+out which rays end at a point, instead of waiting for luck. Is that the same light? `GAB_DEFINE=PLAIN` switches the formula off and lets
+paths find the sun by chance. A plain floor, two balls, and two bars in the way, one before a ball and one behind:
+
+![Left: 12,000 samples a pixel and chance. Right: the formula with 1,024](solid-glass/chance-and-formula.jpg)
+
+| | Result |
+|---|---|
+| Light in the shadow of the blue ball, against chance | 95 to 97 % |
+| The same around the balls and behind the amber one | 98 to 100 % |
+| What is missing | Sun that is mirrored by the ball, outside or inside. Leave that out on both sides, and it is 98 to 101 % everywhere |
+| Noise before smoothing | formula: 32 dB after 0.19 s · chance: 19 dB after 4.9 s |
+| 8 steps to find the rays instead of 96 | same light within 0.1 % |
+| Cost in a film with a marble | about a fifth more time than the same glass without its bright patch |
+| Cost in a film without glass | none: the chip gets the same program, byte for byte, and draws the same picture |
+
 ## What did not
 
 | Idea | Result |
 |---|---|
 | Other shapes of thread groups | no difference |
+| Smooth a solid ball by what lies behind it, like thin glass | 39.9 dB instead of 43.4. The picture in a ball moves unlike the things in it |
 | Fast-trace acceleration structures | next to nothing on this scene |
 | Giving up dim paths earlier | saves less time than it costs in noise |
 | Cheaper choice of lights deeper in the path | same |
