@@ -35,7 +35,8 @@ struct GMat {
     float4 sss;   // rgb mean free path in metres, anisotropy
     float4 tp;    // texture parameters
     uint4 tex;    // x: texture function  y: seed  z: flags (1 thin glass, 2 emission is for the eye only, 4 takes damage from contacts,
-                  // 8 a leaf that lets light through, tp.x of it, 16 solid glass: base is what is left of the light after tp.x metres)
+                  // 8 a leaf that lets light through, tp.x of it, 16 solid glass: base is what is left of the light after tp.x metres,
+                  // 32 with 16: a cornea, put as GLASS, 64 a hair: tp.x its thickness, tp.y and tp.z how rough along and around)
                   // w: baked maps, kind + 16 * first slot (BAKE_PLANE has three slots from fine to coarse, BAKE_TURNED one)
 };
 
@@ -116,7 +117,9 @@ enum {
     TEX_GLAZE = 15,
     TEX_CLAY = 16,
     TEX_VANE = 17,
-    TEX_SPLIT = 18
+    TEX_SPLIT = 18,
+    TEX_SKIN = 19,
+    TEX_HAIR = 20
 };
 
 #endif

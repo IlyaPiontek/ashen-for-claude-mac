@@ -12,5 +12,9 @@ Ashen Engine, its forks or CineForge.
 The Stubborn Egg and The Heavy Feather retell the first and the fourth scene of a clip
 that was made with an Ashen engine. No footage, model, texture or sound of that clip is used.
 
+People are bent from the ICT-FaceKit head (https://github.com/USC-ICT/ICT-FaceKit, MIT License,
+Copyright (c) 2020 USC Institute for Creative Technologies). Its data is not part of this
+repository: tools/people.py makes a file from it on your own machine.
+
 "Claude" is a trademark of Anthropic. "Apple", "Mac", "MacBook Air" and "Metal" are
 trademarks of Apple Inc. This is independent work, not made or endorsed by either.

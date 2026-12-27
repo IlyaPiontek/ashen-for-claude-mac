@@ -33,6 +33,14 @@ The code in this repo was written for it. The ideas have authors.
 - How a flat thing falls through air: Andersen, Pesavento and Wang 2005, "Unsteady aerodynamics of fluttering and tumbling plates"
 - Air that carries the dust: Stam 1999, "Stable Fluids"; Fedkiw, Stam and Jensen 2001, "Visual Simulation of Smoke"
 
+**People**
+- The shape of heads and expressions: Li et al. 2020, "Learning Formation of Physically-Based Face Attributes", and its
+  [ICT-FaceKit](https://github.com/USC-ICT/ICT-FaceKit) (MIT)
+- Round shapes from coarse nets: Catmull and Clark 1978
+- Skin colour from blood and pigment: Kubelka and Munk 1931, with the absorption of haemoglobin and melanin
+- Light in hair: Marschner et al. 2003, d'Eon et al. 2011, Chiang et al. 2016
+- What a digital human needs, and how much of it is code: [nobody](https://github.com/EddizEge/nobody) by Ediz Ege Mercan. Read, not copied
+
 **Engine**
 - The idea of a film engine an AI can direct: [Ashen Engine](https://github.com/nkieswetter/ashen-engine) by Nick
 - A window in which a person watches an agent work, and points at what should change: the Mac app of

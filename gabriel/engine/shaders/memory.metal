@@ -11,6 +11,11 @@ constant bool GLASSY = true;  // no trace of it. As a function constant it left 
 #else
 constant bool GLASSY = false;
 #endif
+#ifdef FURRY  // the same for hair
+constant bool HAIRY = true;
+#else
+constant bool HAIRY = false;
+#endif
 constant uint NOWHERE = 0xffffffffu, PROBES = 12;
 constant float NEAR = 4.f;  // a path must have flown this many patches, or it would notice how coarse they are
 

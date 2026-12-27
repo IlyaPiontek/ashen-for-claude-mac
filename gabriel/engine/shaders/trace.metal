@@ -397,12 +397,6 @@ kernel void mist(uint2 p [[thread_position_in_grid]], constant GFrame &F [[buffe
 }
 
 // ---- solid glass --------------------------------------------------------------------------------
-inline float mirrored(float c, float eta) {  // Fresnel, exact. eta: index on this side over index on the other
-    const float s2 = eta * eta * (1.f - c * c);
-    if (s2 >= 1.f) return 1.f;
-    const float t = sqrt(1.f - s2), a = (eta * c - t) / (eta * c + t), b = (c - eta * t) / (c + eta * t);
-    return .5f * (a * a + b * b);
-}
 constant float SPARK = 60.f, KNOT = 90.f;  // brightest glint of the sun on glass; how often a ball may fold its light over itself
 constant int STEPS = 8, HALVINGS = 7;  // to find those rays: where to look, and how closely
 // The sun is too small for a path to find it through a ball of glass by chance. But the way through a ball is known: a ray that meets
@@ -713,11 +707,52 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
                     thirst = -log(max(m.base.rgb, 1e-4f)) / m.tp.x;
                 }
                 bent = true;
-                pdf = -1.f;
+                if (back || !(m.tex.z & 32u)) pdf = -1.f;  // lights shine through a cornea, so they have been asked already
                 if (max3(T.r, T.g, T.b) < 1e-4f) break;
                 continue;
             }
             clear = bent = false;
+            if (HAIRY && (m.tex.z & 64u)) {  // a hair: light may leave it on any side, so it has no front
+                const device GPrim &g = prims[P.I->info.w + h.primitive_id];
+                const float3 a0 = octDecode(g.n[0]), a1 = octDecode(g.n[1]), a2 = octDecode(g.n[2]), c0 = cross(a0, a1), c1 = cross(a1, a2);
+                const float4 u = next4(R), q = next4(R), z = next4(R);
+                const Fibre H = fibre(normalize(xfV(P.I->o2w, dot(c0, c0) > .1f ? c0 : c1)), -rd, S.base, clamp(2.f * z.x - 1.f, -.999f, .999f), m.tp.y, m.tp.z);
+                auto off = [&](float3 d) { return P.p + d * (m.tp.x / max(sqrt(1.f - sq(dot(d, H.t))), .2f)); };  // on the other side of this hair
+                tot = 0;
+                for (uint i = 0; i < nl; i++) tot += w[i] = guess(lights[i], P.p, float3(0));
+                const uint ask = LEARN && patch == NOWHERE ? 0u : b == 0 && !SLOW ? ASK : 1u;
+                asked = float(ask);
+                for (uint j = 0; j < ask && tot > 0.f; j++) {
+                    float r = fract(u.x + float(j) / float(ask)) * tot;
+                    uint i = 0;
+                    while (i + 1 < nl && r >= w[i]) r -= w[i++];
+                    const LS l = sampleLight(lights[i], P.p, fract(u.yz + float(j) * float2(.7548777f, .5698403f)));
+                    if (l.pdf <= 0.f || !any(l.L > 0.f)) continue;
+                    const float4 f = glow(H, l.w);
+                    rays += 1.f;
+                    if (sh.intersect(ray(off(l.w), l.w, 0.f, l.t * .9995f), tlas, M_SHADOW).type != intersection_type::none) continue;
+                    const float pl = asked * l.pdf * w[i] / tot, mw = l.mis ? pl * pl / (pl * pl + f.w * f.w) : 1.f;
+                    const float3 e = T * f.rgb * l.L * (mw / pl);
+                    const float mx = max3(e.r, e.g, e.b);
+                    L += b > 0 && mx > F.clampv.x ? e * F.clampv.x / mx : e;
+                }
+                rd = stray(H, q);
+                const float4 f = glow(H, rd);
+                if (!(f.w > 1e-6f)) break;
+                T *= f.rgb / f.w;
+                pdf = f.w;
+                ro = off(rd);
+                spr = max(spr, .1f);
+                rmin = max(rmin, .2f);
+                const float mx = max3(T.r, T.g, T.b);
+                if (b >= STOP) {
+                    const float k = min(mx, .95f);
+                    if (z.y >= k) break;
+                    T /= k;
+                }
+                if (mx < 1e-4f) break;
+                continue;
+            }
             float3 t1, b1;
             basis(n, t1, b1);
             float3 v = float3(-dot(rd, t1), -dot(rd, b1), max(-dot(rd, n), 1e-4f));
