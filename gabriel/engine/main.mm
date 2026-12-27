@@ -1,5 +1,6 @@
 // GABRIEL · command line. One binary per film; `./gabriel` in the repo root builds and calls it.
 #import <Foundation/Foundation.h>
+#include "skeleton.h"
 #include "gabriel.h"
 #include "live.h"
 #include "prints.h"
@@ -360,6 +361,7 @@ int main(int argc, char **argv) {
                    "  cast                play the physics many times, rank the takes  [--takes N]\n"
                    "  bench               the fixed speed test                   [--steady 6 --note TEXT --log]\n"
                    "  pick <frame> <x> <y>   what is there in the picture, x and y from 0 to 1\n"
+                   "  skeleton            shapes, movement and camera of the whole film in one small file, for the page on the phone\n"
                    "  notes               what the person who watches in the app has said\n"
                    "  film preview|final  the whole way to a film in one command; it goes on where it was stopped\n"
                    "  app                 build and open the Mac app\n"
@@ -385,6 +387,10 @@ int main(int argc, char **argv) {
                 return 1;
             }
             return pick(*film, s, strtof(a.pos[1].c_str(), 0), strtof(a.pos[2].c_str(), 0), strtof(a.pos[3].c_str(), 0), o);
+        }
+        if (cmd == "skeleton") {
+            mkdirs(home);
+            return skeleton(*film, s, a.s("to", home + "/skeleton.json"), int(a.f("triangles", 600000)));
         }
         if (ears.on) live.now(seen.at(cmd), cmd == "still" ? int(a.pos.size()) - 1 : 0);
         if (cmd == "check") {

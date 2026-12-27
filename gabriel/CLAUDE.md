@@ -28,6 +28,7 @@ If a scene needs something, write it.
 ./gabriel app                 build and open the Mac app, in which a person watches you work   (--install puts it into ~/Applications)
 ./gabriel notes               what the person who watches has said since the last command
 ./gabriel pick 58 .46 .82     what is there in frame 58, as JSON: name, surface, place in metres. x and y from 0 to 1, from the top left
+./gabriel skeleton            the film as plain shapes with its camera, before light and texture → out/<film>/skeleton.json, in seconds
 tools/sheet.sh out.jpg 4 480 a.png b.png …    contact sheet (needs ffmpeg, the engine does not)
 tools/compare.sh              two films of the same scene, one above the other, lined up on one moment (ffmpeg, too)
 ```
@@ -72,6 +73,8 @@ Inspection camera, close enough to see a scratch: `still 210 --eye .05,.03,.06 -
 | `engine/prints.h` | A fingerprint for every frame, to find out which ones a change has touched. Whatever a frame depends on must be in it |
 | `engine/pace.h` | Bursts and breaks: keeps the chip below the limit. Every command buffer goes through it |
 | `engine/live.h`, `live.mm` | What the app reads: `out/.live`. Also `pick` and `notes` |
+| `engine/skeleton.h`, `skeleton.mm` | What the phone page draws: lighter shapes, the way of every thing, the camera of every frame |
+| `app/phone/` | The phone page, one HTML file. See The phone page |
 | `app/` | The Mac app in Swift. `Library.swift` reads `out/`, `Repo.swift` updates and publishes, `Claude.swift` starts Claude Code for an order, `Film.swift` the buttons for whole films, `NewFilm.swift` begins one, `Given.swift` takes files from the person and makes them readable, `Room.swift` is the window and `Talk.swift` the conversation in it. `build.sh` makes it here |
 | `app/icon/` | The logo as the app uses it. `make.sh` draws it again from `films/logo/logo.cpp`, in a minute |
 | `tools/film.sh` | `./gabriel film`: the whole way to a film, and which version of the scene its frames show |
@@ -82,6 +85,27 @@ Inspection camera, close enough to see a scratch: `still 210 --eye .05,.03,.06 -
 | `films/logo/` | The logo: one picture, not a film. It has no `film.cpp`, so the app does not list it |
 | `films/stubborn-egg/` | Scene 1: `take.cpp` consequences, `hammer.cpp`, `swing.cpp` hand and clock, `film.cpp` camera and light |
 | `films/heavy-feather/` | Scene 4: `take.cpp` the chain of events, `flight.cpp` the way down, `crockery.cpp`, `oak.cpp`, `feather.cpp`, `barbs.cpp`, `calm.cpp` what shivers faster than a film can show, `smoke.cpp` dust, `film.cpp` camera and light |
+
+## The phone page
+
+`app/phone/index.html` is a private page on claude.ai. The person sees a film as a skeleton there, walks around the set, sees the way of the
+camera, pins notes and sees what is being drawn. The page has no line to this Mac: **you** carry things to it and back, with the artifact tools.
+Where it lives stands in `out/.live/phone.json` (never in git, nor in a pull request). No such file: publish the page from its file, declare
+`db` and `assets`, and write the file.
+
+- **After a change to a film's camera or movement:** `./gabriel skeleton`, upload the JSON as an asset, set `films/<film>`
+  `{title, skeleton, bytes, movie, made}`. `skeleton` and `movie` are asset ids, `made` is in milliseconds. The movie is small: 960 wide, no sound.
+- **While something is being drawn:** `live/now` `{film, doing, frame, done, total, left, at, last}`, every few minutes and at the end.
+  `left` is in seconds. With nothing to do `doing` is null and `last` says how it ended.
+- **A picture worth seeing:** upload it as a JPEG 1280 wide, then `pictures/<id>` `{film, frame, asset, about, made}`.
+- **Notes come first.** Read `notes` before you start and after each step. `status` is `new`, `doing` or `done`. `kind` says what it is about:
+  `spot` a thing (`thing`, `number` and `at` in metres, as `pick` gives them), `camera` the move from frame `from` to `to`, `view` a place for the
+  camera (`eye`, `look`, `focal`). Set `doing`, make the change, then `done` with a `reply` in one plain sentence and `before` and `after`,
+  two pictures of the same frame. Never delete a note: that is for the person.
+- A note does not wake anybody. A comment on the page, sent to Claude, wakes the session that published it, as long as that one is open.
+
+Test without claude.ai: serve the page with a small `window.claude` that hands out the same rows. A dark screen pauses every browser window, so use
+a headless one. `pick` and the page must name the same thing at the same spot.
 
 ## Solid glass
 
