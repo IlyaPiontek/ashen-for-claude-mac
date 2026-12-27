@@ -316,13 +316,13 @@ kernel void grade(uint2 p [[thread_position_in_grid]], constant GPost &P [[buffe
     TexS B2 [[texture(2)]], TexW O [[texture(3)]]) {
     float2 R = float2(P.size.xy), u = (float2(p) + .5f) / R, d = u - .5f;
     float ca = P.film.z * dot(d, d);
-    float3 c = float3(I.sample(bil, u + d * ca).r, I.read(p).g, I.sample(bil, u - d * ca).b);
+    float3 c = max(float3(I.sample(bil, u + d * ca).r, I.read(p).g, I.sample(bil, u - d * ca).b), 0.f);
     if (P.bloom.w > 0.f) {  // what a lens and a sensor lose at the finest scale is lifted back, within limits, so nothing gets a halo
         float s = 0;
         for (int y = -1; y <= 1; y++)
             for (int x = -1; x <= 1; x++) {
                 uint2 q = uint2(clamp(int2(p) + int2(x, y), int2(0), int2(P.size.xy) - 1));
-                s += lum(float3(I.read(q).rgb)) * float((2 - abs(x)) * (2 - abs(y)));
+                s += max(lum(float3(I.read(q).rgb)), 0.f) * float((2 - abs(x)) * (2 - abs(y)));
             }
         c *= clamp(pow((lum(c) + 2e-3f) / (s / 16.f + 2e-3f), P.bloom.w), .72f, 1.40f);
     }

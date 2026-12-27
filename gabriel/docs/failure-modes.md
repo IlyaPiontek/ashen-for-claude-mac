@@ -52,6 +52,7 @@ Every entry cost time once. The left column is what the picture or the log looke
 | The shadow of the dust does not belong to the sun | The direction of the sun was written down twice, and only one was changed | One function, `sunDir()` |
 | Bright outlines behind the dust | Dust was smoothed together with the surfaces behind it | Light the cloud on its own, smooth only what is solid, and put the cloud in front afterwards |
 | A dotted line along the window | The pane had no surface colour, and light was divided by it | Glass takes the colour of what lies behind it |
+| Bottles in the background glow, and a floor behind a pane is nearly twice as bright as without it | Light from a window was counted twice behind thin glass: once by asking the window, which looks through panes, and once more by the path that went through the pane and met the same window | The path remembers that the window has been asked, and takes back what the pane keeps. A pane between a window and a plain floor is the test: it must take light away, never add any |
 | Haze too bright, only with few samples | One sample in four looks at the haze, and it was always the first one | A random one of the four |
 | Colour noise that no smoothing removes | Light is divided by the surface colour before it is smoothed. Noise in that colour was never seen | Keep the colour in two halves as well, pool it, and clean it first |
 | Two far pieces share their history | Names above 2048 do not fit into half precision | Whole numbers for names |
