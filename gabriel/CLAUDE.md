@@ -1,6 +1,6 @@
 # GABRIEL · notes for Claude
 
-A film engine for Macs with Apple silicon. Films are C++ files. No Blender, no three.js, no packages, no downloaded assets.
+A film engine for Macs with Apple silicon. Films are C++ files. No Blender, no three.js, no packages, no downloaded assets (one exception: the head under People).
 If a scene needs something, write it.
 
 ## Commands
@@ -65,6 +65,7 @@ Inspection camera, close enough to see a scratch: `still 210 --eye .05,.03,.06 -
 | `engine/fracture.h`, `physics.h`, `damage.h`, `sound.h` | Cause and effect: break, move, mark, ring |
 | `engine/shatter.h` | Solids as grains held together by welds. Stress decides where they break |
 | `engine/rubble.h` | A heap of a thousand pieces that touch each other |
+| `engine/person.h` | People: head, skin, eyes, hair |
 | `engine/dust.h` | Air, and the powder it carries |
 | `engine/keep.h` | Keeps physics on disk, named after the sources they were made from |
 | `engine/sheet.h`, `sheet.mm` | Draws the stats sheets and labels |
@@ -95,6 +96,20 @@ from its mesh, so there is nothing else to set. Other closed shapes bend light t
 `glassBall` in the same glass, but in a mesh of its own, is a bubble. Something solid inside is seen through the glass, but
 the sun does not light it and the bright patch does not know about it. `GLASS` as a mask is for thin panes and bottles, which let shadows pass.
 How it was tested: `docs/benchmarks.md`.
+
+## People
+
+```
+python3 tools/people.py ~/ICT-FaceKit/FaceXModel given/people/head.bin    once a machine: the head all people are bent from
+GABRIEL_FILM=portrait ./gabriel still 0        a man who does not exist. 1 the eye, 2 the beard, 3 from the side   (GAB_FINE=5: finer skin)
+```
+
+`engine/person.h` has it all, `films/portrait/film.cpp` shows how it is used: `Kit::person(who, face)` bends the head (100 numbers for who,
+53 names for the expression), `Net::smooth` makes it round, `Lines` and `relief` crease it, `tint` colours it from blood and pigment,
+`eyeball`, `lashes` and `grow` do the rest. Skin goes in as `TEX_SKIN`, put as SKIN. Hair is flag 64 with its own light in
+`engine/shaders/hair.metal`. A cornea is solid glass with flag 32, put as GLASS, so that lamps still reach the iris. Whatever is placed by
+hand is placed in millimetres on the average head, so it fits everybody. Eyes look 4.5 degrees beside their own axis: without that people
+squint. Nobody can move their face yet: meshes do not bend during a film.
 
 ## Rules
 

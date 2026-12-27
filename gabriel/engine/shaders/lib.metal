@@ -142,3 +142,9 @@ inline float fb(Noise N, float3 p, int o) {
     }
     return s;
 }
+inline float mirrored(float c, float eta) {  // Fresnel, exact. eta: index on this side over index on the other
+    const float s2 = eta * eta * (1.f - c * c);
+    if (s2 >= 1.f) return 1.f;
+    const float t = sqrt(1.f - s2), a = (eta * c - t) / (eta * c + t), b = (c - eta * t) / (c + eta * t);
+    return .5f * (a * a + b * b);
+}

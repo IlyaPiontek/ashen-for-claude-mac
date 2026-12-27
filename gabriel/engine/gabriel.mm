@@ -100,6 +100,7 @@ struct Renderer::Impl {
     typedef std::array<id<MTLComputePipelineState>, KERNELS> Pipes;
     Pipes kern, side[2];  // the kernels in use; and two versions of them, to be timed against each other
     bool glassy = false;  // is anything made of solid glass?
+    bool furry = false;   // does anything have hair?
     id<MTLTexture> noise;
     id<MTLBuffer> plan;
     NSMutableArray<id<MTLAccelerationStructure>> *blas;
@@ -170,9 +171,10 @@ struct Renderer::Impl {
         for (NSString *k in [@(define.c_str()) componentsSeparatedByString:@","])
             if (k.length) [s appendFormat:@"#define %@%s\n", k, [k containsString:@" "] ? "" : " 1"];  // switches for experiments
         if (glassy) [s appendString:@"#define BENDS 1\n"];
+        if (furry) [s appendString:@"#define FURRY 1\n"];
         [s appendString:sobolTable()];
         for (const char *f : {"engine/shared.h", "engine/shaders/lib.metal", "engine/shaders/materials.metal",
-                 "engine/shaders/memory.metal", "engine/shaders/trace.metal", "engine/shaders/post.metal"}) {
+                 "engine/shaders/memory.metal", "engine/shaders/hair.metal", "engine/shaders/trace.metal", "engine/shaders/post.metal"}) {
             [s appendString:slurp(f)];
             [s appendString:@"\n"];
         }
@@ -602,11 +604,13 @@ void Renderer::load(Scene &s) {
         }
         d->mats = [d->dev newBufferWithBytes:s.mat.data() length:s.mat.size() * sizeof(GMat) options:MTLResourceStorageModeShared];
         d->nMat = s.mat.size();
-        for (auto &m : s.mat)
-            if (m.tex.z & 16 && !d->glassy) {  // solid glass needs other kernels. Whoever has none pays nothing for it
-                d->glassy = true;
-                d->kern = d->side[0] = d->compile(getenv("GAB_DEFINE") ?: "");
-            }
+        // Solid glass and hair need other kernels. Whoever has none pays nothing for them.
+        bool glass = d->glassy, fur = d->furry;
+        for (auto &m : s.mat) glass |= (m.tex.z & 16) != 0, fur |= (m.tex.z & 64) != 0;
+        if (glass != d->glassy || fur != d->furry) {
+            d->glassy = glass, d->furry = fur;
+            d->kern = d->side[0] = d->compile(getenv("GAB_DEFINE") ?: "");
+        }
         for (int k = 0; k < 2; k++) {
             Damage &g = s.damage[k];
             int W = std::max(1, g.w), H = std::max(1, g.h);
