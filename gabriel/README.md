@@ -110,8 +110,8 @@ GABRIEL shares the idea with them, not the code. → [Where the methods come fro
 
 ## Limits
 
-- Two films so far. The engine knows solids, thin glass, metal, wood and shell. It does not know liquids, cloth or smoke yet.
-- Glass is thin glass. It mirrors and tints, but it does not bend light.
+- Two films so far. The engine knows solids, glass, metal, wood, shell, skin, hair, dust, and outdoors a sky and a sea.
+- It draws water, but it does not work out how water flows. A film has to say what the waves do. It does not know cloth yet.
 - Needs macOS 26 or later. Tested on one Mac, an M5 MacBook Air.
 
 ## Licence

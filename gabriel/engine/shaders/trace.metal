@@ -359,6 +359,7 @@ kernel void glow(uint3 c [[thread_position_in_grid]], constant GFrame &F [[buffe
     for (uint i = 0; i < F.ctl.y; i++)
         if (int(lights[i].o.w + .5f) == LIGHT_SUN)
             L += lights[i].e.rgb * (PI * sq(lights[i].n.x) * dusk(dot(rd, lights[i].o.xyz)) * float(lit.read(c).a));
+    if (F.air[1].w > 0.f) L += (F.env[0].rgb * .6f + F.env[1].rgb * .3f + F.env[2].rgb * .1f) * (F.air[1].w * float(q.b));
     out.write(half4(half3(L * mix(F.air[2].rgb, F.air[3].rgb, float(q.a)) * float(q.r)), q.r), c);
 }
 
@@ -455,6 +456,8 @@ inline float3 through(float4 ball, float4 glass, constant GLight &sun, thread co
     return sum;
 }
 
+constexpr sampler vault(coord::normalized, filter::linear, s_address::repeat, t_address::clamp_to_edge);
+constant float SKYLIGHT = .45f;  // the light of the whole sky and what its paint mirrors of it, against long exposures
 constant uint ASK = 2, STOP = 2;  // lights asked at the first surface; bounces before a dim path may be given up
 constant float GLINT = .24f;      // least share of rays that follow the faint mirror image in glass
 kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buffer(0)]],
@@ -463,7 +466,7 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
     device float4 *alb [[buffer(7)]], device float4 *nrm [[buffer(8)]], const device float *plan [[buffer(9)]],
     device float *met [[buffer(10)]], device ushort *who [[buffer(11)]], device atomic_uint *learn [[buffer(12), function_constant(LEARN)]],
     const device uint2 *memory [[buffer(13)]], const device GPrim *prims [[buffer(14)]], Marks marks [[texture(0)]],
-    Maps mapA [[texture(4)]], Maps mapB [[texture(12)]], Noise N [[texture(20)]], Air air [[texture(21), function_constant(DUSTY)]],
+    Maps mapA [[texture(4)]], Maps mapB [[texture(12)]], Noise N [[texture(20)]], Air air [[texture(21), function_constant(DUSTY)]], texture2d<float> dome [[texture(24)]],
     Air mist [[texture(22), function_constant(DUSTY)]], device float4 *veil [[buffer(15), function_constant(DUSTY)]]) {
     uint W = F.size.x, H = F.size.y, id = px.y * W + px.x, half_ = F.ctl.w & 1u, nl = F.ctl.y;
     Tracer it;
@@ -651,9 +654,18 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
             if (b == 0) wid = max(wid, .4f * F.eye.w * abs(h.distance / sharp - 1.f));  // blur hides detail too
             float ft = SLOW ? 0.f : wid * 1000.f;
             const float3 whole = P.q * P.I->org.w + P.I->org.xyz;  // where this point sat before anything broke
-            if (SLOW || m.tex.w == 0u || !baked(S, m, F, mapA, mapB, whole, P.no, wid))
+            const bool sky = OUTSIDE && !SLOW && m.tex.x == TEX_SKY;
+            if (sky && whole.y > 0.f) {  // the clouds were painted once, before the first picture
+                const float3 d = normalize(whole);
+                S.base = m.base.rgb, S.metal = 0, S.g = 0, S.emit = dome.sample(vault, float2(atan2(d.z, d.x) * (.5f / PI), asin(min(d.y, 1.f)) * (2.f / PI))).rgb;
+            } else if (SLOW || m.tex.w == 0u || !baked(S, m, F, mapA, mapB, whole, P.no, wid))
                 shade(N, S, m, whole, P.no, P.a, P.I->param, P.I->info.x, ft);
             if ((m.tex.z & 4u) && ft < 2.f) wounds(N, S, marks, F, whole);
+            if (OUTSIDE && b == 0 && F.fog.z > 0.f && m.tex.x != TEX_SKY) {  // a long way through wet air: things take on the colour of the sky behind them
+                const float left = exp(-F.fog.z * h.distance);
+                L += T * (1.f - left) * horizon(rd, lights[0].o.xyz);
+                T *= left;
+            }
             float3 no = P.no;
             no = normalize(no - (S.g - no * dot(S.g, no)));
             float3 n = normalize(xfV(P.I->o2w, no)), ng = P.ng;
@@ -671,6 +683,13 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
                 aAlb += mix(S.base, float3(.5f), .35f * S.metal);
                 aN += n;
                 aZ += far * axis;
+            }
+            if (sky) {  // what is up there throws back a little of the light, and that is worked out: no path has to go on for it
+                float3 e = SKYLIGHT * S.base;
+                for (uint i = 0; i < nl; i++)
+                    if (int(lights[i].o.w + .5f) == LIGHT_SUN) e += S.base * lights[i].e.rgb * (sq(lights[i].n.x) * max(dot(n, lights[i].o.xyz), 0.f));
+                L += T * e;
+                break;
             }
             if (m.tex.z & 1u) {  // thin glass: mirror or straight through
                 float c = saturate(-dot(rd, n)), f = .04f + .96f * p5(1.f - c);
@@ -720,7 +739,7 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
                 auto off = [&](float3 d) { return P.p + d * (m.tp.x / max(sqrt(1.f - sq(dot(d, H.t))), .2f)); };  // on the other side of this hair
                 tot = 0;
                 for (uint i = 0; i < nl; i++) tot += w[i] = guess(lights[i], P.p, float3(0));
-                const uint ask = LEARN && patch == NOWHERE ? 0u : b == 0 && !SLOW ? ASK : 1u;
+                const uint ask = LEARN && patch == NOWHERE ? 0u : b == 0 && !SLOW && nl > 1u ? ASK : 1u;
                 asked = float(ask);
                 for (uint j = 0; j < ask && tot > 0.f; j++) {
                     float r = fract(u.x + float(j) / float(ask)) * tot;
@@ -822,7 +841,7 @@ kernel void trace(uint2 px [[thread_position_in_grid]], constant GFrame &F [[buf
             }
             // The first surface is what the eye sees, and its direct light makes most of the noise: ask several lights there,
             // evenly spread over the odds.
-            const uint ask = LEARN && patch == NOWHERE ? 0u : b == 0 && !SLOW ? ASK : 1u;
+            const uint ask = LEARN && patch == NOWHERE ? 0u : b == 0 && !SLOW && nl > 1u ? ASK : 1u;
             asked = float(ask);
             if (GLASSY && !SLOW && ask > 0u)
                 for (uint i = 0; i < nl; i++) {

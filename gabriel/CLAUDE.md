@@ -7,6 +7,7 @@ If a scene needs something, write it.
 
 ```
 ./gabriel check               physics and picture rules. Run after every change to a film or to the physics
+                              (--own: only what the film itself looks at, without following every thing through the film)
 ./gabriel still 58            one frame at full size → out/stubborn-egg/still_0058.png   (--scale .5 --spp 32 for a quick look)
 ./gabriel still 58 --steady 6 the same frame with samples from its neighbours, as in the final film
 ./gabriel preview             the whole film at half size, in minutes. It also finds out where the final one needs its samples
@@ -57,7 +58,7 @@ Inspection camera, close enough to see a scratch: `still 210 --eye .05,.03,.06 -
 
 | File | What it does |
 |---|---|
-| `engine/gabriel.h` | What a film must provide: `build`, `pose(t)`, `camera(t)`, `look(t)`, optional `sound`, `check`, `cast`, `card` |
+| `engine/gabriel.h` | What a film must provide: `build`, `pose(t)`, `camera(t)`, `look(t)`, optional `shape(t)`, `sound`, `check`, `cast`, `card` |
 | `engine/shaders/trace.metal` | The path tracer |
 | `engine/shaders/materials.metal` | Every surface, as a function of position |
 | `engine/shaders/memory.metal` | Light memory: what the still part of the set sends back, learned once before the first frame |
@@ -133,7 +134,50 @@ GABRIEL_FILM=portrait ./gabriel still 0        a man who does not exist. 1 the e
 `eyeball`, `lashes` and `grow` do the rest. Skin goes in as `TEX_SKIN`, put as SKIN. Hair is flag 64 with its own light in
 `engine/shaders/hair.metal`. A cornea is solid glass with flag 32, put as GLASS, so that lamps still reach the iris. Whatever is placed by
 hand is placed in millimetres on the average head, so it fits everybody. Eyes look 4.5 degrees beside their own axis: without that people
-squint. Nobody can move their face yet: meshes do not bend during a film.
+squint. Nobody has moved a face yet. It would have to be bent anew for every picture, see the next chapter. Skin on a figure that is
+built smaller than life: `tp.w` says how many times larger it is in truth, so that pores keep their size.
+
+## Things that bend, flow or splash
+
+```
+Outside() { forms = 1; }                                    // another number whenever `water` makes something else: old frames are then known as old
+iSea = s.add(water(0));                                     // in build: any form will do, but there must be one
+void shape(Scene &s, float t) override {                    // once before every picture
+    s.mesh[size_t(iSea)] = water(t), s.fresh.push_back(iSea);   // a whole new Mesh, and its number
+}
+```
+
+`shape(t)` is a pure function of time like `pose(t)`. Only meshes named in `fresh` are made anew, and after `build` the points of all others
+are gone from memory, so never read them there. Within one picture a form stands still and moves only by its place in `pose`: cut
+a long thing, an arm or a rope, into pieces that each move almost stiffly, or it will have no motion blur. Make only what is in the picture,
+because every new form costs time, but all of that: a mesh that was made anew once has to be named each time it is shown, or the engine
+stops. `forms` matters: without it `render` takes old frames for good ones. `Keep::name({"films/…/film.cpp"})` from `engine/keep.h` makes
+the number from the sources. `pick`, `check` and `skeleton` do not call `shape`, they see the form from `build`.
+
+## Outdoors
+
+```
+sky = s.material(tx(mk(V(.05f), .8f), TEX_SKY, 2, simd_make_float4(sun, 0)));       // 2: a grey morning, 1: a storm with a low sun. `sun` points to it
+s.put(iSky, move(camera(t).eye), 16);                                               // in pose: a large ball around the camera. 16: the eye sees it, shadows do not
+sea = s.material(tx(mk(V(.01f), .05f, 0, 1.33f), TEX_SEA, 1, simd_make_float4(0, 0, 0, 1)));
+s.fog = simd_make_float4(0, .5f, .02f, 60);                                         // the third one: haze, how fast distance turns into sky
+```
+
+| Surface | For | Every corner of the mesh says (`a`) | `tp` |
+|---|---|---|---|
+| `TEX_SKY` | the ball around everything, with its triangles facing inwards | - | where the sun stands |
+| `TEX_SEA` | water. Small waves are drawn, large ones must be in the mesh | foam, how thin the water is, light from below | x: how rough, 0 as at sea · w: size |
+| `TEX_HULL` | steel, stone, paint in bad weather | dirt, colours of heat beside a weld | rust, streaks, dents, size |
+| `TEX_TINT` | the same, but coloured by the mesh | the colour, as on a screen | as above. `sss.x`: mud up to this height, `sss.y`: 1 broken concrete, 2 asphalt |
+| `TEX_REEF` | the same after years under water | dirt, where weed grows | as above |
+| `TEX_FACADE` | house fronts far away, windows included | the colour | w: size |
+
+*Size* is how many times larger the thing is in truth than in the scene: 1 in metres, 20 for a bridge built at a twentieth. The first light must be
+the sun (`LIGHT_SUN`), the haze takes its colour from there. Haze needs at least one of these surfaces in the scene. Rooms pay next to nothing for all this:
+without such a surface it is not even compiled. The powder in the air can take light from the sky, too: `s.air.sky`.
+
+Large scenes: 69 million triangles work on a Mac with 16 GB, but only just. The peak was 15 GB for two stills and 18 GB for eighteen from all over
+a film with many forms made anew. Close other large programs first, a language model for instance, or loading takes minutes instead of seconds.
 
 ## Rules
 

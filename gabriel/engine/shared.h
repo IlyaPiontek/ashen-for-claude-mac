@@ -58,7 +58,7 @@ struct GFrame {
     float4 fwd;    // xyz, w focus distance
     float4 sharp;  // the plane of focus: normal, and its distance from the lens along that normal
     float4 lens;   // blades, polygon amount, cat's eye amount, rim brightness
-    float4 fog;    // density per metre, anisotropy, -, how far along the view ray it is gathered
+    float4 fog;    // density per metre, anisotropy, how fast the distance turns into sky (needs a sun as the first light and a surface from TEX_SKY on), how far along the view ray it is gathered
     float4 fogTint;
     float4 env[3];    // room gradient behind the camera: top, middle, bottom
     float4 time;      // film seconds, simulation seconds, film-defined, film-defined
@@ -119,7 +119,13 @@ enum {
     TEX_VANE = 17,
     TEX_SPLIT = 18,
     TEX_SKIN = 19,
-    TEX_HAIR = 20
+    TEX_HAIR = 20,
+    TEX_SKY = 21,
+    TEX_SEA = 22,
+    TEX_HULL = 23,
+    TEX_TINT = 24,   // like TEX_HULL, but the colour comes with every corner of the mesh
+    TEX_FACADE = 25,  // a house front far away: colour from the mesh, windows from here
+    TEX_REEF = 26     // like TEX_HULL, after years under water: a.y is where weed grows
 };
 
 #endif

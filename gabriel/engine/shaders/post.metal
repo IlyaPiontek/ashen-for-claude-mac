@@ -8,6 +8,8 @@ constexpr sampler bil(coord::normalized, filter::linear, address::clamp_to_edge)
 inline half number(uint i) { return i <= 2048u ? half(i) : half(2048 - int(i)); }
 inline uint number(half h) { return h < 0.h ? uint(2048 - int(h)) : uint(h); }
 
+// A half float ends at 65504. One glint of the sun beyond that is infinite, and the bloom carries it over half the picture.
+inline float3 held(float3 c) { return c * min(1.f, 2e4f / max(max(c.r, max(c.g, c.b)), 1.f)); }
 kernel void resolve(uint2 p [[thread_position_in_grid]], constant GPost &P [[buffer(0)]], const device float4 *acc [[buffer(5)]],
     const device float4 *sqr [[buffer(6)]], const device float4 *alb [[buffer(7)]], const device float4 *nrm [[buffer(8)]],
     const device float *met [[buffer(9)]], const device ushort *who [[buffer(10)]], TexW A [[texture(0)]], TexW B [[texture(1)]],
@@ -42,13 +44,13 @@ kernel void resolve(uint2 p [[thread_position_in_grid]], constant GPost &P [[buf
     const float3 al = cut ? g + .04f : float3(1);
     float3 v = max(sqr[i].rgb / n - m * m, 0.f) * (ga.w + gb.w) / (n * n) / (al * al);
     float3 e = sq(.5f) * (ma - mb) * (ma - mb);
-    A.write(half4(half3(cut ? ma / (ha + .04f) : ma), 1), p);
-    B.write(half4(half3(cut ? mb / (hb + .04f) : mb), 1), p);
-    V.write(half4(half3(sqrt(v)), half(sqrt(lum(e)))), p);
+    A.write(half4(half3(held(cut ? ma / (ha + .04f) : ma)), 1), p);
+    B.write(half4(half3(held(cut ? mb / (hb + .04f) : mb)), 1), p);
+    V.write(half4(half3(min(sqrt(v), 2e4f)), half(min(sqrt(lum(e)), 2e4f))), p);
     F1.write(half4(half3(g), half(nrm[i].w * k)), p);
     F2.write(half4(half3(nrm[i].xyz * k), number(uint(who[i]))), p);
     F3.write(half4(half3(.5f * (ha - hb)), 1), p);
-    if (!(P.size.w & 1u)) M.write(half4(half3(m), 1), p);
+    if (!(P.size.w & 1u)) M.write(half4(half3(held(m)), 1), p);
 }
 // The powder in the air is a layer of its own: what it adds, and which share of the light behind it gets through. That share is
 // taken from this frame's own samples, before and after the powder, so both carry the same noise and it cancels.

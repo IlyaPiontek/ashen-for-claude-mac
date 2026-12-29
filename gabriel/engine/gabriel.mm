@@ -95,12 +95,15 @@ struct Renderer::Impl {
         P_SHRINK,
         P_SURVEY,
         P_BLOCK,
+        P_DOME,
         KERNELS
     };
     typedef std::array<id<MTLComputePipelineState>, KERNELS> Pipes;
     Pipes kern, side[2];  // the kernels in use; and two versions of them, to be timed against each other
     bool glassy = false;  // is anything made of solid glass?
     bool furry = false;   // does anything have hair?
+    bool outside = false;  // is there a sky, a sea, or anything that has stood in the weather?
+    id<MTLTexture> dome;  // the sky, for all light that comes from dull things
     id<MTLTexture> noise;
     id<MTLBuffer> plan;
     NSMutableArray<id<MTLAccelerationStructure>> *blas;
@@ -108,6 +111,10 @@ struct Renderer::Impl {
     id<MTLBuffer> mats;
     id<MTLTexture> dmg[4];
     size_t nMat = 0, tris = 0;
+    struct Living { id<MTLBuffer> points, corners, scratch; id<MTLAccelerationStructure> tree; uint64_t round = 0; };
+    std::unordered_map<int, Living> living;  // meshes that get a new form for every picture
+    uint64_t round = 0;                      // how often forms were made anew. Each time they overwrite those of the time before
+    size_t still = 0;                        // triangles that never change; those of the living ones lie behind them
     std::vector<size_t> meshTris, first;  // triangles of each mesh, and where they start in `prims`
     std::vector<f3> box;                  // around each mesh, two corners
     double loadT = 0, lab = 0;
@@ -172,6 +179,7 @@ struct Renderer::Impl {
             if (k.length) [s appendFormat:@"#define %@%s\n", k, [k containsString:@" "] ? "" : " 1"];  // switches for experiments
         if (glassy) [s appendString:@"#define BENDS 1\n"];
         if (furry) [s appendString:@"#define FURRY 1\n"];
+        if (outside) [s appendString:@"#define OUTDOORS 1\n"];
         [s appendString:sobolTable()];
         for (const char *f : {"engine/shared.h", "engine/shaders/lib.metal", "engine/shaders/materials.metal",
                  "engine/shaders/memory.metal", "engine/shaders/hair.metal", "engine/shaders/trace.metal", "engine/shaders/post.metal"}) {
@@ -184,7 +192,7 @@ struct Renderer::Impl {
             exit(1);
         }
         static const char *name[KERNELS] = {"trace", "trace", "trace", "shine", "glow", "mist", "layer", "over", "resolve", "tint",
-            "denoise", "gather", "down", "up", "grade", "yardstick", "bake", "shrink", "survey", "block"};
+            "denoise", "gather", "down", "up", "grade", "yardstick", "bake", "shrink", "survey", "block", "dome"};
         __block Pipes r;
         Pipes *out = &r;
         dispatch_apply(
@@ -497,6 +505,32 @@ double Renderer::yardstick() {
     }
 }
 
+// A mesh as the chip wants it: bare corners for the tree, everything else for the shader.
+static void lay(const Mesh &m, void *points, GPrim *g) {
+    const size_t n = m.tris();
+    float *v = (float *)points;
+    for (size_t j = 0; j < m.p.size(); j++) {
+        v[j * 3] = m.p[j].x;
+        v[j * 3 + 1] = m.p[j].y;
+        v[j * 3 + 2] = m.p[j].z;
+    }
+    const Mesh *mp = &m;
+    parallel((n + 16383) / 16384, [=](size_t b) {
+        for (size_t j = b * 16384; j < std::min(n, (b + 1) * 16384); j++) {
+            uint32_t a = mp->i[j * 3], c = mp->i[j * 3 + 1], e = mp->i[j * 3 + 2];
+            f3 ng = unit(cross(mp->p[c] - mp->p[a], mp->p[e] - mp->p[a]));
+            if (dot(ng, mp->n[a] + mp->n[c] + mp->n[e]) < 0) ng = -ng;
+            g[j].ng = oct(ng);
+            g[j].n[0] = oct(mp->n[a]);
+            g[j].n[1] = oct(mp->n[c]);
+            g[j].n[2] = oct(mp->n[e]);
+            g[j].mat = mp->m[j];
+            g[j].a[0] = pack10(mp->a[a]);
+            g[j].a[1] = pack10(mp->a[c]);
+            g[j].a[2] = pack10(mp->a[e]);
+        }
+    });
+}
 void Renderer::load(Scene &s) {
     if (s.light.size() > LIGHTS) {
         fprintf(stderr, "%zu lights, but the shader has room for %d\n", s.light.size(), LIGHTS);
@@ -510,13 +544,42 @@ void Renderer::load(Scene &s) {
         d->first.clear();
         size_t all = 0;
         for (auto &m : s.mesh) d->first.push_back(all), all += m.tris();
+        d->still = all;
+        d->living.clear();
         d->prims = [d->dev newBufferWithLength:std::max<size_t>(1, all) * sizeof(GPrim) options:MTLResourceStorageModeShared];
         d->box.clear();
         std::vector<id<MTLBuffer>> keep;
         id<MTLCommandBuffer> cb = [d->q commandBuffer];
         id<MTLBuffer> sizes = [d->dev newBufferWithLength:std::max<size_t>(8, s.mesh.size() * 8) options:MTLResourceStorageModeShared];
         std::vector<id<MTLAccelerationStructure>> big;
-        for (size_t k = 0; k < s.mesh.size(); k++) {
+        // In portions: what is built, what it needs meanwhile and its small copy never lie in memory for the whole scene at once
+        size_t from = 0, load = 0;
+        auto pack = [&](size_t to) {
+            d->pace.run(cb);
+            if (cb.error) {
+                fprintf(stderr, "BLAS build: %s\n", cb.error.localizedDescription.UTF8String);
+                exit(1);
+            }
+            keep.clear();
+            cb = [d->q commandBuffer];
+            id<MTLAccelerationStructureCommandEncoder> e = [cb accelerationStructureCommandEncoder];
+            for (size_t k = from; k < to; k++) {
+                id<MTLAccelerationStructure> c = [d->dev newAccelerationStructureWithSize:((uint64_t *)sizes.contents)[k]];
+                [e copyAndCompactAccelerationStructure:big[k - from] toAccelerationStructure:c];
+                [d->blas addObject:c];
+                [d->live addAllocation:c];
+            }
+            [e endEncoding];
+            d->pace.run(cb);
+            big.clear();
+            for (size_t k = from; k < to; k++) {
+                Mesh &m = s.mesh[k];
+                m.p = {}, m.n = {}, m.a = {}, m.i = {}, m.m = {};
+            }
+            from = to, load = 0;
+            cb = [d->q commandBuffer];
+        };
+        for (size_t k = 0; k < s.mesh.size(); k++) @autoreleasepool {
             Mesh &m = s.mesh[k];
             size_t n = m.tris();
             if (!n) {
@@ -533,29 +596,7 @@ void Renderer::load(Scene &s) {
             d->tris += n;
             id<MTLBuffer> vb = [d->dev newBufferWithLength:m.p.size() * 12 options:MTLResourceStorageModeShared],
                           ib = [d->dev newBufferWithBytes:m.i.data() length:m.i.size() * 4 options:MTLResourceStorageModeShared];
-            float *v = (float *)vb.contents;
-            for (size_t j = 0; j < m.p.size(); j++) {
-                v[j * 3] = m.p[j].x;
-                v[j * 3 + 1] = m.p[j].y;
-                v[j * 3 + 2] = m.p[j].z;
-            }
-            GPrim *g = (GPrim *)d->prims.contents + d->first[k];
-            const Mesh *mp = &m;
-            parallel((n + 16383) / 16384, [=](size_t b) {
-                for (size_t j = b * 16384; j < std::min(n, (b + 1) * 16384); j++) {
-                    uint32_t a = mp->i[j * 3], c = mp->i[j * 3 + 1], e = mp->i[j * 3 + 2];
-                    f3 ng = unit(cross(mp->p[c] - mp->p[a], mp->p[e] - mp->p[a]));
-                    if (dot(ng, mp->n[a] + mp->n[c] + mp->n[e]) < 0) ng = -ng;
-                    g[j].ng = oct(ng);
-                    g[j].n[0] = oct(mp->n[a]);
-                    g[j].n[1] = oct(mp->n[c]);
-                    g[j].n[2] = oct(mp->n[e]);
-                    g[j].mat = mp->m[j];
-                    g[j].a[0] = pack10(mp->a[a]);
-                    g[j].a[1] = pack10(mp->a[c]);
-                    g[j].a[2] = pack10(mp->a[e]);
-                }
-            });
+            lay(m, vb.contents, (GPrim *)d->prims.contents + d->first[k]);
             MTLAccelerationStructureTriangleGeometryDescriptor *t = [MTLAccelerationStructureTriangleGeometryDescriptor descriptor];
             t.vertexBuffer = vb;
             t.vertexStride = 12;
@@ -577,38 +618,18 @@ void Renderer::load(Scene &s) {
             keep.push_back(vb);
             keep.push_back(ib);
             keep.push_back(sc);
+            load += n;
+            if (load > 5000000 || k + 1 == s.mesh.size()) pack(k + 1);
         }
-        d->pace.run(cb);
-        if (cb.error) {
-            fprintf(stderr, "BLAS build: %s\n", cb.error.localizedDescription.UTF8String);
-            exit(1);
-        }
-        cb = [d->q commandBuffer];
-        id<MTLAccelerationStructureCommandEncoder> e = [cb accelerationStructureCommandEncoder];
-        for (size_t k = 0; k < big.size(); k++) {
-            id<MTLAccelerationStructure> c = [d->dev newAccelerationStructureWithSize:((uint64_t *)sizes.contents)[k]];
-            [e copyAndCompactAccelerationStructure:big[k] toAccelerationStructure:c];
-            [d->blas addObject:c];
-            [d->live addAllocation:c];
-        }
-        [e endEncoding];
-        d->pace.run(cb);
         [d->live commit];
         [d->live requestResidency];
-        for (auto &m : s.mesh) {
-            m.p = {};
-            m.n = {};
-            m.a = {};
-            m.i = {};
-            m.m = {};
-        }
         d->mats = [d->dev newBufferWithBytes:s.mat.data() length:s.mat.size() * sizeof(GMat) options:MTLResourceStorageModeShared];
         d->nMat = s.mat.size();
-        // Solid glass and hair need other kernels. Whoever has none pays nothing for them.
-        bool glass = d->glassy, fur = d->furry;
-        for (auto &m : s.mat) glass |= (m.tex.z & 16) != 0, fur |= (m.tex.z & 64) != 0;
-        if (glass != d->glassy || fur != d->furry) {
-            d->glassy = glass, d->furry = fur;
+        // Solid glass, hair and the weather need other kernels. Whoever has none pays nothing for them.
+        bool glass = d->glassy, fur = d->furry, out = d->outside;
+        for (auto &m : s.mat) glass |= (m.tex.z & 16) != 0, fur |= (m.tex.z & 64) != 0, out |= m.tex.x >= TEX_SKY;
+        if (glass != d->glassy || fur != d->furry || out != d->outside) {
+            d->glassy = glass, d->furry = fur, d->outside = out;
             d->kern = d->side[0] = d->compile(getenv("GAB_DEFINE") ?: "");
         }
         for (int k = 0; k < 2; k++) {
@@ -629,10 +650,88 @@ void Renderer::load(Scene &s) {
             g.tint = {};
         }
         d->bake(s);
+        d->dome = d->tex(1, 1, MTLPixelFormatRGBA16Float);
+        for (auto &m : s.mat)
+            if (m.tex.x == TEX_SKY) {
+                d->dome = d->tex(4096, 1024, MTLPixelFormatRGBA16Float);
+                id<MTLCommandBuffer> c = [d->q commandBuffer];
+                id<MTLComputeCommandEncoder> e = [c computeCommandEncoder];
+                [e setBytes:&m length:sizeof m atIndex:0];
+                [e setTexture:d->dome atIndex:0];
+                [e setTexture:d->noise atIndex:2];
+                d->run(e, d->kern[Impl::P_DOME], 4096, 1024);
+                [e endEncoding];
+                d->pace.run(c);
+                break;
+            }
         d->loadT = now() - t0;
     }
 }
 
+// New forms for a few meshes, between two pictures. Their triangles lie behind all the others in the list, their trees are built into
+// the room of the last ones, and only when that is too small there is a new one.
+void Renderer::renew(Scene &s) {
+    if (s.fresh.empty()) return;
+    @autoreleasepool {
+        size_t end = d->still;
+        for (int k : s.fresh) end += s.mesh[size_t(k)].tris();
+        if (d->prims.length < end * sizeof(GPrim)) {
+            id<MTLBuffer> more = [d->dev newBufferWithLength:(end + (end - d->still) / 3) * sizeof(GPrim) options:MTLResourceStorageModeShared];
+            memcpy(more.contents, d->prims.contents, d->still * sizeof(GPrim));
+            d->prims = more;
+        }
+        id<MTLCommandBuffer> cb = [d->q commandBuffer];
+        size_t at = d->still;
+        d->round++;
+        bool moved = false;
+        for (int k : s.fresh) {
+            Mesh &m = s.mesh[size_t(k)];
+            const size_t n = m.tris();
+            if (!n) {
+                fprintf(stderr, "mesh %d (%s) was made anew without triangles\n", k, m.name.c_str());
+                exit(1);
+            }
+            Impl::Living &l = d->living[k];
+            l.round = d->round;
+            auto room = [&](id<MTLBuffer> __strong &b, size_t bytes, MTLResourceOptions o) {
+                if (!b || b.length < bytes) b = [d->dev newBufferWithLength:bytes + bytes / 4 options:o];
+            };
+            room(l.points, m.p.size() * 12, MTLResourceStorageModeShared), room(l.corners, m.i.size() * 4, MTLResourceStorageModeShared);
+            memcpy(l.corners.contents, m.i.data(), m.i.size() * 4);
+            lay(m, l.points.contents, (GPrim *)d->prims.contents + at);
+            f3 lo = V(1e9f), hi = V(-1e9f);
+            for (auto &q : m.p) lo = simd_min(lo, q), hi = simd_max(hi, q);
+            d->box[size_t(k) * 2] = lo, d->box[size_t(k) * 2 + 1] = hi;
+            d->first[size_t(k)] = at, d->meshTris[size_t(k)] = n, at += n;
+            MTLAccelerationStructureTriangleGeometryDescriptor *t = [MTLAccelerationStructureTriangleGeometryDescriptor descriptor];
+            t.vertexBuffer = l.points, t.vertexStride = 12, t.indexBuffer = l.corners, t.indexType = MTLIndexTypeUInt32;
+            t.triangleCount = n, t.opaque = YES;
+            MTLPrimitiveAccelerationStructureDescriptor *p = [MTLPrimitiveAccelerationStructureDescriptor descriptor];
+            p.geometryDescriptors = @[ t ];
+            p.usage = MTLAccelerationStructureUsagePreferFastIntersection;
+            const MTLAccelerationStructureSizes z = [d->dev accelerationStructureSizesWithDescriptor:p];
+            if (!l.tree || l.tree.size < z.accelerationStructureSize) {
+                [d->live removeAllocation:d->blas[NSUInteger(k)]];
+                l.tree = [d->dev newAccelerationStructureWithSize:z.accelerationStructureSize * 5 / 4];
+                d->blas[NSUInteger(k)] = l.tree;
+                [d->live addAllocation:l.tree];
+                moved = true;
+            }
+            room(l.scratch, std::max<size_t>(16, z.buildScratchBufferSize), MTLResourceStorageModePrivate);
+            id<MTLAccelerationStructureCommandEncoder> e = [cb accelerationStructureCommandEncoder];
+            [e buildAccelerationStructure:l.tree descriptor:p scratchBuffer:l.scratch scratchBufferOffset:0];
+            [e endEncoding];
+            m.p = {}, m.n = {}, m.a = {}, m.i = {}, m.m = {};
+        }
+        if (moved) [d->live commit], [d->live requestResidency];
+        d->pace.run(cb);
+        if (cb.error) {
+            fprintf(stderr, "new forms: %s\n", cb.error.localizedDescription.UTF8String);
+            exit(1);
+        }
+        s.fresh.clear();
+    }
+}
 static GView viewOf(const Camera &c, int w, int h) {
     GView v;
     f3 fw = unit(c.at - c.eye), rt = unit(cross(fw, V(0, 1, 0))), up = cross(rt, fw);
@@ -732,6 +831,7 @@ Stats Renderer::trace(Film &film, Scene &s, float t, const Settings &o) {
     Stats st;
     const bool recall = o.memory && s.patch > 0 && !o.learn;
     if (recall && (!d->memory || d->cell != s.patch)) learn(film, s, o);
+    if (!o.learn) film.shape(s, t), renew(s);
     @autoreleasepool {
         d->size(o.w, o.h);
         double c0 = now();
@@ -780,6 +880,13 @@ Stats Renderer::trace(Film &film, Scene &s, float t, const Settings &o) {
             const int k = order[at];
             float ts = t + open * ((k + .5f) / slices - .5f);
             film.pose(s, ts);
+            if (!d->living.empty())
+                for (auto &i : s.inst) {
+                    auto l = d->living.find(int(i.mesh));
+                    if (l == d->living.end() || l->second.round == d->round) continue;
+                    fprintf(stderr, "mesh %d (%s) is in the picture, but `shape` made others anew and not this one\n", int(i.mesh), s.mesh[i.mesh].name.c_str());
+                    exit(1);
+                }
             if (!at && (d->dusty = s.air.nx > 0 && !o.learn)) {
                 d->breathe(s.air);
                 const size_t n = size_t(o.w) * o.h * 32;
@@ -879,7 +986,7 @@ Stats Renderer::trace(Film &film, Scene &s, float t, const Settings &o) {
             }
             if (d->dusty) {
                 F.air[0] = simd_make_float4(s.air.lo, 1);
-                F.air[1] = simd_make_float4(1 / s.air.size, 0);
+                F.air[1] = simd_make_float4(1 / s.air.size, s.air.sky);
                 for (int a = 0; a < 2; a++) {
                     float bits;
                     memcpy(&bits, &s.air.lights[a], 4);
@@ -910,6 +1017,7 @@ Stats Renderer::trace(Film &film, Scene &s, float t, const Settings &o) {
             [e setTextures:d->bkA withRange:NSMakeRange(4, 8)];
             [e setTextures:d->bkB withRange:NSMakeRange(12, 8)];
             [e setTexture:d->noise atIndex:20];
+            [e setTexture:d->dome atIndex:24];
             if (d->dusty) {
                 [e setTexture:d->air atIndex:21];
                 [e setBuffer:d->veil offset:0 atIndex:15];

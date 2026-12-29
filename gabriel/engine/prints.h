@@ -88,6 +88,7 @@ public:
             for (float x : {float(g.w), float(g.h), g.x0, g.z0, g.sx, g.sz}) q.num(x);
             q.all(g.shape), q.all(g.tint);
         }
+        if (film.forms) q.word(film.forms);
         base = q.h;
     }
     // One for each frame of the film. It plays the film once, without drawing.
@@ -116,6 +117,7 @@ public:
                 if (k || !s.air.nx) continue;
                 for (int x : {s.air.nx, s.air.ny, s.air.nz, int(s.air.lights[0]), int(s.air.lights[1])}) q.word(uint64_t(x));
                 q.vec(s.air.lo), q.vec(s.air.size), q.vec(s.air.tint[0]), q.vec(s.air.tint[1]);
+                if (s.air.sky) q.num(s.air.sky);
                 q.all(s.air.d);
             }
             own[size_t(f)] = q.h;
