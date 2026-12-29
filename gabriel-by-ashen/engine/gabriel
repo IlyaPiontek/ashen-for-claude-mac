@@ -1,0 +1,4 @@
+#!/bin/zsh
+# Gabriel by Ashen: one command for both renderers. `./gabriel help` lists what it does.
+ROOT=${0:A:h}
+exec "$ROOT/studio/.python/cpython/bin/python3.14" -I -B "$ROOT/core/gabriel.py" "$@"

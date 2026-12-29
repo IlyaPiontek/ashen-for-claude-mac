@@ -1,0 +1,28 @@
+Gabriel by Ashen
+Copyright 2026 Ilya Piontek
+
+Licensed under the Apache License, Version 2.0 (the "License"). You may not use this work except in compliance with the License.
+You may obtain a copy of the License at http://www.apache.org/licenses/LICENSE-2.0
+
+
+This application brings together two engines that remain separate works.
+
+GABRIEL, the path tracer (engine/trace)
+Copyright 2026 Ilya Piontek. Apache License 2.0. Its own notice is engine/trace/NOTICE.
+Changed for this application: films can be drawn in layers (background, front, mask), several commands can follow each other in one
+process, the engine can lie in any folder, and the limit for the graphics chip can change while it draws.
+
+ASHEN ENGINE FOR MAC AND LINUX, the studio renderer (engine/studio)
+Copyright 2026 embw_l0x. Apache License 2.0. An independent adaptation of Ashen Engine, copyright 2026 Nick.
+https://github.com/embwl0x/ashen-engine
+It is the signed release "Studio City 2", 2026.12.29.1419.002237-95ca55ddf, and lies here unchanged. An update from inside this
+application replaces it with a newer release of the same project. All its notices are in engine/studio/NOTICE,
+engine/studio/Ashen Core/NOTICE and engine/studio/Ashen Bridge/NOTICE, and its licence is engine/studio/LICENSE. They name, among
+others: 100STYLE by Ian Mason, Sebastian Starke and Taku Komura (CC BY 4.0), data from mocap.cs.cmu.edu created with funding from
+NSF EIA-0196217, surface measurements from ambientCG (CC0 1.0), shapes from MakeHuman (CC0 1.0), and the head model adapted from
+ICT-FaceKit, Copyright (c) 2020 USC Institute for Creative Technologies (MIT License).
+
+The makers of Ashen Engine have not made, checked or endorsed this application.
+
+The studio renderer brings its own Python with NumPy, SciPy, Pillow and others. Their licences lie beside them in
+engine/studio/.python/cpython/lib/python3.14/site-packages, and Python's own in engine/studio/.python/cpython/lib/python3.14/LICENSE.txt.
