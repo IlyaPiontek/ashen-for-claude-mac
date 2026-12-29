@@ -15,6 +15,10 @@ Make 3D films and games with Claude, in code, in your browser. By Ilya Piontek, 
 
 ![A hammer breaks on an egg](gabriel/docs/stubborn-egg/hero.jpg)
 
+**[Gabriel by Ashen](gabriel-by-ashen/README.md)** is a Mac app that brings GABRIEL and [Ashen for Mac](https://github.com/embwl0x/ashen-engine) together in one window, with a timeline: every film in channels, down to the single frame. [Download the disk image](https://github.com/IlyaPiontek/ashen-for-claude-mac/releases/latest).
+
+![Front and background of a film as channels of their own](gabriel-by-ashen/docs/app.jpg)
+
 CineForge runs on a Mac and on Linux. Windows support is not tested yet. Licence: Apache 2.0, see [LICENSE](cineforge/LICENSE) and [NOTICE](cineforge/NOTICE).
 
 ---

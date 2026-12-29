@@ -1,0 +1,457 @@
+{
+ "studio/after_rain.py": {
+  "aspect": "wide",
+  "seconds": 2,
+  "thumb": "thumbs/studio-after_rain-py.jpg"
+ },
+ "studio/afterglow.py": {
+  "aspect": "wide",
+  "seconds": 3,
+  "thumb": "thumbs/studio-afterglow-py.jpg"
+ },
+ "studio/answer.json": {
+  "aspect": "wide",
+  "seconds": 2,
+  "thumb": "thumbs/studio-answer-json.jpg"
+ },
+ "studio/arcade.py": {
+  "aspect": "wide",
+  "seconds": 6,
+  "thumb": "thumbs/studio-arcade-py.jpg"
+ },
+ "studio/arrival.json": {
+  "aspect": "wide",
+  "seconds": 6.5,
+  "thumb": "thumbs/studio-arrival-json.jpg"
+ },
+ "studio/astra_tidal_engine.py": {
+  "aspect": "wide",
+  "seconds": 17.5,
+  "thumb": "thumbs/studio-astra_tidal_engine-py.jpg"
+ },
+ "studio/aurora-drive.json": {
+  "aspect": "wide",
+  "seconds": 2,
+  "thumb": "thumbs/studio-aurora-drive-json.jpg"
+ },
+ "studio/avenue.json": {
+  "aspect": "wide",
+  "seconds": 2,
+  "thumb": "thumbs/studio-avenue-json.jpg"
+ },
+ "studio/bays.json": {
+  "aspect": "wide",
+  "seconds": 1,
+  "thumb": "thumbs/studio-bays-json.jpg"
+ },
+ "studio/beacon.json": {
+  "aspect": "wide",
+  "seconds": 2,
+  "thumb": "thumbs/studio-beacon-json.jpg"
+ },
+ "studio/birches.json": {
+  "aspect": "wide",
+  "seconds": 1,
+  "thumb": "thumbs/studio-birches-json.jpg"
+ },
+ "studio/body.py": {
+  "aspect": "wide",
+  "seconds": 3,
+  "thumb": "thumbs/studio-body-py.jpg"
+ },
+ "studio/brook.py": {
+  "aspect": "wide",
+  "seconds": 2,
+  "thumb": "thumbs/studio-brook-py.jpg"
+ },
+ "studio/cloud_sea.py": {
+  "aspect": "wide",
+  "seconds": 6,
+  "thumb": "thumbs/studio-cloud_sea-py.jpg"
+ },
+ "studio/copper.json": {
+  "aspect": "wide",
+  "seconds": 2,
+  "thumb": "thumbs/studio-copper-json.jpg"
+ },
+ "studio/copse.json": {
+  "aspect": "wide",
+  "seconds": 2,
+  "thumb": "thumbs/studio-copse-json.jpg"
+ },
+ "studio/creatures.py": {
+  "aspect": "wide",
+  "seconds": 4,
+  "thumb": "thumbs/studio-creatures-py.jpg"
+ },
+ "studio/crossing.py": {
+  "aspect": "wide",
+  "seconds": 3.12,
+  "thumb": "thumbs/studio-crossing-py.jpg"
+ },
+ "studio/crowd.json": {
+  "aspect": "wide",
+  "seconds": 1.2,
+  "thumb": "thumbs/studio-crowd-json.jpg"
+ },
+ "studio/daybreak.json": {
+  "aspect": "wide",
+  "seconds": 1,
+  "thumb": "thumbs/studio-daybreak-json.jpg"
+ },
+ "studio/dialogue.json": {
+  "aspect": "wide",
+  "seconds": 3,
+  "thumb": "thumbs/studio-dialogue-json.jpg"
+ },
+ "studio/downpour.json": {
+  "aspect": "wide",
+  "seconds": 2,
+  "thumb": "thumbs/studio-downpour-json.jpg"
+ },
+ "studio/embers.py": {
+  "aspect": "wide",
+  "seconds": 3,
+  "thumb": "thumbs/studio-embers-py.jpg"
+ },
+ "studio/escapement.py": {
+  "aspect": "wide",
+  "seconds": 3,
+  "thumb": "thumbs/studio-escapement-py.jpg"
+ },
+ "studio/faces.json": {
+  "aspect": "wide",
+  "seconds": 1,
+  "thumb": "thumbs/studio-faces-json.jpg"
+ },
+ "studio/farmland.py": {
+  "aspect": "wide",
+  "seconds": 2,
+  "thumb": "thumbs/studio-farmland-py.jpg"
+ },
+ "studio/fault.py": {
+  "aspect": "wide",
+  "seconds": 2,
+  "thumb": "thumbs/studio-fault-py.jpg"
+ },
+ "studio/fitted.json": {
+  "aspect": "wide",
+  "seconds": 1.2,
+  "thumb": "thumbs/studio-fitted-json.jpg"
+ },
+ "studio/flight.json": {
+  "aspect": "wide",
+  "seconds": 2,
+  "thumb": "thumbs/studio-flight-json.jpg"
+ },
+ "studio/folk.json": {
+  "aspect": "wide",
+  "seconds": 4,
+  "thumb": "thumbs/studio-folk-json.jpg"
+ },
+ "studio/glass.json": {
+  "aspect": "wide",
+  "seconds": 2,
+  "thumb": "thumbs/studio-glass-json.jpg"
+ },
+ "studio/growing.json": {
+  "aspect": "wide",
+  "seconds": 2,
+  "thumb": "thumbs/studio-growing-json.jpg"
+ },
+ "studio/growth.json": {
+  "aspect": "wide",
+  "seconds": 3,
+  "thumb": "thumbs/studio-growth-json.jpg"
+ },
+ "studio/guild.py": {
+  "aspect": "wide",
+  "seconds": 4,
+  "thumb": "thumbs/studio-guild-py.jpg"
+ },
+ "studio/halo.json": {
+  "aspect": "wide",
+  "seconds": 3,
+  "thumb": "thumbs/studio-halo-json.jpg"
+ },
+ "studio/harbour.py": {
+  "aspect": "wide",
+  "seconds": 6,
+  "thumb": "thumbs/studio-harbour-py.jpg"
+ },
+ "studio/herd.py": {
+  "aspect": "wide",
+  "seconds": 2,
+  "thumb": "thumbs/studio-herd-py.jpg"
+ },
+ "studio/high-pass.py": {
+  "aspect": "wide",
+  "seconds": 2,
+  "thumb": "thumbs/studio-high-pass-py.jpg"
+ },
+ "studio/hillside.py": {
+  "aspect": "wide",
+  "seconds": 6,
+  "thumb": "thumbs/studio-hillside-py.jpg"
+ },
+ "studio/hound.py": {
+  "aspect": "wide",
+  "seconds": 1.2,
+  "thumb": "thumbs/studio-hound-py.jpg"
+ },
+ "studio/inlet.json": {
+  "aspect": "wide",
+  "seconds": 2,
+  "thumb": "thumbs/studio-inlet-json.jpg"
+ },
+ "studio/interval.py": {
+  "aspect": "wide",
+  "seconds": 10,
+  "thumb": "thumbs/studio-interval-py.jpg"
+ },
+ "studio/keyfall.json": {
+  "aspect": "wide",
+  "seconds": 1.22,
+  "thumb": "thumbs/studio-keyfall-json.jpg"
+ },
+ "studio/lamplight.py": {
+  "aspect": "wide",
+  "seconds": 3,
+  "thumb": "thumbs/studio-lamplight-py.jpg"
+ },
+ "studio/landing.py": {
+  "aspect": "wide",
+  "seconds": 5,
+  "thumb": "thumbs/studio-landing-py.jpg"
+ },
+ "studio/lanterns.json": {
+  "aspect": "wide",
+  "seconds": 3,
+  "thumb": "thumbs/studio-lanterns-json.jpg"
+ },
+ "studio/lanterns.py": {
+  "aspect": "wide",
+  "seconds": 2,
+  "thumb": "thumbs/studio-lanterns-py.jpg"
+ },
+ "studio/last_step.py": {
+  "aspect": "wide",
+  "seconds": 1.2,
+  "thumb": "thumbs/studio-last_step-py.jpg"
+ },
+ "studio/leaf-fall.json": {
+  "aspect": "wide",
+  "seconds": 3,
+  "thumb": "thumbs/studio-leaf-fall-json.jpg"
+ },
+ "studio/ledge.py": {
+  "aspect": "wide",
+  "seconds": 2,
+  "thumb": "thumbs/studio-ledge-py.jpg"
+ },
+ "studio/listening.py": {
+  "aspect": "wide",
+  "seconds": 2,
+  "thumb": "thumbs/studio-listening-py.jpg"
+ },
+ "studio/mantle.py": {
+  "aspect": "wide",
+  "seconds": 1.5,
+  "thumb": "thumbs/studio-mantle-py.jpg"
+ },
+ "studio/masks.py": {
+  "aspect": "wide",
+  "seconds": 4,
+  "thumb": "thumbs/studio-masks-py.jpg"
+ },
+ "studio/matter.py": {
+  "aspect": "wide",
+  "seconds": 3,
+  "thumb": "thumbs/studio-matter-py.jpg"
+ },
+ "studio/meadow.py": {
+  "aspect": "wide",
+  "seconds": 6,
+  "thumb": "thumbs/studio-meadow-py.jpg"
+ },
+ "studio/metropolis.json": {
+  "aspect": "wide",
+  "seconds": 2,
+  "thumb": "thumbs/studio-metropolis-json.jpg"
+ },
+ "studio/neighbours.py": {
+  "aspect": "wide",
+  "seconds": 6,
+  "thumb": "thumbs/studio-neighbours-py.jpg"
+ },
+ "studio/nightlife.py": {
+  "aspect": "wide",
+  "seconds": 6,
+  "thumb": "thumbs/studio-nightlife-py.jpg"
+ },
+ "studio/observatory.py": {
+  "aspect": "wide",
+  "seconds": 6,
+  "thumb": "thumbs/studio-observatory-py.jpg"
+ },
+ "studio/orbit.py": {
+  "aspect": "wide",
+  "seconds": 3,
+  "thumb": "thumbs/studio-orbit-py.jpg"
+ },
+ "studio/orrery.py": {
+  "aspect": "wide",
+  "seconds": 2,
+  "thumb": "thumbs/studio-orrery-py.jpg"
+ },
+ "studio/paces.py": {
+  "aspect": "wide",
+  "seconds": 6,
+  "thumb": "thumbs/studio-paces-py.jpg"
+ },
+ "studio/parting.json": {
+  "aspect": "wide",
+  "seconds": 3,
+  "thumb": "thumbs/studio-parting-json.jpg"
+ },
+ "studio/pavement.json": {
+  "aspect": "wide",
+  "seconds": 1.6,
+  "thumb": "thumbs/studio-pavement-json.jpg"
+ },
+ "studio/person.json": {
+  "aspect": "wide",
+  "seconds": 2.08,
+  "thumb": "thumbs/studio-person-json.jpg"
+ },
+ "studio/pickup.json": {
+  "aspect": "wide",
+  "seconds": 3,
+  "thumb": "thumbs/studio-pickup-json.jpg"
+ },
+ "studio/portrait.py": {
+  "aspect": "wide",
+  "seconds": 1,
+  "thumb": "thumbs/studio-portrait-py.jpg"
+ },
+ "studio/reclaimed.py": {
+  "aspect": "wide",
+  "seconds": 6,
+  "thumb": "thumbs/studio-reclaimed-py.jpg"
+ },
+ "studio/reply.json": {
+  "aspect": "wide",
+  "seconds": 8,
+  "thumb": "thumbs/studio-reply-json.jpg"
+ },
+ "studio/reverse.json": {
+  "aspect": "wide",
+  "seconds": 2.4,
+  "thumb": "thumbs/studio-reverse-json.jpg"
+ },
+ "studio/rock-gate.py": {
+  "aspect": "wide",
+  "seconds": 2,
+  "thumb": "thumbs/studio-rock-gate-py.jpg"
+ },
+ "studio/salute.json": {
+  "aspect": "wide",
+  "seconds": 2,
+  "thumb": "thumbs/studio-salute-json.jpg"
+ },
+ "studio/selvedge.json": {
+  "aspect": "wide",
+  "seconds": 2,
+  "thumb": "thumbs/studio-selvedge-json.jpg"
+ },
+ "studio/shallows.json": {
+  "aspect": "wide",
+  "seconds": 1.7,
+  "thumb": "thumbs/studio-shallows-json.jpg"
+ },
+ "studio/shopfront.json": {
+  "aspect": "wide",
+  "seconds": 2,
+  "thumb": "thumbs/studio-shopfront-json.jpg"
+ },
+ "studio/shore.py": {
+  "aspect": "wide",
+  "seconds": 2,
+  "thumb": "thumbs/studio-shore-py.jpg"
+ },
+ "studio/sidewalk.py": {
+  "aspect": "wide",
+  "seconds": 4,
+  "thumb": "thumbs/studio-sidewalk-py.jpg"
+ },
+ "studio/solid-letters.json": {
+  "aspect": "wide",
+  "seconds": 2,
+  "thumb": "thumbs/studio-solid-letters-json.jpg"
+ },
+ "studio/spring_road.py": {
+  "aspect": "wide",
+  "seconds": 8,
+  "thumb": "thumbs/studio-spring_road-py.jpg"
+ },
+ "studio/standard.py": {
+  "aspect": "wide",
+  "seconds": 6,
+  "thumb": "thumbs/studio-standard-py.jpg"
+ },
+ "studio/start.json": {
+  "aspect": "wide",
+  "seconds": 4,
+  "thumb": "thumbs/studio-start-json.jpg"
+ },
+ "studio/storm_cove.py": {
+  "aspect": "wide",
+  "seconds": 4,
+  "thumb": "thumbs/studio-storm_cove-py.jpg"
+ },
+ "studio/strike.json": {
+  "aspect": "wide",
+  "seconds": 3.6,
+  "thumb": "thumbs/studio-strike-json.jpg"
+ },
+ "studio/sunburst.py": {
+  "aspect": "wide",
+  "seconds": 1.25,
+  "thumb": "thumbs/studio-sunburst-py.jpg"
+ },
+ "studio/tailor.json": {
+  "aspect": "wide",
+  "seconds": 2,
+  "thumb": "thumbs/studio-tailor-json.jpg"
+ },
+ "studio/titles.py": {
+  "aspect": "wide",
+  "seconds": 7,
+  "thumb": "thumbs/studio-titles-py.jpg"
+ },
+ "studio/twill.py": {
+  "aspect": "wide",
+  "seconds": 6,
+  "thumb": "thumbs/studio-twill-py.jpg"
+ },
+ "studio/window.py": {
+  "aspect": "wide",
+  "seconds": 2,
+  "thumb": "thumbs/studio-window-py.jpg"
+ },
+ "studio/windwalk.json": {
+  "aspect": "wide",
+  "seconds": 5.6,
+  "thumb": "thumbs/studio-windwalk-json.jpg"
+ },
+ "trace/heavy-feather": {
+  "aspect": "wide",
+  "seconds": 12.167,
+  "thumb": "thumbs/trace-heavy-feather.jpg"
+ },
+ "trace/stubborn-egg": {
+  "aspect": "wide",
+  "seconds": 9.0,
+  "thumb": "thumbs/trace-stubborn-egg.jpg"
+ }
+}
