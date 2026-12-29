@@ -357,7 +357,7 @@ int main(int argc, char **argv) {
                    "  movie               grade, sound, encode                   [--png]\n"
                    "  sound               the sound track alone, as WAV\n"
                    "  card                the stats sheet                        [--hero PNG --macro PNG]\n"
-                   "  check               physics, sound and picture checks\n"
+                   "  check               physics, sound and picture checks; --own: only those of the film\n"
                    "  cast                play the physics many times, rank the takes  [--takes N]\n"
                    "  bench               the fixed speed test                   [--steady 6 --note TEXT --log]\n"
                    "  pick <frame> <x> <y>   what is there in the picture, x and y from 0 to 1\n"
@@ -394,7 +394,7 @@ int main(int argc, char **argv) {
         }
         if (ears.on) live.now(seen.at(cmd), cmd == "still" ? int(a.pos.size()) - 1 : 0);
         if (cmd == "check") {
-            const int bad = jumps(*film, s) + film->check();
+            const int bad = (a.has("own") ? 0 : jumps(*film, s)) + film->check();  // --own: only what the film itself looks at
             printf("%d failed\n", bad);
             return bad;
         }

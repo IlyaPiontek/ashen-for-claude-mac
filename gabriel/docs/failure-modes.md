@@ -65,6 +65,7 @@ Every entry cost time once. The left column is what the picture or the log looke
 
 | Bubbles in glass look like beads | `Mesh::add` turns normals the right way round again, so a ball put in inside out is a ball | A path counts whether it is inside. Which way a normal points no longer matters |
 | The sun shines through a wall, but only by way of a glass ball | Light that was worked out by a formula had never asked what stands in between | A shadow ray on either side of the ball |
+| Half the picture glows white for one frame | A glint of the sun was brighter than a half float can say, so it was infinite, and the bloom carried it along | Nothing brighter than 20000 leaves `resolve` |
 | A faint edge on the floor, far from the ball | The formula gave up at a certain distance, where there was still light | Let it reach as far as the light does. It cost nothing |
 
 ## Measuring
@@ -79,6 +80,8 @@ Every entry cost time once. The left column is what the picture or the log looke
 | A change to the source changes nothing | The build had failed, and the old program ran | The build stops loudly, and what is kept on disk carries the name of the sources it was made from |
 | A film is judged against another one | Both called their reference exposures the same | References carry the name of the film |
 | A feature that is switched off still costs time | A function constant is filled in after the compiler has arranged the code. The kernel for dust stayed 0.8 % longer, too little to be sure of on a warm chip | `#ifdef`. For proof compare the programs themselves: `MTLBinaryArchive` writes them to a file |
+| The kitchen got 2.6 % slower when the engine learned about sky and sea | Surfaces that no material asks for still lie in the kernel | `#ifdef OUTDOORS`, set only when a material needs it. 0.5 % is left, about as much as the measurement wavers |
+| Loading takes 240 seconds instead of 8 | Another program held 4 GB, and the Mac moved memory to the disk and back | Trees are built in portions of five million triangles: 15.1 GB at the peak instead of 19.6. And close the other program |
 | A fix does not fix | The cause was a good story, not a measurement | First a probe that counts the fault, then the cure, then the same probe again |
 
 ## Sound

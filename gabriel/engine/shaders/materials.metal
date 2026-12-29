@@ -165,6 +165,52 @@ inline float3 skinColour(float mel, float blood) {
     const uint i = uint(x), j = uint(y) * 16u;
     return mix(mix(SKINS[j + i], SKINS[j + i + 1u], fract(x)), mix(SKINS[j + i + 16u], SKINS[j + i + 17u], fract(x)), fract(y));
 }
+#ifdef OUTDOORS  // set when a material of the scene needs it. Whoever stays inside has none of this in the kernel
+constant bool OUTSIDE = true;
+#else
+constant bool OUTSIDE = false;
+#endif
+// ---- outdoors: a stormy sky with a low sun behind it, and the colour that distance takes on ----------
+inline float3 horizon(float3 d, float3 S) {
+    const float2 a = normalize(d.xz + 1e-5f), b = normalize(S.xz + 1e-5f);
+    const float g = saturate(dot(a, b) * .5f + .5f);
+    return mix(float3(.046f, .076f, .112f), float3(.072f, .098f, .130f), g * g) + float3(.40f, .165f, .060f) * pow(g, 34.f) + float3(.75f, .36f, .13f) * pow(g, 240.f);
+}
+inline float clouds(Noise N, float2 p) {
+    return 1.15f * fb(N, float3(p.x * .95f + .4f * ns(N, float3(p * .8f, 5.f)), p.y * 1.5f, 3.f), 6) + .50f * ns(N, float3(p * .31f, 9.f));
+}
+inline float3 skyAt(Noise N, float3 d, float3 S) {
+    const float y = max(d.y, 0.f), c = saturate(dot(d, S));
+    const float2 a = normalize(d.xz + 1e-5f), b = normalize(S.xz + 1e-5f);
+    const float g = saturate(dot(a, b) * .5f + .5f);
+    float3 o = mix(horizon(d, S), float3(.022f, .036f, .058f), 1.f - exp(-y * 4.6f));
+    o += float3(1.f, .50f, .19f) * (.26f * pow(c, 40.f) + 3.4f * pow(c, 420.f));
+    if (y <= .005f) return o;  // no clouds down there
+    const float2 p = d.xz * 1.25f / (y + .10f), to = (b - a * .3f) * .22f;
+    const float D = clouds(N, p), E = clouds(N, p + to), k = smoothstep(-.26f, .12f, D) * smoothstep(.005f, .10f, y);
+    const float lit = saturate(.36f + 2.3f * (D - E));
+    float3 cl = mix(float3(.010f, .015f, .023f), float3(.098f, .122f, .158f), lit * (.35f + .65f * saturate(1.f - y)));
+    cl += float3(1.f, .40f, .125f) * lit * lit * (.55f * pow(g, 26.f) * exp(-y * 3.6f) + 1.5f * pow(c, 60.f));
+    cl += float3(1.f, .58f, .26f) * pow(c, 70.f) * (1.f - smoothstep(-.10f, .20f, D)) * 1.6f;  // thin edges let the sun through
+    return mix(o, cl, k * .95f);
+}
+// A grey morning. S is where the sun stands behind the clouds.
+inline float3 daySky(Noise N, float3 d, float3 S) {
+    const float y = max(d.y, 0.f), c = saturate(dot(d, S));
+    const float2 a = normalize(d.xz + 1e-5f), b = normalize(S.xz + 1e-5f);
+    const float g = saturate(dot(a, b) * .5f + .5f);
+    const float3 low = mix(float3(.62f, .68f, .75f), float3(1.25f, 1.08f, .90f), pow(g, 6.f)), high = float3(.40f, .50f, .63f);
+    float3 o = mix(low, high, 1.f - exp(-y * 4.2f));
+    if (y <= 0.f) return o + float3(1.f, .80f, .55f) * (1.5f * pow(c, 22.f) + 26.f * pow(c, 190.f));  // no clouds below the horizon
+    const float2 p = d.xz * .85f / (y + .10f), to = (b - a * .3f) * .22f;
+    const float D = clouds(N, p), E = clouds(N, p + to), F = clouds(N, p * 2.9f + 7.f), G = clouds(N, p * 8.3f + 3.f);
+    const float lit = saturate(.40f + 2.6f * (D - E) + .62f * F + .26f * G - .25f * D), k = smoothstep(-.30f, .26f, D + .26f * F + .10f * G) * smoothstep(.0f, .055f, y);
+    float3 cl = mix(float3(.150f, .172f, .205f), float3(.84f, .84f, .85f), lit * lit * (3.f - 2.f * lit));
+    cl += float3(.62f, .42f, .24f) * lit * pow(g, 7.f) * exp(-y * 2.6f);
+    o = mix(o, cl, k * .94f);
+    o += float3(1.f, .80f, .55f) * (1.5f * pow(c, 22.f) + 26.f * pow(c, 190.f)) * (1.f - .62f * k);
+    return o;
+}
 inline void shade(Noise N, thread Surf &s, constant GMat &m, float3 qm, float3 n, float3 a, float4 ip, uint iseed, float ft) {
     const bool fine = ft < 1.f;
     s.base = m.base.rgb;
@@ -313,6 +359,8 @@ inline void shade(Noise N, thread Surf &s, constant GMat &m, float3 qm, float3 n
         break;
     }
     case TEX_SKIN: {  // attributes: blood, melanin (.25: as on a cheek), nail
+        if (m.tp.w > 0.f) ft *= m.tp.w;  // how much larger it is than in the film
+        const bool fine = ft < 1.f;
         const float cloud = fbl(N, q * .13f + 7.f, 3, ft * .13f), fleck = fbl(N, q * .55f + 31.f, 3, ft * .55f);
         const float4 pore = fine ? spots(q, .75f, 9u, .55f, .05f, .16f) : float4(0);
         s.base = skinColour(.02f * 4.f * a.y * exp(.30f * fleck + .25f * cloud), .023f * 4.f * a.x * exp(.75f * cloud + .35f * fleck));
@@ -540,10 +588,147 @@ inline void shade(Noise N, thread Surf &s, constant GMat &m, float3 qm, float3 n
         s.base *= 1.f + .3f * fbl(N, q * .02f, 3, ft * .02f);
         break;
     }
+#ifdef OUTDOORS
+    case TEX_SKY: s.emit = m.tex.y == 2u ? daySky(N, normalize(qm), m.tp.xyz) : skyAt(N, normalize(qm), m.tp.xyz); break;
+    case TEX_SEA: {  // a.x: foam, a.y: how thin the water is, so that light comes through. tp.w: how much larger the thing is than its picture
+        const float f = ft * m.tp.w * .001f;
+        const float wl[6] = {3.1f, 1.25f, .52f, .21f, .085f, .034f}, up = m.tp.x > 0.f ? m.tp.x : 1.f,
+                    sl[6] = {.05f * up, .075f * up, .085f * up, .085f * up, .075f * up, .06f * up},  // tp.x: how rough the wind makes it, 0: as at sea
+                    T = ip.x;  // seconds: small waves run and change
+        float3 g = 0;
+        float lost = 0;
+        for (int i = 0; i < 6; i++) {
+            const float k = 1.f / wl[i], w = 1.f - smoothstep(.10f, .45f, f * k * 2.f);
+            lost += sl[i] * sl[i] * (1.f - w * w) * .16f;
+            if (w <= 0.f) continue;
+            const float c = cos(.5f + 1.3f * float(i)), t = sin(.5f + 1.3f * float(i));
+            const float2 p = float2(c * qm.x + t * qm.z - T * .75f * sqrt(wl[i]), (-t * qm.x + c * qm.z) * .72f) * k;
+            const float4 z = nd(N, float3(p, float(i) * 3.7f + T * .42f / sqrt(sqrt(wl[i]))));
+            const float2 h = z.yz * float2(1.f, .72f) * sl[i] * w;
+            g += float3(c * h.x - t * h.y, 0, t * h.x + c * h.y);
+        }
+        const float2 u = qm.xz + .5f * float2(ns(N, qm * .9f), ns(N, qm * .9f + 5.f));
+        const float web = 1.f - min(1.f, 2.6f * abs(ns(N, float3(u * 1.7f, 1.f + T * .30f)))), web2 = 1.f - min(1.f, 2.8f * abs(ns(N, float3(u * 5.1f, 4.f + T * .55f)))),
+                    big = ns(N, float3(u * .42f, 7.f + T * .15f)), tiny = ns(N, float3(u * 17.f, 2.f + T * .9f));
+        const float v = .46f * web + .30f * web2 + .22f * big + .10f * tiny, lim = 1.10f - 1.05f * a.x;
+        const float foam = a.x < .004f ? 0.f : smoothstep(lim, lim + .22f + min(f * 1.5f, .3f), v);
+        s.base = mix(max(float3(.0016f, .0075f, .0100f), m.base.rgb * (m.tp.x > 0.f ? 1.f : 0.f)) + float3(.006f, .070f, .068f) * a.y, float3(.66f, .73f, .76f), foam * (.70f + .30f * saturate(.5f + 1.6f * tiny + web2 * .6f)));
+        if (a.z > .002f) s.emit += a.z * a.z * float3(1.f, .62f, .22f) * (3.2f * a.z * a.z + .55f) * (.55f + .9f * web * web) * (1.f - foam);  // a.z: something shines from below
+        s.rough = mix(pow(.00002f + 2.f * lost, .25f), .75f, foam);
+        s.g = g * (1.f - .4f * foam) + foam * float3(nd(N, float3(u * 9.f, 6.f)).y, 0, nd(N, float3(u * 9.f, 6.f)).z) * .35f;
+        break;
+    }
+    case TEX_FACADE: {  // tp.w: how much larger the thing is than its picture
+        s.base = pow(a, 2.2f);
+        const float f = ft * m.tp.w * .001f, id = fract(sin(dot(a, float3(127.1f, 311.7f, 74.7f))) * 437.5f);
+        const float stain = fbl(N, float3(qm.x, qm.y * .22f, qm.z) * .35f, 4, f * .35f), broad = ns(N, qm * .03f + 3.f);
+        s.base *= 1.f + .35f * stain + .30f * broad;
+        if (abs(n.y) < .5f) {
+            const float2 cell = float2(2.5f + 1.4f * id, 3.2f + .5f * fract(id * 7.f));
+            const float2 at = float2(abs(n.x) > abs(n.z) ? qm.z : qm.x, qm.y - 5.f) / cell, k = floor(at), r = abs(at - k - .5f);
+            const float2 half_ = float2(.24f + .14f * fract(id * 13.f), .27f + .10f * fract(id * 29.f)), soft = max(f / cell, .012f);
+            const float2 in = 1.f - smoothstep(half_ - soft * .5f, half_ + soft * .5f, r);
+            const float w = in.x * in.y * step(0.f, k.y), h = fract(sin(dot(float3(k, floor(id * 97.f)), float3(12.99f, 78.23f, 37.7f))) * 4375.5f);
+            const float sill = (1.f - smoothstep(.02f, .02f + soft.y, abs(at.y - k.y - .5f + half_.y + .04f))) * in.x * step(0.f, k.y);
+            s.base = mix(s.base, mix(float3(.012f, .016f, .021f), float3(.10f, .095f, .085f), step(.72f, h) * .8f), w);
+            s.base *= 1.f + .35f * sill;
+            s.rough = mix(s.rough, .10f, w), s.coat = mix(s.coat, 1.f, w);
+            s.emit += w * step(.95f, h) * float3(1.f, .62f, .30f) * (.2f + .7f * fract(h * 91.f));
+        }
+        break;
+    }
+    case TEX_TINT:
+        s.base = pow(a, 2.2f);
+        a = 0.f;  // no dirt in the corners, no colours of heat
+        [[fallthrough]];
+    case TEX_REEF:
+    case TEX_HULL: {  // steel, stone or paint in bad weather. a.x: dirt in a corner, a.y: colours of heat beside a weld. tp: rust, streaks, dents, size
+        const float f = ft * m.tp.w;
+        const float big = fbl(N, q * .0013f + float(sd), 4, f * .0013f), mid = fbl(N, q * .0090f + 7.f, 4, f * .0090f), sm = fbl(N, q * .055f + 3.f, 3, f * .055f);
+        const float run = fbl(N, float3(q.x * .016f, q.y * .0011f, q.z * .016f) + 11.f, 4, f * .016f);
+        const float rust = m.tp.x <= 0.f ? 0.f : smoothstep(.02f, .34f, .55f * big + .45f * mid + .55f * run + .50f * a.x + m.tp.x - .55f);
+        const float3 brown = mix(float3(.055f, .024f, .013f), float3(.210f, .082f, .030f), saturate(.5f + 1.3f * sm + mid));
+        s.base *= (1.f + .30f * big + .22f * mid) * (1.f - m.tp.y * saturate(.25f + 1.4f * run + .6f * a.x)) * (1.f - .72f * a.x);
+        if (a.y > .01f && m.tex.x != TEX_REEF) {  // straw, violet, blue
+            const float h = saturate(a.y + .10f * mid);
+            const float3 heat = h < .34f ? mix(float3(1), float3(1.f, .74f, .38f), h / .34f) : h < .67f ? mix(float3(1.f, .74f, .38f), float3(.62f, .32f, .56f), (h - .34f) / .33f)
+                                                                                                       : mix(float3(.62f, .32f, .56f), float3(.22f, .38f, .74f), (h - .67f) / .33f);
+            s.base *= heat;
+        }
+        s.base = mix(max(s.base, .002f), brown, rust);
+        s.metal *= 1.f - rust;
+        s.rough = clamp(s.rough + .13f * mid + .10f * sm + .40f * rust, .06f, .95f);
+        s.coat *= saturate(.75f + 1.2f * run) * (1.f - .45f * rust);  // water runs down in stripes
+        if (m.tex.x == TEX_TINT && m.sss.x > 0.f) {  // what the wheels throw up, dried on: thick at the bottom, in streaks further up
+            const float h = 1.f - smoothstep(m.sss.x - 1.15f, m.sss.x, qm.y + .28f * mid + .20f * big), fleck = smoothstep(-.05f, .50f, .55f * sm + .7f * mid + .5f * run + .55f * h * h - .12f);
+            const float mud = saturate(h * h * (.38f + .9f * fleck) + .30f * h * smoothstep(.05f, .4f, run));
+            s.base = mix(s.base, float3(.085f, .068f, .050f) * (1.f + .5f * sm), mud * .80f);
+            s.rough = mix(s.rough, .85f, mud), s.coat *= 1.f - mud;
+        }
+        float3 grit = 0;
+        const float broken = m.tex.x == TEX_TINT ? m.sss.y : 0.f;
+        if (broken > 1.5f) {  // asphalt: worn stones in black, fine cracks, old patches
+            const float worn = fbl(N, q * .0021f + 31.f, 3, f * .0021f);
+            s.base = mix(s.base, float3(dot(s.base, float3(.3f, .6f, .1f))), .55f) * (1.f + .30f * worn);
+            const float w1 = abs(ns(N, float3(q.x, 0, q.z) * .00042f + 5.f) + .055f * ns(N, q * .0045f) + .012f * ns(N, q * .03f));
+            const float line = (1.f - smoothstep(.0f, .0016f + f * .0005f, w1)) * saturate(1.f - f * .05f);
+            s.base *= 1.f - .72f * line, s.coat *= 1.f - .8f * line, s.rough = mix(s.rough, .9f, line);
+            if (f < 9.f) {
+                const float show = saturate(1.3f - f * .15f);
+                const float4 a1 = spots(q, 11.f, 3u, .85f, 3.0f, 6.0f), a2 = spots(q + 3.f, 6.f, 9u, .80f, 1.5f, 3.2f);
+                const float hue = ns(N, q * .13f + 40.f);
+                s.base = mix(s.base * (1.f - .22f * show), s.base * (2.2f + 2.2f * hue) + .012f, show * .75f * max(smoothstep(.1f, .5f, a1.x), .7f * smoothstep(.1f, .5f, a2.x)));
+                s.rough = clamp(s.rough + show * .10f * (1.f - a1.x), .06f, .95f);
+                grit = show * (a1.yzw * .9f + a2.yzw * .55f + nd(N, q * .45f).yzw * .10f);
+            }
+        } else if (broken > .5f) {  // broken through: sand and stones in cement, or in tar
+            const float tar = 1.f - smoothstep(.06f, .16f, dot(s.base, float3(.3f, .6f, .1f)));
+            const float show = saturate(1.4f - f * .06f);
+            const float3 q0 = q;
+            const float3 q = q0 + nd(N, q0 * .045f + 17.f).yzw * 3.2f;  // no stone is round
+            const float4 b1 = spots(q, 30.f, 21u, .48f, 6.f, 15.f), b2 = spots(q + 11.f, 15.f, 22u, .55f, 3.0f, 7.5f), b3 = spots(q + 5.f, 6.5f, 23u, .75f, 1.4f, 3.2f);
+            const float c1 = smoothstep(.06f, .22f, b1.x), c2 = smoothstep(.06f, .25f, b2.x) * (1.f - c1), c3 = smoothstep(.08f, .3f, b3.x) * (1.f - c1) * (1.f - c2);
+            const float hue = ns(N, q * .028f + 60.f), hue2 = ns(N, q * .06f + 90.f);
+            const float3 s1 = mix(float3(.17f, .165f, .165f), float3(.46f, .41f, .34f), saturate(.5f + 1.6f * hue)), s2 = mix(float3(.12f, .12f, .13f), float3(.52f, .47f, .40f), saturate(.5f + 1.8f * hue2));
+            const float dim = mix(1.f, .42f, tar);
+            s.base *= 1.f + .22f * ns(N, q * .11f) + .30f * mid;
+            s.base = mix(s.base, s1 * dim, c1 * show * .85f), s.base = mix(s.base, s2 * dim, c2 * show * .8f), s.base = mix(s.base, s2 * dim * 1.1f, c3 * show * .6f);
+            s.rough = mix(.93f, .62f, max(c1, c2) * show);
+            grit = show * (b1.yzw * 4.2f + b2.yzw * 2.4f * (1.f - c1) + b3.yzw * 1.1f * (1.f - c1)) + nd(N, q * .035f + 8.f).yzw * .30f;
+            if (f < 3.f) grit += nd(N, q * .38f + 2.f).yzw * .20f * saturate(1.f - f * .3f);
+        }
+        if (f < 60.f) {
+            const float4 d1 = nd(N, q * .0045f), d2 = nd(N, q * .021f + 9.f);
+            s.g = d1.yzw * m.tp.z * .5f + d2.yzw * m.tp.z * .35f;
+            if (f < 14.f) s.g += nd(N, q * .085f + 5.f).yzw * (m.tp.z * .25f + .10f * rust);
+        }
+        s.g += grit;
+        if (m.tex.x == TEX_REEF) {
+            // the sea eats small pits; lime stays where barnacles have sat; a green slime lies on all of it, thickest out of the current
+            const float pit = f > 6.f ? 0.f : smoothstep(.16f, .34f, ns(N, q * .16f + 21.f) + .5f * mid) * saturate(1.f - f * .16f);
+            s.base *= 1.f - .55f * pit, s.rough = mix(s.rough, .62f, pit);
+            if (f < 6.f) s.g += nd(N, q * .16f + 21.f).yzw * .22f * pit + nd(N, q * .42f + 2.f).yzw * .045f * saturate(1.f - f * .3f);
+            const float lime = .55f * smoothstep(.20f, .36f, sm + .55f * mid + .25f * a.y - .06f);
+            s.base = mix(s.base, float3(.36f, .35f, .31f) * (1.f + .5f * sm), lime), s.metal *= 1.f - lime, s.rough = mix(s.rough, .75f, lime);
+            const float g = smoothstep(.12f, .62f, a.y * 1.05f + .85f * mid + .45f * big + .45f * run + .35f * sm - .07f);
+            const float3 weed = mix(float3(.010f, .017f, .005f), float3(.060f, .082f, .018f), saturate(.42f + 1.5f * sm + .8f * mid));
+            s.base = mix(s.base, weed, g * .93f), s.metal *= 1.f - g, s.rough = mix(s.rough, .40f, g), s.coat = mix(s.coat, .85f, g);
+            if (f < 10.f) s.g = mix(s.g, nd(N, q * .055f + 13.f).yzw * .30f + nd(N, q * float3(.30f, .06f, .30f) + 4.f).yzw * .22f, g * .8f);
+        }
+        break;
+    }
+#endif
     default: break;
     }
 }
 
+// ---- the sky, painted once for all light that comes from dull things --------------------------------
+kernel void dome(uint2 p [[thread_position_in_grid]], constant GMat &m [[buffer(0)]], texture2d<float, access::write> out [[texture(0)]],
+    Noise N [[texture(2)]]) {
+    const float2 g = (float2(p) + .5f) / float2(out.get_width(), out.get_height()) * float2(2.f * PI, .5f * PI);
+    const float3 d = float3(cos(g.x) * cos(g.y), sin(g.y), sin(g.x) * cos(g.y));
+    out.write(float4(m.tex.y == 2u ? daySky(N, d, m.tp.xyz) : skyAt(N, d, m.tp.xyz), 1.f), p);
+}
 // ---- baking: every texel asks the procedural material once -------------------------------------
 // Map A: colour, and a multiplier for the coat (turned wood) or the light under the surface (egg). Map B: slope, and
 // roughness as squared GGX width, the quantity that may be averaged.

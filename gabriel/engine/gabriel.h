@@ -39,6 +39,7 @@ struct Bake {
 struct Veil {
     int nx = 0, ny = 0, nz = 0;  // 0: the air is clean
     f3 lo = {0, 0, 0}, size = {1, 1, 1}, tint[2] = {{.8f, .7f, .6f}, {.8f, .6f, .4f}};
+    float sky = 0;                // how much of the room gradient (`Scene::env`) lights it too; the second shadow then says how open each cell is
     uint32_t lights[2] = {0, 0};  // bits: which lights the two shadows are meant for
     std::vector<__fp16> d;
     uint64_t version = 0;  // another number for another moment
@@ -58,6 +59,7 @@ struct Scene {
     Veil air;
     f3 live[2] = {{0, 0, 0}, {0, 0, 0}};
     float simTime = 0;
+    std::vector<int> fresh;  // meshes that `Film::shape` has just made anew. They keep their number, their form is of this picture only
     int add(Mesh &&m) {
         mesh.push_back(std::move(m));
         return int(mesh.size()) - 1;
@@ -106,8 +108,12 @@ public:
     std::string name = "film", title = "Film", benchFrames = "0";  // benchFrames: the frames `bench` times
     int frames = 1, samples = 64;                                  // samples a pixel in the final film, on average
     float fps = 24, shutter = .5f;
+    uint64_t forms = 0;  // if `shape` makes forms: a number that changes with the way they are made, so that old frames are known as old
     virtual ~Film() {}
     virtual void build(Scene &) = 0;
+    // Once before each picture: what bends, flows or splashes gets the form it has at t. Write into `mesh[k]` and name k in `fresh`.
+    // Within the picture it moves by its place alone, so cut a long thing into pieces that each move almost stiffly.
+    virtual void shape(Scene &, float) {}
     virtual void pose(Scene &, float t) = 0;
     virtual Camera camera(float t) = 0;
     virtual GPost look(float t) = 0;
@@ -177,6 +183,7 @@ public:
 private:
     struct Impl;
     std::unique_ptr<Impl> d;
+    void renew(Scene &);                            // the meshes named in `Scene::fresh`
     void learn(Film &, Scene &, const Settings &);  // the light of everything that stands still
 };
 
