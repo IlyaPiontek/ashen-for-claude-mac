@@ -171,6 +171,7 @@ struct Main: View {
         .sheet(item: $room.asking) { DrawSheet(room: room, scene: $0) }
         .sheet(isPresented: $room.counting) { StatisticsPage(room: room, engine: engine, projects: projects) }
         .sheet(isPresented: $room.exporting) { ExportSheet(room: room, exporter: exporter) }
+        .sheet(item: $room.prompting) { p in VStack(spacing: 0) { PromptView(prompt: p) { room.again(p) }; HStack { Spacer(); Button("Done") { room.prompting = nil }.buttonStyle(Soft()).keyboardShortcut(.cancelAction) }.padding([.horizontal, .bottom], 16) }.background(Color.panel) }
         .sheet(isPresented: $room.inventing) { InventSheet(room: room, inventor: inventor) }
         #if DRIVE
         .onReceive(NotificationCenter.default.publisher(for: .init("detail"))) { n in let s = n.object as? String ?? ""; detail = s.isEmpty ? nil : Detailing(idea: s) }

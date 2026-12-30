@@ -41,11 +41,6 @@ for row in rows:
         seconds = told["frames"]/told["fps"]
         subprocess.run([root/"gabriel", "still", path, "--at", str(seconds*.25), "--size", "hd", "--out", "/tmp/gab-thumb.png"], stdout=subprocess.DEVNULL)
         source, aspect = "/tmp/gab-thumb.png", "wide"
-    elif row["renderer"] == "forge":
-        told = json.loads(subprocess.run([root/"gabriel", "things", path], capture_output=True, text=True).stdout.splitlines()[-1])
-        if not told.get("seconds"): print(key, told, flush=True); continue
-        seconds, aspect, source = told["seconds"], row["aspect"], "/tmp/gab-thumb.jpg"
-        subprocess.run([root/"gabriel", "still", path, "--at", str(seconds*MOMENTS.get(row["id"], .4)), "--size", "hd", "--out", source], stdout=subprocess.DEVNULL)
     else:
         about = ask({"do": "about", "scene": str(path), "at": 0})
         if "no" in about: print(key, about["no"], flush=True); continue

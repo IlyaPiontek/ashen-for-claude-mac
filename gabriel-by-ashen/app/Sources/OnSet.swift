@@ -140,9 +140,8 @@ struct Dressing: Equatable {
     private var wanted = 0, drawing = false, fine: Task<Void, Never>?, past: [(Dressing, Shot)] = [], future: [(Dressing, Shot)] = [], last: (String, Date)?
 
     var isTrace: Bool { take?.renderer == "trace" }
-    var isForge: Bool { take?.renderer == "forge" }
     /// A film in a folder has a bench of its own, and its sky is at the end of Y.
-    var isFolder: Bool { isTrace || isForge }
+    var isFolder: Bool { isTrace }
     var shape: Double { take.map { Double($0.width)/Double($0.height) } ?? 16/9 }
     var changed: Bool { put != before }
     /// The camera that the film has at this second, as things are now.

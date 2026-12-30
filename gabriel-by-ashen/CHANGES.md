@@ -1,5 +1,15 @@
 # What is new
 
+## 1.2
+
+- One engine. There is nothing to choose before you write. Finish a film with the light of "Film" or "Photo", which follows every ray. CineForge is no longer in the app
+- Drawing is several times faster: rays go to the lamps that matter, what stands still is worked out once, and after a change the front layer is looked up again
+- Drafts have at most 30 frames a second. Change a film to 50 or 60 whenever you want, and finishing draws it like that
+- A button beside every prompt chooses the agent, its model and its effort
+- It also shows how much of your Claude and ChatGPT plan is left, for these hours and for the week. When one comes to its end, one click switches to the other
+- Return begins a new line in a prompt. Command and Return sends it
+- The prompt of a scene can be seen, copied and used again
+
 ## 1.1
 
 - Beginner mode: write what you want to see, click something in the picture, say what should be different

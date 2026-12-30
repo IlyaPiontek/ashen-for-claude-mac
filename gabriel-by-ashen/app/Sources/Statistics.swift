@@ -5,11 +5,11 @@ import SwiftUI
 /// its folder and never go to GitHub, because the words that somebody wrote are in them.
 struct Books: Codable {
     struct Entry: Codable, Equatable {
-        var title = "", idea: String?, who: String?, made: Date?
+        var title = "", idea: String?, details: String?, who: String?, with: String?, made: Date?
         /// Seconds from the first words to the first film, and how much of it was writing.
         var result: Double?, writing: Double?
         var tokens: [String: Usage.Count] = [:]
-        var changes = 0, changing = 0.0
+        var changes = 0, changing = 0.0, orders: [String]?
         var triangles: Int?, lines: Int?, measured: Double?
     }
     var version = 1, scenes: [String: Entry] = [:]
@@ -42,7 +42,7 @@ struct Tally: Identifiable, Equatable {
         let takes = ((try? f.contentsOfDirectory(atPath: work+"/Takes")) ?? []).compactMap { Take.read(work+"/Takes/\($0)/take.json") }.sorted { $0.made < $1.made }
         for t in takes {
             let k = (t.source as NSString).lastPathComponent
-            var r = out[k] ?? Tally(id: k, title: rows.first { $0.path == t.source }?.title ?? t.title, path: f.fileExists(atPath: t.source) ? t.source : t.drawnFrom, kind: t.renderer == "trace" ? "path traced" : t.renderer == "forge" ? "CineForge" : "studio", thumb: nil, seconds: t.seconds, own: false)
+            var r = out[k] ?? Tally(id: k, title: rows.first { $0.path == t.source }?.title ?? t.title, path: f.fileExists(atPath: t.source) ? t.source : t.drawnFrom, kind: t.renderer == "trace" ? "path traced" : "", thumb: nil, seconds: t.seconds, own: false)
             r.takes += 1; r.drawing += t.drawn_in ?? 0
             r.thumb = f.fileExists(atPath: t.poster) ? t.poster : r.thumb
             r.triangles = t.triangles ?? r.triangles; r.lines = t.lines ?? r.lines
@@ -212,7 +212,9 @@ private struct Rows: View {
                     GridRow {
                         HStack(spacing: 10) {
                             Little(path: r.thumb, ready: pictures?[r.id])
-                            VStack(alignment: .leading, spacing: 2) { Text(r.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.egg).lineLimit(1); Text([r.kind, r.book.who.flatMap(Who.init(rawValue:)).map { "by \($0.name)" }, r.seconds.map { String(format: "%g s", ($0*10).rounded()/10) }].compactMap { $0 }.joined(separator: ", ")).font(.system(size: 10.5)).foregroundStyle(Color.dim).lineLimit(1) }
+                            VStack(alignment: .leading, spacing: 2) { Text(r.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.egg).lineLimit(1); Text([r.kind.isEmpty ? nil : r.kind, (r.book.with ?? r.book.who.flatMap(Who.init(rawValue:))?.name).map { "by \($0)" }, r.seconds.map { String(format: "%g s", ($0*10).rounded()/10) }].compactMap { $0 }.joined(separator: ", ")).font(.system(size: 10.5)).foregroundStyle(Color.dim).lineLimit(1) }
+                            Spacer(minLength: 0)
+                            if pictures == nil { PromptButton(room: Room.shared, prompt: Books.prompt(r.path)) }
                         }.frame(maxWidth: .infinity, alignment: .leading)
                         cell(r.book.result.map(span)); cell(r.book.writing.map(span)); cell(r.draft.map(span)); cell(r.final.map(span))
                         cell(r.triangles.map(large)); cell(r.lines.map(large))

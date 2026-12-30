@@ -20,6 +20,7 @@ import time
 
 import numpy as np
 
+import studio.direct as direct
 import studio.render as render
 from studio.direct import HOOKS, Script
 
@@ -78,8 +79,56 @@ class Pace:
 pace = Pace()
 
 
+class Meshes:
+    """s.mesh(points, faces) makes a new mesh every time, although a script mostly hands in the same lists again: mountains, trees, a
+    bridge. Then a landscape is worked out, compared and sent to the chip four times for every frame. Lists that hold what they held
+    before give the mesh that they gave before."""
+
+    def __init__(self, make, most=256):
+        self.make, self.most, self.kept, self.seen = make, most, OrderedDict(), OrderedDict()
+
+    @staticmethod
+    def fixed(v):
+        """A copy to compare with, if a change to it would show."""
+        if isinstance(v, np.ndarray): return v.copy()
+        if isinstance(v, (list, tuple)) and all(type(x) is tuple for x in v): return list(v)      # the same tuples still hold the same
+        return None
+
+    @staticmethod
+    def same(now, was):
+        if isinstance(now, np.ndarray): return isinstance(was, np.ndarray) and now.dtype == was.dtype and np.array_equal(now, was)
+        return type(was) is list and len(now) == len(was) and (now if type(now) is list else list(now)) == was
+
+    def __call__(self, points, faces):
+        key = id(points), id(faces)
+        if old := self.kept.get(key):
+            if old[0] is points and old[1] is faces and self.same(points, old[2]) and self.same(faces, old[3]):
+                self.kept.move_to_end(key)
+                return old[4]
+            del self.kept[key]
+        mesh = self.make(points, faces)
+        size = len(points), len(faces)
+        if self.seen.pop(key, None) == size:              # the second time. What is made anew for every frame is not worth a copy
+            copies = self.fixed(points), self.fixed(faces)
+            if copies[0] is not None and copies[1] is not None:
+                self.kept[key] = points, faces, *copies, mesh
+                while len(self.kept) > self.most: self.kept.popitem(last=False)
+        else:
+            self.seen[key] = size
+            while len(self.seen) > 4*self.most: self.seen.popitem(last=False)
+        return mesh
+
+
+if not isinstance(direct.triangles, Meshes): direct.triangles = Meshes(direct.triangles)
+
+
 def in_front(name, front):
-    return any(name == f or name.startswith(f+".") for f in front)
+    """Whether a thing or what it is a part of is among them."""
+    if name in front: return True
+    while (cut := name.rfind(".")) > 0:
+        name = name[:cut]
+        if name in front: return True
+    return False
 
 
 def called(o, name=None):
@@ -105,6 +154,114 @@ def marked(o):
 
 PACK = "    ushort3 rgb = ushort3(round(saturate(c) * 65535.f));\n"
 
+# Ashen sends rays to every lamp from every dot, a dozen to each in a draft. In a station with fifty lamps that is six hundred rays a dot,
+# and most lamps are so far away that nobody sees what they give. With more than six of them those that matter get rays by how much they
+# give, and all the faint ones together get one: it goes to one of them, drawn by its share, and counts for all. That is right on average.
+LAMPS = (("""    for (int i=0;i<int(view.room.x);++i) {
+        CoreLamp lamp = view.lamps[i];
+        float reach = lamp.from.w""", """    const bool many = !ASHEN_DAY && view.room.x > 6.f;
+    const float2 draw = coreScatter(pixel+31.f,view.shutter.z);
+    float few = 0.f, toss = draw.x, chosen = 0.f; int faint = -1;
+    for (int i=0;i<int(view.room.x);++i) {
+        CoreLamp lamp = view.lamps[i];
+        float reach = lamp.from.w"""),
+         ("""        int count = ASHEN_DAY ? 1+int(7.f*saturate(30.f*max3(shine.r,shine.g,shine.b))) : max(1,int(ceil(12.f/view.shutter.w)));
+""", """        int count = ASHEN_DAY ? view.room.x > 6.f && view.shutter.w > 8.f ? 1 : 1+int(7.f*saturate(30.f*max3(shine.r,shine.g,shine.b))) : max(1,int(ceil(12.f/view.shutter.w)));
+        if (many) {
+            float2 middle = float2(.5f); float far1;
+            const float3 q1 = lampPoint(lamp,p,middle.x,middle.y,far1)-p; const float off1 = max(1.e-4f,length(q1));
+            const float3 give = shine+lampLight(lamp,q1/off1,far1)*(smoke ? .23f*base : diffuse*(1.f-transmission)*saturate(dot(n,q1)/off1+lamp.from.w/off1));
+            const float much = max3(give.r,give.g,give.b), sofar = max3(radiance.r,radiance.g,radiance.b);
+            if (much <= 1.e-7f) continue;
+            if (much < .008f+.03f*sofar) {
+                few += much;
+                if (toss*few <= much) { toss = saturate(toss*few/much); faint = i; chosen = much; }
+                else toss = saturate((toss*few-much)/max(1.e-9f,few-much));
+                continue;
+            }
+            count = clamp(int(ceil(8.f/view.shutter.w*saturate(much/(.05f+.35f*sofar)))),1,8);
+        }
+"""),
+         ("""        if (ASHEN_DAY && !smoke && max3(shine.x,shine.y,shine.z)<.0005f) continue;
+""", """        if (ASHEN_DAY && !smoke && max3(shine.x,shine.y,shine.z)<(view.room.x > 6.f ? .004f+.02f*max3(radiance.r,radiance.g,radiance.b) : .0005f)) {
+            const float much = max3(shine.x,shine.y,shine.z);
+            if (view.room.x <= 6.f || much <= 1.e-7f) continue;
+            few += much;
+            if (toss*few <= much) { toss = saturate(toss*few/much); faint = i; chosen = much; }
+            else toss = saturate((toss*few-much)/max(1.e-9f,few-much));
+            continue;
+        }
+"""),
+         ("""            radiance += light/float(count);
+        }
+    }
+    return radiance;
+}
+""", """            radiance += light/float(count);
+        }
+    }
+    if (faint >= 0) {
+        CoreLamp lamp = view.lamps[faint];
+        float gain, far2;
+        const float3 g = lampGlint(lamp,p,r,wide,gain), way = g*rsqrt(max(dot(g,g),1.e-10f));
+        float3 light = smoke ? float3(0) : lampLight(lamp,way,dot(g,g))*gain*sharp*coreGloss(n,v,way,wide,face,metalness);
+        const float3 q = lampPoint(lamp,p,draw.y,toss,far2), d = normalize(q-p);
+        if (!ASHEN_DAY || smoke) light += lampLight(lamp,d,far2)*(smoke ? .23f*base : diffuse*(1.f-transmission)*saturate(dot(n,d)));
+#if ASHEN_RT
+        const float scale = coreScale(ground,view);
+        light *= emitterRay(ground+n*(.00065f*scale),q,sceneAS,mesh,true,scale);
+#endif
+        radiance += light*min(few/max(1.e-9f,chosen),64.f);
+    }
+    return radiance;
+}
+"""),
+         # A finished frame is made of many looks. In each one only every fourth lamp is asked, another one each time, and counts
+         # for those left out: for light that has bounced, and for lamps in the haze
+         ("""    float3 light = float3(0), target = p;
+    for (int i=0; i<int(view.room.x); ++i) {
+        float far2; float3 q = lampPoint(view.lamps[i],p,fract(dice*17.f""", """    float3 light = float3(0), target = p;
+    const int hop = view.room.x > 6.f && view.shutter.w > 8.f ? 4 : 1;
+    for (int i=int(view.shutter.z)%hop; i<int(view.room.x); i+=hop) {
+        float far2; float3 q = lampPoint(view.lamps[i],p,fract(dice*17.f"""),
+         ("""    return light*(total/chance)*emitterRay(p+n*(.00065f*scale),target,sceneAS,mesh,true,scale);""", """    return light*(float(hop)*total/chance)*emitterRay(p+n*(.00065f*scale),target,sceneAS,mesh,true,scale);"""),
+         ("""        float3 drawn = 0.f, place = eye, lit = eye;
+""", """        float3 drawn = 0.f, place = eye, lit = eye;
+        const int hop = view.room.x > 6.f ? 4 : 1;
+"""),
+         ("""        for (int i=0; i<int(view.room.x); ++i) {
+            CoreLamp lamp = view.lamps[i];
+#endif
+            if (lamp.energy.w <= 0.f) continue;""", """        for (int i=int(turn)%hop; i<int(view.room.x); i+=hop) {
+            CoreLamp lamp = view.lamps[i];
+#endif
+            if (lamp.energy.w <= 0.f) continue;"""),
+         ("""        if (chance > 0.f) {
+            // Dust hangs in slow clouds.""", """#if !ASHEN_PATHS
+        total *= float(hop);
+#endif
+        if (chance > 0.f) {
+            // Dust hangs in slow clouds."""))
+
+
+def quicker(text):
+    """The shader with fewer rays to lamps. A version of Ashen that is written in another way is drawn as it is."""
+    if all(text.count(a) == 1 for a, _ in LAMPS):
+        for a, b in LAMPS: text = text.replace(a, b)
+    return text
+
+
+@cache
+def plain(hooks):
+    """Ashen's shader as the shot wants it, for pictures without a mask."""
+    hooks = dict(hooks)
+    return quicker(Script.shader({**hooks, "COMMON": hooks.get("COMMON") or "\n"}).decode()).encode()
+
+
+def hooks_of(shot):
+    own = shot.build.__globals__ if isinstance(shot, Script) else {}
+    return tuple((k, own.get(k) or "") for k in HOOKS)
+
 
 @cache
 def shader(hooks):
@@ -122,14 +279,48 @@ def shader(hooks):
 #define CORE_TAG(drawn) (drawn)
 #define GABRIEL_TAG painted[in.struck].turn[2].w""", 1).replace("#define CORE_TAG(drawn) (drawn)\n#endif", "#define CORE_TAG(drawn) (drawn)\n#define GABRIEL_TAG in.tag\n#endif", 1)
     if text.count(PACK) != 1: raise RuntimeError("This version of Ashen packs its pictures in another way")
-    return text.replace(PACK, """    const uint cover = uint(round(saturate(1.f-image.read(xy).a) * 255.f));
+    return quicker(text).replace(PACK, """    const uint cover = uint(round(saturate(1.f-image.read(xy).a) * 255.f));
     ushort3 rgb = (ushort3(round(saturate(c) * 1023.f)) << 6) | ushort3(cover >> 5, (cover >> 2) & 7u, cover & 3u);
 """).encode()
+
+
+def travel(before, after, height):
+    """How many pixels the things of a scene go at most between two moments."""
+    (a, ca), (b, cb) = before, after
+    if len(a.objects) != len(b.objects): return float("inf")
+    eye, target = np.asarray(ca.eye, float), np.asarray(ca.target, float)
+    pixels = height/(2*np.tan(np.radians(ca.fov)/2))
+    far = max(1e-6, np.linalg.norm(target-eye))
+    most = pixels*(np.linalg.norm(np.subtract(cb.eye, eye))+np.linalg.norm(np.subtract(cb.target, target)))/far+abs(cb.fov-ca.fov)/ca.fov*height+abs(getattr(cb, "roll", 0)-getattr(ca, "roll", 0))*height/57
+    for x, y in zip(a.objects, b.objects):
+        if x is y: continue
+        if hasattr(x, "records"):
+            p, q = x.records[:, :12].reshape(-1, 3, 4), y.records[:, :12].reshape(-1, 3, 4)
+            if p.shape != q.shape: return float("inf")
+        else:
+            p, q = (np.column_stack((o.transform, o.position))[None] for o in (x, y))
+        if x.mesh is not y.mesh and getattr(x.mesh, "positions", None) is not getattr(y.mesh, "positions", None):
+            u, v = np.asarray(x.mesh.positions), np.asarray(y.mesh.positions)
+            if u.shape != v.shape: return float("inf")
+            bent = float(np.abs(u-v).max(initial=0))
+        else: bent = 0.
+        turn = np.linalg.norm(q[:, :, :3]-p[:, :, :3], axis=(1, 2))
+        gone = np.linalg.norm(q[:, :, 3]-p[:, :, 3], axis=1)
+        if not bent and not gone.any() and not turn.any(): continue
+        size = float(np.sqrt((np.asarray(x.mesh.positions, float)**2).sum(-1).max(initial=0))) if turn.any() or bent else 0.
+        near = np.maximum(np.linalg.norm(p[:, :, 3]-eye, axis=1)-size*np.linalg.norm(p[:, :, :3], axis=(1, 2)), max(ca.near, .02*far))
+        most = max(most, float(((gone+size*turn+bent*np.linalg.norm(p[:, :, :3], axis=(1, 2)))*pixels/near).max()))
+    return most
 
 
 class Back(render.Drawing):
     """The same shot at the same moments, without what is in front."""
     main = None
+
+    def _create_renderer(self):
+        size, name = self.size, self.made["name"]
+        self.renderer = self.made["renderer_type"](*size, 1024 if name == "draft" else 3072 if max(size) > 2600 else 2048, source=plain(hooks_of(self.shot)), **self.made["settings"])
+        self.report["shader"] = self.renderer.shader_sha256
 
     def survey(self, t, lo, hi):
         self.paths, self.lenses, self.next_pose = self.main.paths, self.main.lenses, None
@@ -161,14 +352,12 @@ class Layer(render.Drawing):
         self.known = OrderedDict()
 
     def _create_renderer(self):
-        if self.packed:
+        if self.packed or self.parts != "back":
             size, name = self.size, self.made["name"]
             shadow = 1024 if name == "draft" else 3072 if max(size) > 2600 else 2048
-            own = self.shot.build.__globals__ if isinstance(self.shot, Script) else {}
-            source = shader(tuple((k, own.get(k) or "") for k in HOOKS))
+            source = (shader if self.packed else plain)(hooks_of(self.shot))
             self.renderer = self.made["renderer_type"](*size, shadow, source=source, **self.made["settings"])
             self.report["shader"] = self.renderer.shader_sha256
-        elif self.parts != "back": super()._create_renderer()
         if "back" in self.parts:
             how = {k: v for k, v in self.made.items() if k not in ("front", "parts")}
             self.other = Back(self.shot, self.plan, **how)
@@ -190,8 +379,8 @@ class Layer(render.Drawing):
 
     def told_apart(self, scene):
         """Remember of everything whether it is in front, while the names still fit the list."""
-        names = list(self.shot.meshes)
-        return [in_front(called(o, names[i] if i < len(names) else None), self.front) for i, o in enumerate(scene.objects)] if self.front else [False]*len(scene.objects)
+        names, front = list(self.shot.meshes), frozenset(self.front)
+        return [in_front(called(o, names[i] if i < len(names) else None), front) for i, o in enumerate(scene.objects)] if self.front else [False]*len(scene.objects)
 
     def seen(self, scene, camera):
         apart = self.told_apart(scene)
@@ -202,8 +391,31 @@ class Layer(render.Drawing):
         scene.in_front = apart
         return scene, camera
 
+    STEP = 1.5                                        # pixels that something may go between two poses of one exposure
+
+    def exposure(self, t):
+        self.opened, self.steps = t, None
+        return super().exposure(t)
+
+    def step(self, time):
+        """A frame is made of many looks. When a line cannot follow what moves, Ashen poses every look on its own, which for a scene with
+        hundreds of parts takes far longer than drawing them. Looks between which nothing goes further than STEP share a pose."""
+        t = getattr(self, "opened", None)
+        if t is None or t not in self.slow: return time
+        total, open_ = self.plan.get("subframes", 1), self.plan.get("shutter_seconds", 0)
+        if total <= 8 or not open_ or abs(time-t) > open_/2+1e-9: return time
+        lo, hi = self.within(t)
+        if self.steps is None:
+            self.steps = 0                                # the two ends themselves are not moved
+            far = travel(self.whole_at(max(lo, t-open_/2)), self.whole_at(min(hi, t+open_/2)), self.size[1])
+            self.steps = int(min(total, max(4, np.ceil(far/self.STEP)))) if np.isfinite(far) else total
+        if not 0 < self.steps < total: return time
+        k = min(self.steps-1, max(0, int(((time-t)/open_+.5)*self.steps)))
+        return min(hi, max(lo, t+open_*((k+.5)/self.steps-.5)))
+
     def whole_at(self, time):
         """The pose of a moment, worked out once for both pictures."""
+        time = self.step(time)
         if time not in self.known:
             scene, camera = super().pose_at(time)
             if not hasattr(scene, "in_front"):

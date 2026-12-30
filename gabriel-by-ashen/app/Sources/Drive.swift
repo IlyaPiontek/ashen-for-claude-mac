@@ -112,8 +112,24 @@ import SwiftUI
         case "page": let w = Home.work, all: [SceneRow] = (try? await e.ask(["scenes"], work: w)) ?? []; try? StatisticsPage.picture(Tally.read(w, all), r.projects.now?.name ?? "Without a project", Shade.now == .light ? .light : .dark)?.write(to: URL(fileURLWithPath: rest))
         case "books": print("books \(Books.read(Home.work).scenes.map { k, e in "\(k): result \(Int(e.result ?? -1)) writing \(Int(e.writing ?? -1)) changes \(e.changes) \(Int(e.changing)) s tokens \(e.tokens.mapValues(\.all)) triangles \(e.triangles ?? -1) lines \(e.lines ?? -1)" })")
         case "new!": let i = Inventor.shared; i.idea = rest; i.name = ""; i.go(r)
-        case "kind": Inventor.shared.kind = rest
-        case "by": Inventor.shared.who = Who(rawValue: rest) ?? .claude
+        case "quota": Quotas.shared.look(after: 0); await until(30) { Brain.agents.allSatisfy { Quotas.shared.all[$0] != nil } }; print("quota \(Quotas.shared.all.map { "\($0.key.name): \($0.value.map { "\($0.name) \($0.left) % left, \($0.again) \($0.model)" })" })")
+        case "pretend": let p = rest.split(separator: " ").map(String.init); Quotas.shared.pretend(Who(rawValue: p[0]) ?? .claude, Int(p[1]) ?? 5)
+        case "panel":                                 // the panel and the hint as an image, also when the screen is off
+            let v = VStack(alignment: .leading, spacing: 18) { BrainButton(local: true); QuotaHint().frame(width: 620); BrainPanel(brain: Brain.shared, local: true).frame(width: 410); if let p = Books.prompt(Home.scenes+"/subway.py") { PromptView(prompt: p) {} } }.padding(20).background(Color.panel).environment(\.colorScheme, Shade.now == .light ? .light : .dark)
+            let i = ImageRenderer(content: v); i.scale = 2
+            if let c = i.cgImage { try? NSBitmapImageRep(cgImage: c).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: rest)) }
+        case "photo": r.photo = rest == "on"; print("photo \(r.photo), drafts \(r.drafts)")
+        case "rate": r.edit { $0.change(fps: Int(rest) ?? 30) }; print("rate \(r.film.fps), \(r.film.length) frames, drafts \(r.drafts)")
+        case "prompt": let p = r.film.channels.flatMap(\.clips).compactMap { Books.prompt($0.take.flatMap { Take.now($0) }?.source) }.first; print("prompt \(p.map { "\($0.title): \($0.text) | \($0.with ?? "-")" } ?? "none")"); if rest == "again", let p { r.again(p); try? await Task.sleep(for: .seconds(1)); print("again \(Inventor.shared.idea.prefix(60)) open \(r.inventing)") } else if rest == "show" { r.prompting = p; try? await Task.sleep(for: .seconds(1)) }
+        case "by": let p = rest.split(separator: " ").map(String.init); Brain.shared.who = Who(rawValue: p.first ?? "") ?? .claude; Brain.shared.choose(p.count > 1 ? p[1] : "", for: Brain.shared.who); Brain.shared.think(p.count > 2 ? p[2] : "", for: Brain.shared.who); print("brain \(Brain.shared.title) \(Brain.shared.words(Brain.shared.who)) of \((Brain.shared.models[Brain.shared.who] ?? []).map(\.id))")
+        case "typekeys":                              // "\n" is Return and "\r" is Command and Return
+            guard let w = NSApp.keyWindow ?? NSApp.windows.first(where: \.isVisible) else { break }
+            for c in rest.replacingOccurrences(of: "\\n", with: "\n").replacingOccurrences(of: "\\r", with: "\r") {
+                let ret = c == "\n" || c == "\r", s = ret ? "\r" : String(c)
+                for t in [NSEvent.EventType.keyDown, .keyUp] { if let e = NSEvent.keyEvent(with: t, location: .zero, modifierFlags: c == "\r" ? .command : [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, characters: s, charactersIgnoringModifiers: s, isARepeat: false, keyCode: ret ? 36 : 0) { if c == "\r", NSApp.keyWindow == nil { if t == .keyDown { print("equivalent \(w.performKeyEquivalent(with: e))") } } else { NSApp.sendEvent(e) } } }
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            try? await Task.sleep(for: .milliseconds(200)); print("typed \(String(reflecting: (w.firstResponder as? NSTextView)?.string ?? "nobody listens")) idea \(String(reflecting: Inventor.shared.idea)) busy \(Inventor.shared.busy ?? "no")")
         case "gpu": e.limit(Double(rest) ?? 70)
         case "load":                                  // NAME|MOVIE: a finished movie as a film of its own in the open project
             let p = rest.split(separator: "|").map(String.init)
@@ -132,6 +148,12 @@ import SwiftUI
         case "open": r.open(URL(fileURLWithPath: rest))
         case "film?", "state": print("film \(r.film.length) frames at \(r.film.fps), \(r.film.width)x\(r.film.height); "+r.film.channels.map { c in "\(c.name): "+c.clips.map { "\($0.start)-\($0.end) \($0.name) \(r.film.origin($0).map { "\($0.height)\($0.draft ? " draft" : "")" } ?? "")" }.joined(separator: ", ") }.joined(separator: " | ")+"; drafts \(r.drafts); sharp \(r.sharp?.frame ?? -1); jobs \(e.jobs.map { "\($0.title) \($0.state)" }); trouble \(r.trouble ?? "-")")
         case "shot": shot(rest)
+        case "bye": NSApp.terminate(nil)
+        case "click":                                 // in points from the top left of the window
+            let p = rest.split(separator: " ").compactMap { Double($0) }
+            guard p.count == 2, let w = NSApp.windows.first(where: { $0.identifier?.rawValue == "main" }) else { break }
+            for k in [NSEvent.EventType.leftMouseDown, .leftMouseUp] { if let e = NSEvent.mouseEvent(with: k, location: NSPoint(x: p[0], y: w.frame.height-p[1]), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { NSApp.sendEvent(e) }; try? await Task.sleep(for: .milliseconds(60)) }
+            try? await Task.sleep(for: .milliseconds(500))
         case "quit": Inventor.shared.stop(); r.change.stop(); try? await Task.sleep(for: .milliseconds(300)); r.engine.quit(); Bench.shared.end(); exit(0)
         default: print("what is \(what)?")
         }
@@ -144,6 +166,7 @@ import SwiftUI
         let one = w.attachedSheet ?? w
         guard let i = make(.null, 8, UInt32(w.windowNumber), 1)?.takeRetainedValue() else { print("no picture"); return }
         try? NSBitmapImageRep(cgImage: i).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: to))
+        for (k, p) in NSApp.windows.filter({ $0.isVisible && $0 !== w && $0 !== one && $0.className.contains("Popover") }).enumerated() { if let j = make(.null, 8, UInt32(p.windowNumber), 1)?.takeRetainedValue() { try? NSBitmapImageRep(cgImage: j).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: to.replacingOccurrences(of: ".png", with: "-popover\(k).png"))) } }
         if one !== w, let j = make(.null, 8, UInt32(one.windowNumber), 1)?.takeRetainedValue() { try? NSBitmapImageRep(cgImage: j).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: to.replacingOccurrences(of: ".png", with: "-sheet.png"))) }
     }
 }

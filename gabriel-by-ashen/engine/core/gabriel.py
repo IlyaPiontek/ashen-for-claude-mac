@@ -1,4 +1,4 @@
-"""Gabriel by Ashen: one engine with three ways to draw, and every film in channels.
+"""Gabriel by Ashen: one engine, and every film in channels.
 
   gabriel scenes                       every scene there is, as JSON
   gabriel things SCENE                 what is in a scene, and what of it moves
@@ -11,18 +11,17 @@
   gabriel lens FILM                    for the app: a film in a folder from anywhere, with anything on its set
   gabriel bench                        for the app: one moment of a studio scene, looked at and changed, see core/studio_bench.py
   gabriel pick FILM --at S --spot X,Y  what is under a spot of a film in a folder
-  gabriel add PATH                     your own scene: .json, .py, or a folder with film.cpp or film.js
+  gabriel add PATH                     your own scene: .json, .py, or a folder with film.cpp
   gabriel copy SCENE [NAME]            a copy of a scene that you can change
   gabriel repo [push|on|off]           your own films and scenes go into your own repository. Without a word it tells what waits
   gabriel update [look]                a newer Ashen from embwl0x/ashen-engine, tested before it goes in. `look` only looks
   gabriel gpu [PERCENT]                how much of the graphics chip drawing may take, 5 to 100. Also while something is being drawn
   gabriel doctor                       what works on this Mac
-  gabriel studio ...  gabriel trace ...    the two renderers themselves, with all their own commands
+  gabriel studio ...  gabriel trace ...    its two parts themselves, with all their own commands
 
-Three renderers, chosen by the kind of scene:
-  studio   scenes as data (.json) or Python (.py). Ashen's Metal renderer: seconds to minutes
-  trace    films in C++ (a folder with film.cpp). Gabriel's path tracer: every ray of light, minutes to hours
-  forge    films in JavaScript (a folder with film.js). CineForge, drawn by Google Chrome on the graphics chip: seconds to minutes
+Scenes are data (.json) or Python (.py), drawn by Ashen's Metal renderer in seconds to minutes. `--quality photo` follows every ray of
+light. A folder with film.cpp is a film for Gabriel's own path tracer:
+  every ray of light, minutes to hours
 
 Everything of the person's lies in GABRIEL_WORK: Scenes, Takes, Films, Files. A project is such a folder of its own, in Projects.
 
@@ -39,13 +38,11 @@ import subprocess
 import sys
 import tempfile
 import time
-import wave
 
 CORE = Path(__file__).resolve().parent
 ENGINE = CORE.parent
 STUDIO, TRACE, MEDIA = Path(os.environ.get("GABRIEL_STUDIO") or ENGINE/"studio"), ENGINE/"trace", ENGINE/"media/gabriel-media"
 sys.path.insert(0, str(CORE))
-import forge  # noqa: E402
 import stage  # noqa: E402
 PYTHON = STUDIO/".python/cpython/bin/python3.14"
 WORK = Path(os.environ.get("GABRIEL_WORK") or Path.home()/"Movies/Gabriel by Ashen")
@@ -76,7 +73,7 @@ class Trouble(Exception):
     """What went wrong, in words for the person."""
 
 
-WRONG = (Trouble, forge.Trouble)
+WRONG = (Trouble,)
 
 
 def say(event, **more):
@@ -108,14 +105,8 @@ def described(path):
 
 
 def read_as(path):
-    if path.is_dir() or path.name in ("film.cpp", "film.js"):
+    if path.is_dir() or path.name == "film.cpp":
         folder = path if path.is_dir() else path.parent
-        if not (folder/"film.cpp").is_file() and (folder/"film.js").is_file():
-            text = (folder/"film.js").read_text(errors="replace")
-            meta = (re.search(r"\bMETA\s*=\s*\{(.*?)\};", text, re.S) or [0, ""])[1]
-            title, size = re.search(r"""\btitle:\s*(['"])(.+?)\1""", meta), re.search(r"\bsize:\s*\[\s*(\d+)\s*,\s*(\d+)", meta)
-            w, h = (int(size[1]), int(size[2])) if size else (16, 9)
-            return dict(id=folder.name, title=title[2] if title else plain(folder.name), renderer="forge", path=str(folder), aspect="wide" if w > h else "portrait" if h > w else "square")
         text = (folder/"film.cpp").read_text(errors="replace")
         title = re.search(r'\btitle\s*=\s*"((?:\\.|[^"\\])+)"', text)
         return dict(id=folder.name, title=title[1].replace('\\"', '"') if title else plain(folder.name), renderer="trace", path=str(folder))
@@ -143,10 +134,10 @@ def scenes():
     index = index_()
     out, loose = [], base()/"Scenes"
 
-    def of(folder): return [*folder.glob("*.json"), *folder.glob("*.py"), *(f.parent for f in folder.glob("*/film.cpp")), *(f.parent for f in folder.glob("*/film.js"))]
+    def of(folder): return [*folder.glob("*.json"), *folder.glob("*.py"), *(f.parent for f in folder.glob("*/film.cpp"))]
     # Those of the project, those that belong to no project, and those that came with the engine
     for whose, files in (("own", of(SCENES)), ("loose", of(loose) if loose != SCENES else []),
-                         ("", [*(f.parent for f in (TRACE/"films").glob("*/film.cpp")), *(f.parent for f in (forge.FORGE/"scenes").glob("*/film.js")), *(STUDIO/"examples").glob("*.json"), *(STUDIO/"examples").glob("*.py")])):
+                         ("", [*(f.parent for f in (TRACE/"films").glob("*/film.cpp")), *(STUDIO/"examples").glob("*.json"), *(STUDIO/"examples").glob("*.py")])):
         own = bool(whose)
         for file in sorted(files):
             if not own and (file.is_symlink() or file.parent.name == "films" and file.name in SETS): continue
@@ -155,7 +146,6 @@ def scenes():
             if not row: continue
             if not own:
                 key = f"{row['renderer']}/{row['id']}{'' if file.is_dir() else file.suffix}"
-                if row["renderer"] == "forge" and key not in index and not os.environ.get("GABRIEL_ALL"): continue      # a stage for trying things out, not a film
                 row = {**row, **index.get(key, {})}
                 if thumb := row.get("thumb"): row["thumb"] = str(ENGINE/thumb)
             else:
@@ -240,7 +230,6 @@ def things(scene):
 
 
 def looked_at(scene):
-    if scene["renderer"] == "forge": return Forge.page().open(scene["path"], 540, quick=True)
     if scene["renderer"] == "trace": command, env = [str(built(scene["path"])), "things"], around(GAB_LIVE="0")
     else: command, env = studio("things", scene["path"]), around()
     done = subprocess.run(command, env=env, capture_output=True, text=True)
@@ -324,21 +313,6 @@ class Worker:
         cls.now = None
 
 
-class Forge:
-    """Chrome with CineForge in it. It stays while the app may want another take."""
-    now = None
-
-    @classmethod
-    def page(cls):
-        if not cls.now or cls.now.child.poll() is not None: cls.now = forge.Chrome(CACHE, GPU, children)
-        return cls.now
-
-    @classmethod
-    def end(cls):
-        if cls.now: cls.now.end()
-        cls.now = None
-
-
 def version():
     try: return (STUDIO/".ashen-app").read_text().strip()
     except OSError: return "1"
@@ -367,12 +341,6 @@ def lines(scene):
     """How many lines of code a scene has. Empty ones do not count, and neither does what was put on its set by hand."""
     scene = Path(scene)
     files = [scene] if scene.is_file() else [f for f in scene.rglob("*") if f.is_file() and f.suffix in CODE and f.name not in ("set.json", "about.json") and not any(p.startswith(".") for p in f.relative_to(scene).parts)]
-    # A film of CineForge may use parts of another one
-    for f in files:
-        if f.suffix not in (".js", ".mjs"): continue
-        for part in re.findall(r"""(?:from|import)\s*\(?\s*['"](\.[^'"]+)['"]""", f.read_text(errors="replace")):
-            other = (f.parent/part).resolve()
-            if other not in files and other.is_file() and (forge.FORGE/"scenes") in other.parents: files.append(other)
     return sum(sum(1 for l in f.read_text(errors="replace").splitlines() if l.strip()) for f in files)
 
 
@@ -382,10 +350,7 @@ def measure(args):
     for name in args.scenes:
         scene, n = find(name), None
         try:
-            if scene["renderer"] == "forge":
-                Forge.page().open(scene["path"], 360, quick=True)
-                n = Forge.page().ask("GAB.count()")
-            elif scene["renderer"] == "trace":
+            if scene["renderer"] == "trace":
                 with tempfile.TemporaryDirectory() as temp:
                     done = subprocess.run([str(built(scene["path"])), "still", "0", "--scale", ".1", "--spp", "1", "--out", temp], env=around(GAB_LIVE="0"), capture_output=True, text=True)
                 n = max((int(k) for k in re.findall(r"\b(\d+) triangles", done.stdout+done.stderr)), default=None)
@@ -458,7 +423,7 @@ class Take:
         a = self.args
         quality = a.quality or ("standard" if a.size == "draft" else "film")
         order = dict(scene=self.scene["path"], title=self.scene["title"], size=a.size, fps=a.fps or 30, quality=quality, whole=a.whole, sound=a.sound, music=a.music,
-                     front=[n for n in a.front.split(",") if n] if a.front else None, folder=str(self.temp), media=str(MEDIA), engine=version(),
+                     front=[n for n in a.front.split(",") if n] if a.front else None, by_hand=a.by_hand, folder=str(self.temp), media=str(MEDIA), engine=version(),
                      known=kept_backgrounds(), **{"from": a.from_, "to": a.to})
         made = None
         for told in Worker.ask(order, serving):
@@ -477,6 +442,7 @@ class Take:
         self.fps, self.first, self.frames, self.fit, self.quality, self.front = made["fps"], made["first"], made["frames"], made.get("fit_db"), quality, made["front"]
         self.size = made["width"], made["height"]
         if made.get("back_key"): self.more["back_key"] = made["back_key"]
+        if a.by_hand and a.front: self.more["by_hand"] = True
         self.triangles = made.get("triangles")
         return made["channels"]
 
@@ -542,45 +508,6 @@ class Take:
         tidy()
         return channels
 
-    # -- CineForge
-    def draw_forge(self):
-        a, told, path = self.args, things(self.scene), Path(self.scene["path"])
-        self.front, self.fps = [], told["fps"]
-        self.first = max(0, min(told["frames"]-1, round((a.from_ or 0)*self.fps)))
-        last = told["frames"] if a.to is None else max(self.first+1, min(told["frames"], round(a.to*self.fps)))
-        self.frames = last-self.first
-        self.size = forge.frame(told["size"], forge.SHORT[a.size])
-        say("plan", frames=self.frames, first=self.first, all=told["frames"], fps=self.fps, front=[], seconds=self.frames/self.fps)
-        self.stages = ["Opening", "Setting up", "Picture"]
-        self.stage("Opening")
-        page = Forge.page()
-        page.open(path, forge.SHORT[a.size])
-
-        def heard(m):
-            if m["event"] == "stage": self.stage_ = self.stages.index(m["name"]); self.stage(m["name"], m.get("total", 0))
-            elif m["event"] == "progress": self.progress(m["done"], round(m["left"], 1))
-            elif m["event"] == "picture": say("picture", file=str(self.temp/"live.jpg"))
-        samples = a.samples or {"draft": 2, "hd": max(4, told["samples"]//2)}.get(a.size, told["samples"])
-        movie = self.temp/"picture.mp4"
-        page.render(movie, heard, **{"from": self.first, "to": last, "size": self.size, "samples": samples, "mbps": {"draft": 10, "hd": 36, "full": 80, "4k": 160}[a.size], "set": stage.read(path)})
-        self.quality = f"{samples} samples"
-        self.triangles = page.ask("GAB.count()")
-        channels = [dict(role="background", name="Picture", file=self.put(movie, "background.mp4"))]
-        if a.sound and (path/"sound.wav").is_file() and self.cut_sound(path/"sound.wav", self.folder/"sound.wav"): channels.append(dict(role="sound", name="Sound", file="sound.wav"))
-        return channels
-
-    def cut_sound(self, whole, to):
-        """The sound that lies with a film, for the stretch that is drawn."""
-        with wave.open(str(whole)) as f:
-            rate = f.getframerate()
-            f.setpos(min(f.getnframes(), round(self.first/self.fps*rate)))
-            data = f.readframes(round(self.frames/self.fps*rate))
-            if not data: return False
-            with wave.open(str(to), "wb") as out:
-                out.setparams(f.getparams())
-                out.writeframes(data)
-        return True
-
     def put(self, file, name):
         os.replace(file, self.folder/name)
         return name
@@ -598,7 +525,7 @@ class Take:
         a, began = self.args, time.time()
         say("start", take=str(self.onto or self.folder), scene=self.scene["id"], title=self.scene["title"])
         self.fit, self.first = None, 0
-        channels = dict(trace=self.draw_trace, forge=self.draw_forge).get(self.scene["renderer"], self.draw_studio)()
+        channels = dict(trace=self.draw_trace).get(self.scene["renderer"], self.draw_studio)()
         about = {"first": self.first, "frames": self.frames, "fps": self.fps, "seconds": self.frames/self.fps, "width": self.size[0], "height": self.size[1], "size": a.size,
                  "quality": self.quality, "front": self.front, "fit_db": self.fit, "made": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "drawn_in": round(time.time()-began-self.waited, 1), "waited": round(self.waited, 1) or None, **self.more}
         if self.onto:
@@ -615,7 +542,7 @@ class Take:
             whole = dict(version=2, id=self.folder.name, scene=self.scene["id"], title=self.scene["title"], renderer=self.scene["renderer"], source=self.scene["path"], copy=copy, **about,
                          separate=len([c for c in channels if c["role"] in ("front", "background")]) > 1, music=a.music, sound=bool(a.sound), triangles=self.triangles, lines=lines(source), channels=channels, finals=[])
             subprocess.run([str(MEDIA), "frame", str(self.folder/next(c["file"] for c in channels if c["role"] == "background")), f"{about['seconds']*.4:.3f}", str(self.folder/"poster.jpg"), "640"], capture_output=True)
-            if self.scene["renderer"] != "forge" and (self.temp/"live.jpg").is_file(): os.replace(self.temp/"live.jpg", self.folder/"poster.jpg")
+            if (self.temp/"live.jpg").is_file(): os.replace(self.temp/"live.jpg", self.folder/"poster.jpg")
             if source.parent.resolve() == SCENES.resolve() and (self.folder/"poster.jpg").is_file():
                 (SCENES/".thumbs").mkdir(exist_ok=True)
                 shutil.copyfile(self.folder/"poster.jpg", SCENES/".thumbs"/(source.name+".jpg"))
@@ -671,7 +598,6 @@ def take(args):
         awake.wait()
         if not serving:
             Worker.end()
-            Forge.end()
     return 0
 
 
@@ -693,7 +619,6 @@ def serve():
             code = 1
         say("end", code=code)
     Worker.end()
-    Forge.end()
     return 0
 
 
@@ -710,10 +635,6 @@ def still(args):
             made = next(Path(temp).glob("still_*.png"), None)
             if not made: raise Trouble(words(done.stderr) or "No picture came.")
             shutil.move(made, out)
-    elif scene["renderer"] == "forge":
-        page = Forge.page()
-        told = page.open(scene["path"], forge.SHORT[args.size])
-        page.look(out, at=args.at, size=forge.frame(told["size"], forge.SHORT[args.size]), quality=.94, type="image/png" if out.suffix.lower() == ".png" else "image/jpeg", set=stage.read(scene["path"]))
     else:
         with tempfile.TemporaryFile("w+") as log:
             bench = start(studio("bench"), around(), log)
@@ -740,10 +661,6 @@ def still(args):
 
 def pick(args):
     scene = find(args.scene)
-    if scene["renderer"] == "forge":
-        page = Forge.page()
-        page.open(scene["path"], 540, quick=True)
-        return print(json.dumps(page.ask(f"GAB.pick({json.dumps(dict(at=args.at, spot=[float(x) for x in args.spot.split(',')]))})"))) or 0
     if scene["renderer"] != "trace": raise Trouble("Ask the bench about studio scenes: gabriel bench")
     program, told = built(scene["path"]), things(scene)
     x, y = args.spot.split(",")
@@ -759,7 +676,7 @@ def pick(args):
 def free(name, suffix=""):
     name = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:48] or "scene"
     taken = {p.stem if p.is_file() else p.name for folder in (SCENES, base()/"Scenes", *(base()/"Projects").glob("*/Scenes")) for p in folder.glob("*")}
-    taken |= {p.name for p in (TRACE/"films").glob("*") if not p.is_symlink()} | {p.stem for p in (STUDIO/"examples").glob("*")} | {p.name for p in (forge.FORGE/"scenes").glob("*")}
+    taken |= {p.name for p in (TRACE/"films").glob("*") if not p.is_symlink()} | {p.stem for p in (STUDIO/"examples").glob("*")}
     stem, k = re.sub(r"-\d+$", "", name), 2
     while name in taken: name, k = f"{stem}-{k}", k+1
     return SCENES/(name+suffix)
@@ -809,8 +726,6 @@ def doctor():
     except (IndexError, ValueError): told = {}
     out["studio"] = dict(works="device" in told, device=told.get("device"), ray_tracing=told.get("ray_tracing"), why=None if told else words(done.stderr))
     out["trace"] = dict(works=(TRACE/"build/stubborn-egg").is_file(), can_build=not subprocess.run(["/usr/bin/xcrun", "--find", "clang++"], capture_output=True).returncode)
-    try: out["forge"] = dict(works=bool(forge.chrome()))
-    except forge.Trouble as wrong: out["forge"] = dict(works=False, why=str(wrong))
     out["media"] = MEDIA.is_file()
     print(json.dumps(out, indent=1))
     return 0
@@ -842,7 +757,6 @@ def main(argv):
         import trace_bench
         try:
             scene = find(argv[1])
-            if scene["renderer"] == "forge": return forge.bench(Path(scene["path"]), CACHE, GPU)
             program, told = built(scene["path"]), things(scene)
         except WRONG as wrong: return print(json.dumps(dict(no=str(wrong))), flush=True) or 1
         return trace_bench.main(program, scene["path"], told["fps"], told["frames"], CACHE, around(GAB_LIVE="0"))
@@ -860,6 +774,7 @@ def main(argv):
     t.add_argument("--quality", choices=("standard", "film", "quick", "cinema", "master", "photo"), help="studio scenes. Otherwise standard for a draft and film for the rest")
     t.add_argument("--samples", type=int, help="path tracer: samples a pixel")
     t.add_argument("--front", help="names of the things in front, with commas. Otherwise it is what moves")
+    t.add_argument("--by-hand", action="store_true", help="somebody chose --front for just this scene. Otherwise things that have only a number are looked up again")
     t.add_argument("--from", dest="from_", type=float, help="seconds. Only this stretch is drawn")
     t.add_argument("--to", type=float)
     t.add_argument("--onto", help="an earlier take, which gets this stretch as a better version")
@@ -905,6 +820,4 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    try: code = main(sys.argv[1:])
-    finally: Forge.end()
-    raise SystemExit(code)
+    raise SystemExit(main(sys.argv[1:]))

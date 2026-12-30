@@ -233,7 +233,6 @@ private struct UpdateSettings: View {
                 }
                 if let trouble { Text(trouble).font(.system(size: 12)).foregroundStyle(Color.alarm) }
             }
-            Section("Path tracer and CineForge") { Text("They are part of the app and come with its updates.").font(.system(size: 12)).foregroundStyle(.secondary) }
         }.formStyle(.grouped)
     }
     @ViewBuilder private var state: some View {
@@ -258,9 +257,10 @@ private struct HelperSettings: View {
     @State private var using = ""
     var body: some View {
         Form {
-            Section("Who makes changes and scenes") {
+            Section("Who writes scenes and changes") { BrainPanel(brain: Brain.shared, local: true).padding(.vertical, 4) }
+            Section("What is on this Mac") {
                 LabeledContent("Claude", value: claude)
-                LabeledContent("ChatGPT, GPT-6.3 Astra", value: gpt)
+                LabeledContent("ChatGPT", value: gpt)
                 if models.isEmpty { LabeledContent("On this Mac", value: "Ollama is not running") } else { Picker("On this Mac", selection: $model) { Text("Best fitting (\(using))").tag(""); ForEach(models, id: \.self) { Text($0).tag($0) } } }
                 Text("Claude and ChatGPT work with the plans you are signed in with. The app has no API key and asks for none.").font(.system(size: 11)).foregroundStyle(.secondary)
             }

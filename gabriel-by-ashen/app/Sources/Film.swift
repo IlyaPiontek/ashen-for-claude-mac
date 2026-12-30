@@ -216,20 +216,22 @@ struct Take: Codable, Equatable, Identifiable {
     struct Final: Codable, Equatable { var first: Int, frames: Int, fps: Double, width: Int, height: Int, size: String, quality: String, channels: [Part], drawn_in: Double? }
     var id: String, scene: String, title: String, renderer: String, source: String, copy: String?
     var first: Int?, seconds: Double, fps: Double, frames: Int, width: Int, height: Int
-    var size: String, quality: String, front: [String], separate: Bool, music: String, sound: Bool, made: String
+    var size: String, quality: String, front: [String], by_hand: Bool?, separate: Bool, music: String, sound: Bool, made: String
     var drawn_in: Double?, triangles: Int?, lines: Int?
     var channels: [Part]
     var finals: [Final]?
     /// Not in the file.
     var folder = ""
     private enum CodingKeys: String, CodingKey {
-        case id, scene, title, renderer, source, copy, first, seconds, fps, frames, width, height, size, quality, front, separate, music, sound, made, drawn_in, triangles, lines, channels, finals
+        case id, scene, title, renderer, source, copy, first, seconds, fps, frames, width, height, size, quality, front, by_hand, separate, music, sound, made, drawn_in, triangles, lines, channels, finals
     }
     var poster: String { folder+"/poster.jpg" }
     var path: String { folder+"/take.json" }
     /// The scene as it was when this was drawn.
     var drawnFrom: String { copy.map { folder+"/"+$0 } ?? source }
     var isDraft: Bool { size == "draft" }
+    /// How many frames a second a finished stretch gets in a film with this many.
+    func rate(for film: Int) -> Double { renderer == "studio" && [24, 25, 30, 50, 60, 120].contains(film) && Double(film) > fps+0.5 ? Double(film) : fps }
     var begin: Double { Double(first ?? 0)/fps }                  // the second of the scene at which it begins
 
     static func read(_ path: String) -> Take? {
@@ -254,7 +256,7 @@ struct Take: Codable, Equatable, Identifiable {
 }
 
 /// The file a clip is taken from right now, and where in it the clip begins.
-struct Origin: Equatable { var file: String, from: Double, height: Int, draft: Bool }
+struct Origin: Equatable { var file: String, from: Double, height: Int, draft: Bool, fps = 0.0, photo = false }
 
 extension Film {
     /// The parts of a take as clips, one below the other at the same frame, each in the channel it belongs to.
@@ -305,20 +307,22 @@ extension Film {
         guard let file = clip.file else { return nil }
         guard let path = clip.take, clip.role?.kind == .picture, let take = Take.now(path) else { return Origin(file: file, from: clip.from, height: 0, draft: false) }
         let need = needs(clip, take), name = (file as NSString).lastPathComponent, was = take.channels.first { $0.file == name }?.role
-        let fits = (take.finals ?? []).filter { $0.first <= need.lowerBound && $0.first+$0.frames >= min(need.upperBound, (take.first ?? 0)+take.frames) }
-        if let best = fits.enumerated().max(by: { ($0.element.height, $0.offset) < ($1.element.height, $1.offset) })?.element, let part = best.channels.first(where: { $0.role == was }) ?? best.channels.first(where: { was == "background" && $0.role == "background" }) {
-            return Origin(file: take.folder+"/"+part.file, from: clip.from-Double(best.first-(take.first ?? 0))*Double(fps)/take.fps, height: best.height, draft: false)
+        // A final can have more frames a second than the draft, so both are compared in frames of the draft
+        let last = min(need.upperBound, (take.first ?? 0)+take.frames)
+        let fits = (take.finals ?? []).filter { f in let k = take.fps/f.fps; return Double(f.first)*k <= Double(need.lowerBound)+0.02 && Double(f.first+f.frames)*k >= Double(last)-0.02 }
+        if let best = fits.enumerated().max(by: { ($0.element.height, $0.element.fps, $0.offset) < ($1.element.height, $1.element.fps, $1.offset) })?.element, let part = best.channels.first(where: { $0.role == was }) ?? best.channels.first(where: { was == "background" && $0.role == "background" }) {
+            return Origin(file: take.folder+"/"+part.file, from: clip.from-(Double(best.first)/best.fps-take.begin)*Double(fps), height: best.height, draft: false, fps: best.fps, photo: best.quality == "photo")
         }
-        return Origin(file: file, from: clip.from, height: take.height, draft: take.isDraft)
+        return Origin(file: file, from: clip.from, height: take.height, draft: take.isDraft, fps: take.fps, photo: take.quality == "photo")
     }
     /// What has to be drawn so that nothing in the film is only a draft: for each take the frames that are used.
-    func unfinished(_ size: Size) -> [(take: Take, frames: Range<Int>)] {
+    func unfinished(_ size: Size, photo: Bool = false, quick: Bool = false) -> [(take: Take, frames: Range<Int>)] {
         var spans: [String: (Take, [Range<Int>])] = [:]
         for k in pictures where !channels[k].hidden {
             for clip in channels[k].clips {
                 guard let path = clip.take, let take = Take.now(path), let o = origin(clip) else { continue }
                 let want = take.renderer == "trace" ? min(size.height, 1080) : size.height
-                if max(o.height, 0) >= want*9/10 && !o.draft { continue }
+                if max(o.height, 0) >= want*9/10 && !o.draft && (quick || o.fps >= take.rate(for: fps)-0.5) && (!photo || o.photo || take.renderer != "studio") { continue }
                 spans[path, default: (take, [])].1.append(needs(clip, take).clamped(to: (take.first ?? 0)..<(take.first ?? 0)+take.frames))
             }
         }

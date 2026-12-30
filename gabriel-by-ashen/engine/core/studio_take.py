@@ -19,7 +19,7 @@ from gabriel_layers import Layer, called, in_front
 import stage
 
 ACTORS = ("person", "measured", "crowd", "car", "sculpture", "figure", "model")
-VERSION = 4                                           # goes into the names of kept backgrounds. Count up when pictures would differ
+VERSION = 5                                           # goes into the names of kept backgrounds. Count up when pictures would differ
 
 
 def opened(path):
@@ -75,6 +75,14 @@ def movers(told):
         if t["moves"]: out.append(t["name"])
         else: out += [p["name"] for p in t.get("parts", ()) if p["moves"]]
     return out
+
+
+def settled(front, told):
+    """Things without a name of their own are only counted through. After a change to the scene the same number is another thing, and half
+    of a train would be left standing in the background, which then has to be drawn anew for every frame. So numbers are looked up again."""
+    number = re.compile(r"item\d+").fullmatch
+    if not any(number(n) for n in front): return front
+    return [n for n in front if not number(n)]+[n for n in movers(told) if number(n)]
 
 
 def back_key(path, front, *how):
@@ -201,7 +209,7 @@ def draw(order, say):
     shot = opened(order["scene"])
     told = look_over(shot)
     whole_only = order.get("whole")
-    front = [] if whole_only else order["front"] if order.get("front") is not None else movers(told)
+    front = [] if whole_only else movers(told) if order.get("front") is None else order["front"] if order.get("by_hand") else settled(order["front"], told)
     size, fps = order["size"], order["fps"]
     w, h = dimensions(shot.data, size)
     count = max(1, round(shot.data["duration"]*fps))
@@ -216,6 +224,8 @@ def draw(order, say):
             try: stops = lifted(shot, (w, h), fps, count, first, last)
             except Exception as e: stops = print(f"The brightness of the draft was not compared: {type(e).__name__}: {e}", file=sys.stderr)
             if stops: args["exposure"] = stops
+        # Soft edges take 32 looks at every frame in Ashen. Half of them differ from that by less than one can see, 45 dB
+        if order["quality"] == "film" and getattr(shot, "soft", False) and not getattr(shot, "places", None): args["subframes"] = 16
         plan, settings, reusable = planned(shot, "render", args, size, (w, h), count, fps)
         how = dict(settings=settings, size=(w, h), name=size, action="render", reusable=reusable)
         noises, outdoors = sound_plan(shot, order, count/fps) if order["sound"] else (None, False)

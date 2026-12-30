@@ -11,10 +11,9 @@ struct SceneRow: Codable, Identifiable, Equatable {
     var loose: Bool?
     var key: String { path }
     var isTrace: Bool { renderer == "trace" }
-    var isForge: Bool { renderer == "forge" }
     /// A film in a folder says itself how many frames a second it has. Scenes of the studio are told.
     var isStudio: Bool { renderer == "studio" }
-    var kind: String { isTrace ? "path traced" : isForge ? "CineForge" : "studio" }
+    var kind: String { isTrace ? "path traced" : "" }
 }
 struct Thing: Codable, Identifiable, Equatable { struct Part: Codable, Equatable { var name: String, moves: Bool }; var name: String, moves: Bool; var parts: [Part]?; var id: String { name } }
 struct Told: Codable { var things: [Thing]; var seconds: Double?, frames: Int?, fps: Double? }
