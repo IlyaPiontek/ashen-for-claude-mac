@@ -123,6 +123,8 @@ struct Channel: Codable, Equatable, Identifiable {
 struct Look: Codable, Equatable {
     var opacity = 1.0, x = 0.0, y = 0.0, scale = 1.0, rotation = 0.0     // x and y in parts of the picture's width and height
     var brightness = 0.0, contrast = 1.0, saturation = 1.0, warmth = 0.0, blur = 0.0
+    /// From -1, dark, to 1, bright. Black stays black and white stays white. Films from before do not have it.
+    var light: Double?
     var blend = Blend.normal
     enum Blend: String, Codable, CaseIterable { case normal, add, screen, multiply, overlay, lighten, darken
         var filter: String? {

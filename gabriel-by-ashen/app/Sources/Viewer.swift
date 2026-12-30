@@ -49,10 +49,15 @@ final class ScreenView: NSView {
         let c = room.change
         var now: AnyObject?
         if room.staging, !room.player.playing, let i = room.onSet.picture { now = i }
-        else if room.aiming, !room.player.playing, c.spot?.frame == room.player.frame, let i = c.showBefore ? c.before : c.after ?? c.before { now = i }
-        else if let s = room.sharp, s.frame == room.player.frame { now = s.image }
+        else if room.aiming, !room.player.playing, c.spot?.frame == room.player.frame, let i = c.showBefore ? c.before : c.after ?? c.before { now = Graded.image(i, c.spot.flatMap { room.film[$0.clip] }, room.film, room.player.frame) }
+        else if let s = room.sharp, s.frame == room.player.frame { now = Graded.image(s.image, room.under(s.frame)?.clip, room.film, s.frame) }
         else if room.film.isEmpty { now = nil }
         else if let p = room.player.picture { now = CVPixelBufferGetIOSurface(p)?.takeUnretainedValue() ?? p }
+        #if DRIVE
+        if CGDisplayIsAsleep(CGMainDisplayID()) != 0, now !== shown, let p = room.player.picture, now === (CVPixelBufferGetIOSurface(p)?.takeUnretainedValue() as AnyObject?) {
+            shown = now; let i = CIImage(cvPixelBuffer: p); picture.contents = Graded.context.createCGImage(i, from: i.extent); picture.frame = box; marks(); return
+        }
+        #endif
         if now !== shown || now == nil { shown = now; picture.contents = now }
         picture.frame = box
         marks()

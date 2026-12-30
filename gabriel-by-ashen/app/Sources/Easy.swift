@@ -1,0 +1,450 @@
+import AppKit
+import CoreImage
+import SwiftUI
+
+// What one can do to a film without knowing anything about films: ideas to click, looks, sliders, and things to add. All of it is at once,
+// except for ideas, which somebody has to work out.
+
+/// A look for the whole scene. It lies over the pictures, so it is there with the click.
+struct Mood: Identifiable, Equatable {
+    let name: String, light: Double, warmth: Double, colour: Double, contrast: Double
+    var id: String { name }
+    func put(on l: inout Look) { l.light = light == 0 ? nil : light; l.warmth = warmth; l.saturation = colour; l.contrast = contrast; l.brightness = 0 }
+    func holds(_ l: Look) -> Bool { abs((l.light ?? 0)-light) < 0.001 && abs(l.warmth-warmth) < 0.001 && abs(l.saturation-colour) < 0.001 && abs(l.contrast-contrast) < 0.001 && l.brightness == 0 }
+    static let all = [
+        Mood(name: "As it is", light: 0, warmth: 0, colour: 1, contrast: 1), Mood(name: "Golden", light: 0.12, warmth: 0.55, colour: 1.12, contrast: 1.03), Mood(name: "Blue night", light: -0.5, warmth: -1, colour: 0.36, contrast: 1.08),
+        Mood(name: "Vivid", light: 0.08, warmth: 0, colour: 1.45, contrast: 1.08), Mood(name: "Old film", light: 0.10, warmth: 0.38, colour: 0.42, contrast: 0.90), Mood(name: "Black and white", light: 0, warmth: 0, colour: 0, contrast: 1.14),
+    ]
+}
+
+/// Something that somebody could want next. Its words are what is asked for.
+struct Idea: Identifiable, Equatable {
+    var words: String, symbol: String
+    var id: String { words }
+
+    private struct Seed { var words: String, symbol: String, unless = "", inside = true }
+    private static let light: [Seed] = [
+        .init(words: "Make it night", symbol: "moon.stars", unless: "night|moonlight|nacht|noc\\b|midnight|tunnel|subway"),
+        .init(words: "Let it rain", symbol: "cloud.rain", unless: "rain|storm|regen|deszcz", inside: false),
+        .init(words: "Golden evening light", symbol: "sun.horizon", unless: "golden|sunset|dusk|evening|sundown|abend|tunnel|subway"),
+        .init(words: "Let it snow", symbol: "snowflake", unless: "snow|winter|schnee|śnieg", inside: false),
+        .init(words: "Early morning with a little mist", symbol: "sunrise", unless: "morning|mist|fog|dawn|morgen|nebel", inside: false),
+        .init(words: "One warm lamp, and dark around it", symbol: "lightbulb", unless: "lamp|candle|lantern"),
+        .init(words: "A gust of wind comes through", symbol: "wind", unless: "wind|storm", inside: false),
+    ]
+    private static let camera: [Seed] = [
+        .init(words: "Move slowly closer", symbol: "video", unless: "push in|closer"), .init(words: "Look at it from above", symbol: "arrow.down.to.line", unless: "from above|aerial"),
+        .init(words: "Go once around it", symbol: "arrow.triangle.2.circlepath", unless: "orbit|around it"), .init(words: "Everything in slow motion", symbol: "tortoise", unless: "slow.?mo"),
+        .init(words: "Blur what is far away", symbol: "camera.aperture", unless: "blur|bokeh"), .init(words: "Begin close and end wide", symbol: "arrow.up.left.and.arrow.down.right", unless: "end wide"),
+    ]
+    private static let more: [Seed] = [.init(words: "A small surprise at the end", symbol: "gift"), .init(words: "Let a bird fly past", symbol: "bird", unless: "bird|vogel|ptak", inside: false), .init(words: "More things in the background", symbol: "square.stack.3d.up"), .init(words: "Give it a friend", symbol: "heart")]
+    private static func own(_ t: String) -> [Seed] {
+        [.init(words: "Another one beside the \(t)", symbol: "plus.square.on.square"), .init(words: "Let the \(t) glow", symbol: "sparkles", unless: "light|lamp|lantern|firefl|moon|sun|glow"), .init(words: "Make the \(t) twice as big", symbol: "arrow.up.left.and.arrow.down.right"), .init(words: "Let the \(t) dance a little", symbol: "music.note")]
+    }
+
+    /// Names of things as people say them. What has only a number, or is a part of something, has none.
+    static func things(_ t: Take) -> [String] {
+        var out: [String] = []
+        for n in t.front where !n.contains(".") && !n.contains(#/\d/#) && n.count < 24 && !out.contains(where: { n.hasPrefix($0) }) { out.append((n == n.uppercased() ? n : n.lowercased()).replacingOccurrences(of: "_", with: " ")) }
+        return out
+    }
+    /// Three that fit this scene: one about light and air, one about the camera, one about what is in it. `turn` gives others.
+    static func some(for t: Take, turn: Int) -> [Idea] {
+        let words = ([t.title, Books.prompt(t.source)?.idea ?? ""]+t.front).joined(separator: " ").lowercased()
+        let indoors = words.contains(#/\b(room|kitchen|tunnel|subway|table|desk|studio|indoors|inside|cellar|workshop|küche|zimmer)\b/#)
+        func fit(_ s: [Seed]) -> [Seed] { s.filter { ($0.inside || !indoors) && ($0.unless.isEmpty || (try? Regex($0.unless)).map { words.firstMatch(of: $0) == nil } ?? true) } }
+        let names = things(t), thing = names.isEmpty ? more : own(names[(turn/4) % names.count])+more
+        var out = [fit(light), fit(camera), fit(thing)].enumerated().compactMap { k, s in s.isEmpty ? nil : s[(turn+(k == 1 ? turn/6 : 0)) % s.count] }
+        let rest = fit(more)+fit(camera)                  // where one kind has nothing to say, another one says more
+        for k in rest.indices where out.count < 3 { let s = rest[(turn+k) % rest.count]; if !out.contains(where: { $0.words == s.words }) { out.append(s) } }
+        return out.map { Idea(words: $0.words, symbol: $0.symbol) }
+    }
+    /// For the thing that somebody clicked.
+    static func some(about name: String, title: String) -> [Idea] {
+        let t = title.lowercased()
+        if name == "light" { return [.init(words: "Make it night", symbol: "moon.stars"), .init(words: "Put clouds in the sky", symbol: "cloud"), .init(words: "Let the sun go down", symbol: "sun.horizon")] }
+        func like(_ w: String) -> Bool { (try? Regex("\\b(\(w))s?\\b")).map { t.firstMatch(of: $0) != nil } ?? false }
+        if like("water|sea|ocean|lake|pond|river|puddle") { return [.init(words: "Bigger waves on the \(t)", symbol: "water.waves"), .init(words: "Make the \(t) still, like a mirror", symbol: "circle.lefthalf.filled"), .init(words: "Drops fall into the \(t)", symbol: "drop")] }
+        if like("sky|cloud|fog|mist|haze|smoke") { return [.init(words: "Make it night", symbol: "moon.stars"), .init(words: "Let the \(t) move faster", symbol: "wind"), .init(words: "A flock of birds flies past", symbol: "bird")] }
+        if like("ground|floor|wall|road|street|grass|sand|snow|hill|mountain|table|ceiling|platform|beach|field") { return [.init(words: "Make the \(t) wet and shiny", symbol: "drop"), .init(words: "Let the \(t) look old and worn", symbol: "clock.arrow.circlepath"), .init(words: "Put small things on the \(t)", symbol: "square.stack.3d.up")] }
+        return [.init(words: "Another one beside the \(t)", symbol: "plus.square.on.square"), .init(words: "Let the \(t) move more", symbol: "figure.walk.motion"), .init(words: "Take the \(t) away", symbol: "eraser")]
+    }
+    /// Ideas about just this film. The smallest Claude thinks of them, or the model on this Mac.
+    @MainActor static func special(for t: Take) async throws -> [Idea] {
+        let rules = """
+        Somebody made a short computer-drawn film and wonders what to change. Think of three changes that would make this very film more beautiful, funnier or more surprising. Use what is really in it. \
+        Each is an order of three to eight words, such as "Let the owl blink at the moon". Every one is of another kind. Use the language in which the film is described. Answer with nothing but JSON: {"ideas":["","",""]}
+        """
+        let about = "The film: \(Books.prompt(t.source)?.idea ?? t.title)\nWhat is in it: \(things(t).prefix(12).joined(separator: ", "))"
+        let schema: Row = ["type": "object", "required": ["ideas"], "properties": ["ideas": ["type": "array", "minItems": 3, "maxItems": 3, "items": ["type": "string"]] as Row] as Row]
+        var out = Brain.shared.who == .gpt ? nil : try? await Plan.small(rules, about)
+        try Task.checkCancellation()
+        if out == nil { out = try await Ollama.ask(rules, about, schema) }
+        let all = (out?["ideas"] as? [Any] ?? []).compactMap { ($0 as? String)?.trimmingCharacters(in: CharacterSet(charactersIn: " .\"")) }.filter { (4...80).contains($0.count) }
+        guard !all.isEmpty else { throw Trouble("No idea came. Try it again.") }
+        return all.prefix(3).map { Idea(words: $0, symbol: "sparkle") }
+    }
+}
+
+extension Room {
+    /// The pictures of the scene that one sees now: front and background together.
+    var scenery: [UUID] {
+        for k in film.pictures where film.channels[k].role != .titles && !film.channels[k].hidden { if let c = film.channels[k].clips.first(where: { $0.start <= player.frame && player.frame < $0.end }) { return film.together(c.id).filter { film[$0]?.words == nil && film.find($0).map { film.channels[$0.channel].kind == .picture } ?? false } } }
+        return []
+    }
+    var look: Look { scenery.first.flatMap { film[$0]?.look } ?? Look() }
+    /// Another look for the scene that one sees. It is there at once and nothing has to be drawn again.
+    func tint(_ key: String, _ what: (inout Look) -> Void) {
+        let all = scenery
+        edit("tint "+key) { f in for id in all { if var c = f[id] { what(&c.look); f[id] = c } } }
+    }
+    /// Something of the thing that was clicked. The picture shows it now, and the film a moment after the last touch.
+    func nudge(_ f: Field, _ v: Any) {
+        player.pause()
+        if let s = change.spot, s.frame != player.frame { player.seek(s.frame) }
+        change.set(f, v)
+        nudging?.cancel()
+        nudging = Task {
+            try? await Task.sleep(for: .seconds(1.2))
+            guard !Task.isCancelled else { return }
+            if change.busy == nil, change.changed { await renewed() }
+            if !Task.isCancelled { nudging = nil }
+        }
+    }
+    /// The words that lie over the picture now.
+    var caption: Clip? { film.channels.filter { $0.role == .titles }.flatMap(\.clips).first { $0.words != nil && $0.start <= player.frame && player.frame < $0.end } }
+    func write() {
+        letGo(); player.pause()
+        let at = min(player.frame, max(0, film.length-2*film.fps))
+        edit { f in
+            var c = Clip(name: "Your words", file: nil, words: Words(text: "Your words"), start: at, length: min(max(f.fps, f.length-at), 4*f.fps))
+            c.fadeIn = f.fps/3; c.fadeOut = f.fps/3; c.look.y = 0.32
+            f.put(c, in: f.channel(for: .titles))
+            talk.wrote = c.id
+        }
+        player.seek(min(film.length-1, at+film.fps/2))
+    }
+    func caption(_ key: String, _ what: (inout Clip) -> Void) { guard let id = caption?.id else { return }; edit("caption "+key) { f in if var c = f[id] { what(&c); c.name = c.words?.text ?? c.name; f[id] = c } } }
+    /// Other music for the scene that one sees. The pictures are drawn along, because a take is one thing.
+    func tune(_ music: String) {
+        guard let u = under(player.frame), u.take.music != music else { return }
+        var t = latest(u.take)
+        t.music = music
+        guard let row = engine.scene(t.source) else { trouble = "The scene of this film is not there any more."; return }
+        draw(t, row)
+    }
+}
+
+// MARK: - what one sees
+
+/// Everything that can be done to what one sees, beside the picture: click, slide, add, or say it.
+struct EasyPanel: View {
+    @ObservedObject var room: Room
+    @ObservedObject var player: Player
+    @ObservedObject var change: Change
+    @ObservedObject var engine: Engine
+    @ObservedObject var talk: Talk
+    @ObservedObject var tour = Tour.shared
+    @ObservedObject var brain = Brain.shared
+    @AppStorage("playful") private var playful = true
+    @State private var since = Date()
+    @State private var turn = Int.random(in: 0..<12)
+    @State private var special: [Idea] = []
+    @State private var thinking: Task<Void, Never>?
+    @State private var sorry: String?
+    @FocusState private var typing: Bool
+    private var looking: Bool { change.spot?.title == "Looking" }
+    /// The thing that was clicked, unless it is the scene as a whole.
+    private var thing: Change.Spot? { change.spot.flatMap { $0.name == "world" ? nil : $0 } }
+    private var take: Take? { change.spot?.take ?? room.shown }
+    var body: some View {
+        VStack(spacing: 0) {
+            head
+            ScrollViewReader { s in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 17) {
+                        if let t = thing { ThingPart(room: room, change: change, spot: t).id("thing") } else { whole }
+                        if !talk.lines.isEmpty || change.busy != nil { said }
+                        Color.clear.frame(height: 1).id("end")
+                    }.padding(14)
+                }.scrollIndicators(.automatic).onChange(of: talk.lines.count) { withAnimation { s.scrollTo("end") } }.onChange(of: change.busy == nil) { since = Date(); withAnimation { s.scrollTo("end") } }
+                    .onChange(of: talk.wrote) { _, n in if n != nil { Task { try? await Task.sleep(for: .milliseconds(60)); withAnimation { s.scrollTo("end") } } } }
+                    .onChange(of: tour.step) { _, n in if let n, let to = n.section { withAnimation { s.scrollTo(to, anchor: .center) } } }
+            }
+            foot
+        }.frame(maxHeight: .infinity).background(Color.panel).onChange(of: take?.source) { special = []; sorry = nil; thinking?.cancel(); thinking = nil }
+    }
+
+    private var head: some View {
+        HStack(spacing: 10) {
+            if thing != nil {
+                Button { room.letGo() } label: { Image(systemName: "chevron.left") }.buttonStyle(Icon(size: 28)).help("Back to the whole scene").accessibilityLabel("Back to the whole scene").disabled(change.busy != nil)
+            } else if playful { MascotView(mood: change.busy == nil ? .idle : .working, height: 34) }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(thing.map { looking || $0.name.isEmpty ? "Looking…" : $0.title } ?? "What would you like to change?").font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.egg).lineLimit(1).minimumScaleFactor(0.85)
+                Text(thing == nil ? "Click the picture, or begin here" : "Change it here, or click something else").font(.system(size: 11)).foregroundStyle(Color.dim).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            Button { talk.open = false; room.letGo() } label: { Image(systemName: "xmark") }.buttonStyle(Icon(size: 24)).help("Close").accessibilityLabel("Close")
+        }.padding(.horizontal, 12).frame(height: 60).overlay(alignment: .bottom) { Rectangle().fill(Color.line).frame(height: 1) }
+    }
+
+    // MARK: the whole scene
+
+    @ViewBuilder private var whole: some View {
+        if let t = take {
+            Part("Try something") {
+                ForEach(special.isEmpty ? Idea.some(for: t, turn: turn) : special) { idea($0) }
+                HStack(spacing: 6) {
+                    Button { special = []; turn += 1 } label: { Label("Others", systemImage: "arrow.clockwise") }.help("Three other ideas")
+                    if thinking != nil { ProgressView().controlSize(.small).padding(.horizontal, 6); Text("Thinking about your film").font(.system(size: 11)).foregroundStyle(Color.dim) }
+                    else { Button { think(t) } label: { Label("Ideas for this film", systemImage: "sparkles") }.help("Thinks about just this film. Uses a very small part of your plan") }
+                }.buttonStyle(Soft(small: true)).disabled(change.busy != nil)
+                Text(sorry ?? "\(brain.who.tool == nil ? "Claude or ChatGPT" : brain.title) makes these. It can take a few minutes.").font(.system(size: 11)).foregroundStyle(sorry == nil ? Color.dim : .alarm).fixedSize(horizontal: false, vertical: true)
+            }.id("ideas").spot("ideas")
+        }
+        if !room.scenery.isEmpty {
+            Part("Look", "Instant") { Moods(room: room, player: player) }.id("moods").spot("moods")
+            Part("Slide", "Instant") {
+                Slide("moon.fill", "sun.max.fill", "Light", value: room.look.light ?? 0, in: -1...1, rest: 0) { v in room.tint("light") { $0.light = abs(v) < 0.005 ? nil : v } }
+                Slide("snowflake", "flame.fill", "Warmth", value: room.look.warmth, in: -1...1, rest: 0) { v in room.tint("warmth") { $0.warmth = v } }
+                Slide("circle.lefthalf.filled", "paintpalette.fill", "Colour", value: room.look.saturation, in: 0...2, rest: 1) { v in room.tint("colour") { $0.saturation = v } }
+                Slide("minus.magnifyingglass", "plus.magnifyingglass", "Closer", value: room.look.scale, in: 1...1.6, rest: 1) { v in room.tint("closer") { $0.scale = v } }
+            }.id("slides").spot("slides")
+        }
+        Part("Add") {
+            HStack(spacing: 8) {
+                Button { room.write() } label: { Big("textformat", "Words") }.spot("words").disabled(room.caption != nil)
+                Menu { ForEach(Self.tunes, id: \.0) { id, name in Toggle(name, isOn: Binding(get: { take?.music == id }, set: { if $0 { room.tune(id) } })) } } label: { Big("music.note", "Music") }.menuStyle(.button).menuIndicator(.hidden).disabled(take?.renderer != "studio" || room.talk.job.map { j in engine.jobs.contains { $0 === j } } ?? false)
+                Button { room.adding = true } label: { Big("plus.rectangle.on.rectangle", "Next scene") }
+            }.buttonStyle(.plain)
+            if let c = room.caption { Caption(room: room, clip: c).id("caption").spot("caption") }
+            if let j = talk.job, talk.lines.isEmpty, engine.jobs.contains(where: { $0 === j }) { HStack { Text("Drawing it into the film").font(.system(size: 11)).foregroundStyle(Color.dim); Spacer(); Going(job: j).frame(width: 120) } }
+        }.id("add")
+    }
+    private static let tunes = [("off", "None"), ("auto", "Whatever fits"), ("ambient", "Calm"), ("cinematic", "Big cinema"), ("neon", "Neon night")]
+    private func idea(_ i: Idea) -> some View { IdeaRow(idea: i) { since = Date(); room.tell(i.words) }.disabled(change.busy != nil || looking) }
+    private func think(_ t: Take) {
+        sorry = nil
+        thinking = Task {
+            do { let new = try await Idea.special(for: t); if !Task.isCancelled { special = new } } catch is CancellationError {} catch { sorry = error.localizedDescription }
+            if !Task.isCancelled { thinking = nil }
+        }
+    }
+
+    // MARK: what was said
+
+    private var said: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(talk.lines) { line($0) }
+            if let b = change.busy { working(b) }
+        }
+    }
+    private var foot: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(alignment: .bottom, spacing: 8) {
+                TextField(thing == nil ? "Or say it in your own words" : "Or say what should be different", text: $talk.words, axis: .vertical).lineLimit(1...6).textFieldStyle(.plain).font(.system(size: 13)).focused($typing).lines(send: send).padding(.vertical, 8)
+                if change.busy != nil { Button { change.stop() } label: { Image(systemName: "stop.fill") }.buttonStyle(Icon(active: true, size: 30)).help("Stop").accessibilityLabel("Stop") }
+                else { Button(action: send) { Image(systemName: "arrow.up").font(.system(size: 14, weight: .bold)).foregroundStyle(Color.on).frame(width: 30, height: 30).background(Color.gold, in: Circle()) }.buttonStyle(.plain).opacity(empty ? 0.4 : 1).disabled(empty || looking).help("Send (⌘ Return)").accessibilityLabel("Send") }
+            }.padding(.leading, 12).padding(.trailing, 5).padding(.vertical, 3).background(Color.ink, in: RoundedRectangle(cornerRadius: 18)).overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(typing ? Color.gold.opacity(0.7) : .line, lineWidth: 1)).spot("say")
+            HStack { BrainButton(local: true); PromptButton(room: room, prompt: Books.prompt(take?.source)).labelStyle(.iconOnly); Spacer(); SendHint() }
+            QuotaHint()
+        }.padding(12).overlay(alignment: .top) { Rectangle().fill(Color.line).frame(height: 1) }
+    }
+    private var empty: Bool { talk.words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private func send() { guard !empty, change.busy == nil, !looking else { return }; let w = talk.words; talk.words = ""; since = Date(); room.tell(w) }
+    @ViewBuilder private func line(_ l: Talk.Line) -> some View {
+        if l.mine {
+            VStack(alignment: .trailing, spacing: 3) {
+                if !l.about.isEmpty { Text(l.about).font(.system(size: 10, weight: .medium)).foregroundStyle(Color.gold) }
+                Text(l.text).font(.system(size: 13)).foregroundStyle(Color.on).padding(.horizontal, 12).padding(.vertical, 8).background(Color.gold, in: RoundedRectangle(cornerRadius: 14)).textSelection(.enabled)
+            }.frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 40)
+        } else {
+            VStack(alignment: .leading, spacing: 7) {
+                Text(l.text).font(.system(size: 13)).foregroundStyle(l.bad ? Color.alarm : .egg).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                if l.changed, l.id == talk.lines.last(where: \.changed)?.id, change.busy == nil {
+                    if let j = talk.job, engine.jobs.contains(where: { $0 === j }) { Going(job: j) }
+                    Flow {
+                        if change.spot != nil, change.after != nil { Button(change.showBefore ? "Show after" : "Show before") { change.showBefore.toggle() } }
+                        Button("Take it back") { room.takeBack() }
+                        if l.who == .local, Who.larger.tool != nil { Button("Let \(Who.larger.name) do it") { room.askLarger(l) }.help("This was done quickly on this Mac") }
+                    }.buttonStyle(Soft(small: true))
+                }
+            }.padding(.horizontal, 12).padding(.vertical, 9).background(Color.ink, in: RoundedRectangle(cornerRadius: 14)).padding(.trailing, 24)
+        }
+    }
+    private func working(_ b: String) -> some View {
+        HStack(spacing: 10) {
+            if playful { MascotView(mood: .working, height: 44) } else { ProgressView().controlSize(.small) }
+            SwiftUI.TimelineView(.periodic(from: .now, by: 1)) { t in
+                VStack(alignment: .leading, spacing: 2) { if playful { Text(Playful.remark(Playful.thinking, since: since, now: t.date)).font(.system(size: 13, weight: .medium)).foregroundStyle(Color.egg) }; Text(b).font(.system(size: 11)).foregroundStyle(Color.dim).lineLimit(3) }
+            }
+        }.padding(.vertical, 4)
+    }
+}
+
+/// A heading and what belongs to it.
+struct Part<Content: View>: View {
+    let title: String, note: String, content: Content
+    init(_ title: String, _ note: String = "", @ViewBuilder _ content: () -> Content) { self.title = title; self.note = note; self.content = content() }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) { Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.egg); Spacer(); if !note.isEmpty { Text(note).font(.system(size: 11)).foregroundStyle(Color.dim) } }
+            content
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+private struct Big: View {
+    let symbol: String, name: String
+    init(_ s: String, _ n: String) { symbol = s; name = n }
+    @Environment(\.isEnabled) private var on
+    var body: some View { VStack(spacing: 6) { Image(systemName: symbol).font(.system(size: 16, weight: .medium)).foregroundStyle(Color.gold); Text(name).font(.system(size: 11, weight: .medium)).foregroundStyle(Color.egg) }.frame(maxWidth: .infinity).frame(height: 56).background(Color.raised, in: RoundedRectangle(cornerRadius: 9)).contentShape(Rectangle()).opacity(on ? 1 : 0.4) }
+}
+private struct IdeaRow: View {
+    let idea: Idea, go: () -> Void
+    @State private var over = false
+    @Environment(\.isEnabled) private var on
+    var body: some View {
+        Button(action: go) {
+            HStack(spacing: 10) {
+                Image(systemName: idea.symbol).font(.system(size: 13, weight: .medium)).foregroundStyle(Color.gold).frame(width: 26, height: 26).background(Color.gold.opacity(0.14), in: Circle())
+                Text(idea.words).font(.system(size: 13)).foregroundStyle(Color.egg).lineLimit(2).multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                Image(systemName: "arrow.right").font(.system(size: 10, weight: .bold)).foregroundStyle(over ? Color.gold : .faint)
+            }.padding(.horizontal, 9).frame(minHeight: 37).background(over ? Color.raised : Color.ink, in: RoundedRectangle(cornerRadius: 10)).contentShape(Rectangle()).opacity(on ? 1 : 0.45)
+        }.buttonStyle(.plain).onHover { over = $0 }
+    }
+}
+
+/// A slider with a picture at either end. A click on its name puts it back.
+struct Slide: View {
+    let less: String, more: String, name: String, value: Double, range: ClosedRange<Double>, rest: Double, set: (Double) -> Void
+    init(_ less: String, _ more: String, _ name: String, value: Double, in range: ClosedRange<Double>, rest: Double, set: @escaping (Double) -> Void) { self.less = less; self.more = more; self.name = name; self.value = value; self.range = range; self.rest = rest; self.set = set }
+    var body: some View {
+        HStack(spacing: 8) {
+            Button { set(rest) } label: { Text(name).font(.system(size: 12, weight: abs(value-rest) > 0.005 ? .semibold : .regular)).foregroundStyle(abs(value-rest) > 0.005 ? Color.gold : .egg).frame(width: 56, alignment: .leading).contentShape(Rectangle()) }.buttonStyle(.plain).help("Click to put it back")
+            Image(systemName: less).font(.system(size: 10)).foregroundStyle(Color.dim).frame(width: 14)
+            Slider(value: Binding(get: { min(range.upperBound, max(range.lowerBound, value)) }, set: set), in: range).controlSize(.small).tint(.gold).accessibilityLabel(name)
+            Image(systemName: more).font(.system(size: 10)).foregroundStyle(Color.dim).frame(width: 14)
+        }.frame(height: 24)
+    }
+}
+
+/// The looks as small pictures of the very scene.
+private struct Moods: View {
+    @ObservedObject var room: Room
+    @ObservedObject var player: Player
+    @State private var small: CIImage?
+    @State private var pictures: [String: CGImage] = [:]
+    var body: some View {
+        let now = room.look, shape = Double(room.film.width)/Double(room.film.height)
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+            ForEach(Mood.all) { m in
+                Button { room.tint(m.name) { m.put(on: &$0) } } label: {
+                    VStack(spacing: 4) {
+                        Color.ink.aspectRatio(max(1.1, shape), contentMode: .fit).overlay { if let i = pictures[m.name] { Image(decorative: i, scale: 1).resizable().scaledToFill() } }
+                            .clipShape(RoundedRectangle(cornerRadius: 7)).overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(m.holds(now) ? Color.gold : .line, lineWidth: m.holds(now) ? 2 : 1))
+                        Text(m.name).font(.system(size: 10, weight: m.holds(now) ? .semibold : .regular)).foregroundStyle(m.holds(now) ? Color.gold : .egg).lineLimit(1).minimumScaleFactor(0.8)
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityLabel("Look: \(m.name)").accessibilityAddTraits(m.holds(now) ? .isSelected : [])
+            }
+        }.task(id: "\(room.shown?.path ?? "") \(room.scenery.first?.uuidString ?? "")") { await make() }
+    }
+    private func make() async {
+        guard let p = room.shown?.poster, let d = await Task.detached(operation: { FileManager.default.contents(atPath: p) }).value, let i = CIImage(data: d, options: [.colorSpace: NSNull()]) else { return }
+        let k = 220/max(i.extent.width, 1), s = i.transformed(by: CGAffineTransform(scaleX: k, y: k), highQualityDownsample: true)
+        var out: [String: CGImage] = [:]
+        for m in Mood.all { var c = Clip(name: "", start: 0, length: 1); m.put(on: &c.look); if let g = Graded.context.createCGImage(Compositor.coloured(s, c.look), from: s.extent.integral.insetBy(dx: 1, dy: 1)) { out[m.name] = g } }
+        pictures = out
+    }
+}
+
+/// What can be changed by hand of the thing that was clicked.
+private struct ThingPart: View {
+    @ObservedObject var room: Room
+    @ObservedObject var change: Change
+    let spot: Change.Spot
+    private static let colours = ["#F4F1EA", "#1C1D21", "#D8342B", "#F07F22", "#F3C332", "#4C9A4E", "#2C7FB8", "#23408F", "#7D4BA8", "#EC86AE"]
+    var body: some View {
+        let mine = change.fields.filter { $0.thing == spot.name }
+        let colour = mine.first { $0.path == "color" && $0.type == "color" }, size = mine.first { $0.path == "scale" && numbers($0.value) != nil } ?? mine.first { ["size", "height"].contains($0.path) && numbers($0.value) != nil }
+        let rough = mine.first { $0.path == "roughness" && $0.type == "number" }, glow = mine.first { $0.path == "emission" && $0.type == "number" }
+        let sky = spot.name == "light", power = mine.first { $0.path == "power" && $0.type == "number" }, soft = mine.first { $0.path == "ambient" && $0.type == "number" }
+        if spot.name.isEmpty { HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Seeing what is there").font(.system(size: 12)).foregroundStyle(Color.dim) } }
+        else {
+            if let f = colour {
+                Part(sky ? "Colour of the light" : "Colour", "Instant") {
+                    let now = Field.color(change.now(f))
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: 6), spacing: 7) {
+                        ForEach(Self.colours, id: \.self) { h in let c = NSColor(hex: h); dot(c, now.map { near($0, c) } ?? false) { room.nudge(f, f.written(c)) } }
+                        ColorPicker("", selection: Binding(get: { Color(nsColor: now ?? .white) }, set: { room.nudge(f, f.written(NSColor($0))) }), supportsOpacity: false).labelsHidden().help("Any other colour")
+                    }
+                }.spot("colours")
+            }
+            if size != nil || rough != nil || glow != nil || power != nil {
+                Part("Slide", "Instant") {
+                    if let f = size, let was = numbers(f.value), let now = numbers(change.now(f)), let a = was.first(where: { $0 != 0 }), let i = was.firstIndex(of: a) {
+                        Slide("arrow.down.right.and.arrow.up.left", "arrow.up.left.and.arrow.down.right", "Size", value: log2(max(0.01, now[i]/a)), in: -1.3...1.3, rest: 0) { v in let k = pow(2, v), new = was.map { ($0*k*10000).rounded()/10000 }; room.nudge(f, f.value is [Any] ? new as Any : new[0] as Any) }
+                    }
+                    if let f = rough, let r = number(change.now(f)) { Slide("circle.dotted", "sparkle", "Shine", value: 1-r, in: 0...1, rest: 1-(number(f.value) ?? 0.5)) { v in room.nudge(f, ((1-v)*1000).rounded()/1000) } }
+                    if let f = glow, let g = number(change.now(f)) { Slide("lightbulb", "lightbulb.fill", "Glow", value: sqrt(g), in: 0...2.5, rest: sqrt(number(f.value) ?? 0)) { v in room.nudge(f, (v*v*1000).rounded()/1000) } }
+                    if sky, let f = power, let was = number(f.value), let now = number(change.now(f)) { Slide("sun.min", "sun.max.fill", "Strength", value: log2(max(0.02, now)/max(0.05, was)), in: -3...2, rest: 0) { v in room.nudge(f, (max(0.05, was)*pow(2, v)*1000).rounded()/1000) } }
+                    if sky, let f = soft, let was = number(f.value), let now = number(change.now(f)) { Slide("square.fill", "square", "Shadows", value: log2(max(0.02, now)/max(0.05, was)), in: -3...2, rest: 0) { v in room.nudge(f, (max(0.05, was)*pow(2, v)*1000).rounded()/1000) } }
+                }.spot("size")
+            }
+            if let t = change.trouble { Text(t).font(.system(size: 12)).foregroundStyle(Color.alarm).fixedSize(horizontal: false, vertical: true) }
+            if change.changed, change.busy == nil, let j = room.talk.job, room.engine.jobs.contains(where: { $0 === j }) { HStack { Text("Drawing it into the film").font(.system(size: 11)).foregroundStyle(Color.dim); Spacer(); Going(job: j).frame(width: 120) } }
+            if spot.title != "Nothing to change here" { Part("Try something") { ForEach(Idea.some(about: spot.name, title: spot.title)) { i in IdeaRow(idea: i) { room.tell(i.words) }.disabled(change.busy != nil) } } }
+        }
+    }
+    private func dot(_ c: NSColor, _ on: Bool, _ go: @escaping () -> Void) -> some View {
+        Button(action: go) { Circle().fill(Color(nsColor: c)).frame(height: 30).overlay(Circle().strokeBorder(Color.line, lineWidth: 1)).padding(3).overlay(Circle().strokeBorder(on ? Color.gold : .clear, lineWidth: 2)).contentShape(Circle()) }.buttonStyle(.plain).accessibilityLabel("Colour \(c.hex)")
+    }
+    private func near(_ a: NSColor, _ b: NSColor) -> Bool { guard let p = a.usingColorSpace(.sRGB), let q = b.usingColorSpace(.sRGB) else { return false }; return abs(p.redComponent-q.redComponent)+abs(p.greenComponent-q.greenComponent)+abs(p.blueComponent-q.blueComponent) < 0.04 }
+    private func number(_ v: Any?) -> Double? { (v as? NSNumber)?.doubleValue }
+    private func numbers(_ v: Any?) -> [Double]? { if let n = number(v) { return [n] }; guard let a = v as? [Any] else { return nil }; let n = a.compactMap { ($0 as? NSNumber)?.doubleValue }; return n.count == a.count && !n.isEmpty ? n : nil }
+}
+
+/// The words over the picture: what they say, how large, and where.
+private struct Caption: View {
+    @ObservedObject var room: Room
+    let clip: Clip
+    @FocusState private var typing: Bool
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                TextField("What should be written there?", text: Binding(get: { clip.words?.text ?? "" }, set: { t in room.caption("text") { $0.words?.text = t } }), axis: .vertical).lineLimit(1...3).textFieldStyle(.plain).font(.system(size: 13)).focused($typing).padding(8).background(Color.ink, in: RoundedRectangle(cornerRadius: 8)).accessibilityLabel("The words")
+                Button { let id = clip.id; room.edit { $0.remove([id]) } } label: { Image(systemName: "trash") }.buttonStyle(Icon(size: 26)).help("Take the words away").accessibilityLabel("Take the words away")
+            }
+            row("Size") { Choice(items: [(0.055, "Small"), (0.09, "Medium"), (0.15, "Large")], now: Binding(get: { clip.words?.size ?? 0.09 }, set: { v in room.caption("size") { $0.words?.size = v } })) }
+            row("Where") { Choice(items: [(-0.34, "Top"), (0.0, "Middle"), (0.32, "Bottom")], now: Binding(get: { clip.look.y }, set: { v in room.caption("place") { $0.look.y = v } })) }
+        }.onAppear { if room.talk.wrote == clip.id { typing = true; room.talk.wrote = nil } }
+    }
+    private func row(_ name: String, @ViewBuilder _ what: () -> some View) -> some View { HStack(spacing: 8) { Text(name).font(.system(size: 12)).foregroundStyle(Color.egg).frame(width: 56, alignment: .leading); what() } }
+}
+
+/// Pictures that the bench draws know nothing of the look and the words that lie over them in the film. This puts them on.
+@MainActor enum Graded {
+    static let context = CIContext(options: [.workingColorSpace: NSNull(), .outputColorSpace: NSNull(), .cacheIntermediates: false])
+    private static var last: (of: ObjectIdentifier, key: String, image: CGImage)?
+    static func image(_ i: CGImage, _ clip: Clip?, _ film: Film, _ frame: Int) -> CGImage {
+        let words = film.channels.filter { $0.role == .titles && !$0.hidden }.flatMap(\.clips).filter { $0.words != nil && $0.start <= frame && frame < $0.end }
+        guard let clip, clip.look != Look() || !words.isEmpty else { return i }
+        let key = "\(clip.look) \(frame) \(words.map { "\($0.words!) \($0.look)" })"
+        if let l = last, l.of == ObjectIdentifier(i), l.key == key { return l.image }
+        let size = CGSize(width: i.width, height: i.height)
+        var plain = clip
+        plain.words = nil; plain.look.opacity = 1
+        var out = Compositor.placed(CIImage(cgImage: i, options: [.colorSpace: NSNull()]), plain, size)
+        for w in words {
+            let there = w.look.opacity*w.fade(at: Double(frame))
+            var t = Compositor.placed(Drawn.title(w.words!, size), w, size)
+            if there < 0.999 { t = t.applyingFilter("CIColorMatrix", parameters: ["inputAVector": CIVector(x: 0, y: 0, z: 0, w: there)]) }
+            out = t.composited(over: out)
+        }
+        let whole = CGRect(origin: .zero, size: size)
+        guard let g = context.createCGImage(out.composited(over: CIImage(color: .black)).cropped(to: whole), from: whole, format: .BGRA8, colorSpace: i.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!) else { return i }
+        last = (ObjectIdentifier(i), key, g)
+        return g
+    }
+}

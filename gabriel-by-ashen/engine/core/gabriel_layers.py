@@ -329,7 +329,7 @@ LAMPS = (("""    for (int i=0;i<int(view.room.x);++i) {
          ("""    return light*(total/chance)*emitterRay(p+n*(.00065f*scale),target,sceneAS,mesh,true,scale);""", """    return light*(float(hop)*total/chance)*emitterRay(p+n*(.00065f*scale),target,sceneAS,mesh,true,scale);"""),
          ("""        float3 drawn = 0.f, place = eye, lit = eye;
 """, """        float3 drawn = 0.f, place = eye, lit = eye;
-        const int hop = view.room.x > 6.f ? 4 : 1;
+        const int hop = view.room.x <= 6.f ? 1 : view.shutter.w <= 1.f ? 4 : view.shutter.w > 8.f && view.adaptation.z == 0.f ? 2 : 1;
 """),
          ("""        for (int i=0; i<int(view.room.x); ++i) {
             CoreLamp lamp = view.lamps[i];
@@ -344,6 +344,10 @@ LAMPS = (("""    for (int i=0;i<int(view.room.x);++i) {
 #endif
         if (chance > 0.f) {
             // Dust hangs in slow clouds."""),
+         # Haze is lit at one place on the way of each look. With twelve looks of its own a frame showed a pattern like woven cloth in the
+         # dark, so there each look asks three. This says how many places
+         ("const int looks = view.shutter.w > 8.f ? 1 : view.shutter.w > 2.f ? 4 : 16;",
+          "const int looks = view.shutter.w > 8.f ? view.adaptation.z == 0.f ? clamp(int(ceil(36.f/view.shutter.w)),1,3) : 1 : view.shutter.w > 2.f ? 4 : 16;"),
          # The light that has bounced is gathered in a quarter of a million places, with sixty to a hundred rays from each, and that in
          # every look. One look alone needs them. Many looks, each with rays of its own, add up to the same picture with a few in each
          ("""        const int bulbs = 24;
@@ -351,7 +355,7 @@ LAMPS = (("""    for (int i=0;i<int(view.room.x);++i) {
         const int bulbs = shares ? clamp(int(ceil(32.f/view.shutter.w)),2,24) : 24;
         if (shares) looks = min(looks,max(1,int(ceil(16.f/view.shutter.w))));
 """),
-         ("""view.shutter.w <= 1.f ? 16 : view.shutter.w <= 6.f ? 6 : int(ceil(36.f/view.shutter.w));""", """view.shutter.w <= 1.f ? 4 : view.shutter.w <= 6.f ? 6 : view.shutter.w > 8.f && view.adaptation.z == 0.f ? 1 : int(ceil(36.f/view.shutter.w));"""))
+         ("""view.shutter.w <= 1.f ? 16 : view.shutter.w <= 6.f ? 6 : int(ceil(36.f/view.shutter.w));""", """view.shutter.w <= 1.f ? 4 : view.shutter.w <= 6.f ? 6 : int(ceil(36.f/view.shutter.w));"""))
 
 
 def quicker(text):

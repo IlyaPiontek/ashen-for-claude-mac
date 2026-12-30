@@ -17,12 +17,16 @@ enum Level: String, CaseIterable { case beginner, expert
 @MainActor final class Talk: ObservableObject {
     struct Line: Identifiable { let id = UUID(); var mine: Bool, text: String, about = "", who: Who?, bad = false, changed = false, order = "" }
     @Published var lines: [Line] = []
-    @Published var open = false
+    @Published var open = true
     @Published var words = ""
     /// What draws the last change into the film.
     @Published var job: Job?
     var polish: [Job] = []
-    func clear() { lines = []; open = false; words = ""; job = nil; polish = [] }
+    /// Words that were just put on the picture and wait to be written.
+    @Published var wrote: UUID?
+    /// The take that is being changed, as it will be when that job is done. What is changed meanwhile builds on it.
+    var ahead: Take?
+    func clear() { lines = []; open = true; words = ""; job = nil; polish = []; ahead = nil }
     func answer(_ text: String, by who: Who? = nil, bad: Bool = false, changed: Bool = false, order: String = "") { lines.append(Line(mine: false, text: text, who: who, bad: bad, changed: changed, order: order)) }
 }
 
@@ -65,7 +69,7 @@ extension Room {
         player.pause(); talk.open = true
         if change.spot == nil {
             guard let u = under(player.frame) else { talk.answer(Self.foreign, bad: true); return }
-            change.whole(u.take, u.clip.id, frame: player.frame, at: u.at)
+            change.whole(latest(u.take), u.clip.id, frame: player.frame, at: u.at)
         }
         if let s = change.spot, s.frame != player.frame { player.seek(s.frame) }
         let earlier = talk.lines.filter(\.mine).suffix(4).map(\.text)
@@ -80,24 +84,44 @@ extension Room {
     static let foreign = "This part of the film came from a file. Only what the engine draws can be changed by saying so."
 
     private func still(_ jobs: [Job]) { for j in jobs where engine.jobs.contains(where: { $0 === j }) { engine.stop(j) } }
-    private func renew() {
+    func renew() { Task { await renewed() } }
+    func renewed() async {
         guard let spot = change.spot else { return }
-        Task {
-            do {
-                let row = try await change.keep()
-                still(talk.polish+(talk.job.map { [$0] } ?? [])); talk.polish = []
-                talk.job = redraw(film[spot.clip]?.take.flatMap { Take.now($0) } ?? spot.take, row)
-            } catch { talk.answer(error.localizedDescription, bad: true) }
-        }
+        do {
+            let row = try await change.keep()
+            still(talk.polish+(talk.job.map { [$0] } ?? [])); talk.polish = []
+            draw(latest(film[spot.clip]?.take.flatMap { Take.now($0) } ?? spot.take), row)
+        } catch { talk.answer(error.localizedDescription, bad: true) }
     }
+    func draw(_ t: Take, _ row: SceneRow) {
+        var a = t
+        a.source = row.path; a.copy = nil
+        talk.ahead = a
+        talk.job = redraw(t, row)
+    }
+    /// Whether a change is on its way into the film.
+    var coming: Bool { talk.job.map { j in engine.jobs.contains { $0 === j && [.running, .waiting].contains($0.state) } } ?? false }
+    /// A take with the change that is just being drawn into it.
+    func latest(_ t: Take) -> Take { if let a = talk.ahead, a.path == t.path, coming { a } else { t } }
+    /// Lets go of the thing that was clicked. What was changed a moment ago still goes into the film.
+    func letGo() {
+        guard change.busy == nil else { return }
+        guard nudging != nil, change.changed, let s = change.spot else { change.clear(); return }
+        nudging?.cancel()
+        nudging = Task { await renewed(); nudging = nil; if let n = change.spot, n.x == s.x, n.y == s.y, n.frame == s.frame { change.clear() } }
+    }
+    /// Undo, for somebody who sees a change before the film has it.
+    func back() { if nudging != nil || coming { takeBack() } else { change.clear(); undo() } }
     /// The film as it was before the last change.
     func takeBack() {
-        let s = change.spot, running = talk.job.map { j in engine.jobs.contains { $0 === j } } ?? false
-        if running { still([talk.job!]) } else { still(talk.polish); undo() }
+        let s = change.spot, waits = nudging != nil, running = coming
+        nudging?.cancel(); nudging = nil
+        if running { still([talk.job!]) } else if !waits { still(talk.polish); undo() }
         talk.job = nil; talk.polish = []
         if let k = talk.lines.lastIndex(where: \.changed) { talk.lines[k].changed = false }
         change.clear()
-        if let s { player.seek(s.frame); if s.name.isEmpty || film[s.clip] == nil { return }; if let u = under(s.frame) { change.point(u.take, u.clip.id, frame: s.frame, at: u.at, x: s.x, y: s.y) } }
+        let hold = s; unhold()
+        if let s = hold { player.seek(s.frame); if s.name.isEmpty || film[s.clip] == nil { return }; if let u = under(s.frame) { change.point(u.take, u.clip.id, frame: s.frame, at: u.at, x: s.x, y: s.y) } }
     }
     /// The same wish, done by the larger one.
     func askLarger(_ line: Talk.Line) { takeBack(); tell(line.order, by: Who.larger) }
@@ -118,7 +142,7 @@ extension Room {
         } }
         return out.sorted { ($0.start, $0.end) < ($1.start, $1.end) }
     }
-    func drop(_ p: Piece) { change.clear(); talk.open = false; chosen = Set(p.clips.flatMap { film.together($0) }); remove(closing: true) }
+    func drop(_ p: Piece) { change.clear(); chosen = Set(p.clips.flatMap { film.together($0) }); remove(closing: true) }
 }
 
 // MARK: - what one sees
@@ -129,8 +153,6 @@ struct Simple: View {
     @ObservedObject var engine: Engine
     @ObservedObject var inventor: Inventor
     @ObservedObject var talk: Talk
-    @AppStorage("clicked") private var clicked = false
-    @State private var adding = false
     var body: some View {
         HStack(spacing: 1) {
             VStack(spacing: 0) {
@@ -138,25 +160,24 @@ struct Simple: View {
                 else {
                     ZStack(alignment: .top) {
                         Color.hall
-                        Screen(room: room, change: room.change, onSet: room.onSet).padding(16)
-                        if !clicked { Label("Click anything in the picture to change it", systemImage: "cursorarrow.rays").font(.system(size: 13, weight: .medium)).foregroundStyle(Color.on).padding(.horizontal, 14).frame(height: 34).background(Color.gold, in: Capsule()).padding(.top, 28).allowsHitTesting(false) }
+                        Screen(room: room, change: room.change, onSet: room.onSet).spot("screen").padding(16)
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
                     ways
-                    Strip(room: room, player: player, inventor: inventor, adding: $adding)
+                    Strip(room: room, player: player, inventor: inventor, adding: $room.adding)
                 }
             }
-            if talk.open, !room.film.isEmpty { Chat(room: room, change: room.change, engine: engine, talk: talk).frame(width: 340).transition(.move(edge: .trailing)) }
+            if talk.open, !room.film.isEmpty { EasyPanel(room: room, player: player, change: room.change, engine: engine, talk: talk).frame(width: 340).transition(.move(edge: .trailing)) }
         }.background(Color.line).animation(.easeOut(duration: 0.18), value: talk.open)
-            .sheet(isPresented: $adding) { Wish(room: room, engine: engine, inventor: inventor, next: true) { adding = false }.frame(width: 640, height: 470) }
+            .sheet(isPresented: $room.adding) { Wish(room: room, engine: engine, inventor: inventor, next: true) { room.adding = false }.frame(width: 640, height: 470) }
     }
     private var making: Bool { inventor.busy != nil || engine.jobs.contains { if case .failed = $0.state { false } else { true } } }
     private var ways: some View {
         HStack(spacing: 12) {
-            Button { player.toggle() } label: { Image(systemName: player.playing ? "pause.fill" : "play.fill") }.buttonStyle(Icon(active: true, size: 38)).help("Play or stop (Space)").accessibilityLabel(player.playing ? "Stop" : "Play")
+            Button { player.toggle() } label: { Image(systemName: player.playing ? "pause.fill" : "play.fill") }.buttonStyle(Icon(active: true, size: 38)).spot("play").help("Play or stop (Space)").accessibilityLabel(player.playing ? "Stop" : "Play")
             Slider(value: Binding(get: { Double(player.frame) }, set: { player.pause(); player.seek(Int($0)) }), in: 0...Double(max(1, room.film.length-1))).tint(.gold).accessibilityLabel("Where in the film")
             Text(verbatim: "\(short(player.frame)) / \(short(room.film.length))").font(.system(size: 12).monospacedDigit()).foregroundStyle(Color.dim).fixedSize()
-            Button { room.change.clear(); room.undo() } label: { Label("Undo", systemImage: "arrow.uturn.backward") }.buttonStyle(Soft()).disabled(!room.canUndo || room.change.busy != nil)
-            Button { if talk.open { talk.open = false; room.change.clear() } else { room.change.clear(); talk.open = true } } label: { Label("Chat", systemImage: "bubble.left.and.text.bubble.right") }.buttonStyle(Soft(strong: talk.open)).help("Say what should be different in this scene")
+            Button { room.back() } label: { Label("Undo", systemImage: "arrow.uturn.backward") }.buttonStyle(Soft()).disabled(!(room.canUndo || room.coming) || room.change.busy != nil)
+            Button { talk.open.toggle(); room.letGo() } label: { Label("Change", systemImage: "slider.horizontal.3") }.buttonStyle(Soft(strong: talk.open)).help("Ideas, looks, sliders, and a place to say what should be different")
         }.padding(.horizontal, 16).frame(height: 52).background(Color.panel)
     }
     private func short(_ f: Int) -> String { let s = f/max(1, room.film.fps); return "\(s/60):\(s % 60 < 10 ? "0" : "")\(s % 60)" }
@@ -175,11 +196,14 @@ struct Wish: View {
     @State private var missing = false
     @State private var asking: Detailing?
     @AppStorage("playful") private var playful = true
+    @AppStorage("toured") private var toured = false
+    @ObservedObject private var tour = Tour.shared
     @FocusState private var typing: Bool
     private static let shapes = [("Wide", 1920, 1080), ("Upright", 1080, 1920), ("Square", 1080, 1080)]
     private static let ideas = ["A paper boat drifts down a rain gutter at dusk", "A small robot waters a plant on the moon", "Honey runs slowly over a stack of pancakes", "A lighthouse in a storm, seen from the sea", "A toy train circles a Christmas tree", "Glass marbles roll down a wooden stair"]
     var body: some View {
         VStack(spacing: 18) {
+            if !next, !toured, tour.step == nil { offer }
             Spacer(minLength: 0)
             if !next {
                 if playful { Button { number += 1 } label: { MascotView(mood: .idle, height: 118) }.buttonStyle(.plain).help("Gabe") }
@@ -194,13 +218,13 @@ struct Wish: View {
                     Spacer()
                     SendHint()
                     if next { Button("Cancel", action: done).buttonStyle(Soft()).keyboardShortcut(.cancelAction) }
-                    Button(action: go) { Label("Make it", systemImage: "sparkles").padding(.horizontal, 4) }.buttonStyle(Soft(strong: true)).disabled(words.trimmingCharacters(in: .whitespaces).isEmpty || inventor.busy != nil)
+                    Button(action: go) { Label("Make it", systemImage: "sparkles").padding(.horizontal, 4) }.buttonStyle(Soft(strong: true)).spot(next ? "" : "make").disabled(words.trimmingCharacters(in: .whitespaces).isEmpty || inventor.busy != nil)
                 }
-            }.padding(14).background(Color.panel, in: RoundedRectangle(cornerRadius: 14)).overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(typing ? Color.gold.opacity(0.7) : .line, lineWidth: 1.5)).frame(maxWidth: 620)
+            }.padding(14).background(Color.panel, in: RoundedRectangle(cornerRadius: 14)).overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(typing ? Color.gold.opacity(0.7) : .line, lineWidth: 1.5)).spot(next ? "" : "prompt").frame(maxWidth: 620)
             QuotaHint().frame(maxWidth: 620)
             if let t = inventor.trouble { Text(t).font(.system(size: 12)).foregroundStyle(Color.alarm).multilineTextAlignment(.center).frame(maxWidth: 560).textSelection(.enabled) }
             if missing { Text("New scenes are written by Claude or ChatGPT with the plan you have. Install Claude Code or the ChatGPT app and sign in there once. The scenes below work without that.").font(.system(size: 12)).foregroundStyle(Color.alarm).multilineTextAlignment(.center).frame(maxWidth: 560) }
-            Flow { ForEach(0..<3, id: \.self) { k in let s = Self.ideas[(number+k*5) % Self.ideas.count]; Button(s) { words = s; typing = true }.buttonStyle(Soft(small: true)) } }.frame(maxWidth: 620)
+            Flow { ForEach(0..<3, id: \.self) { k in let s = Self.ideas[(number+k*5) % Self.ideas.count]; Button(s) { words = s; typing = true }.buttonStyle(Soft(small: true)) }; if !next, toured { Button { tour.start(room) } label: { Label("Show me how", systemImage: "hand.point.up.left") }.buttonStyle(Soft(small: true)).help("Make a first film together, step by step. It takes two minutes") } }.frame(maxWidth: 620)
             Spacer(minLength: 0)
             VStack(alignment: .leading, spacing: 7) {
                 Text(next ? "Or take one that is there" : "Or begin with one that is there").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.dim)
@@ -208,6 +232,7 @@ struct Wish: View {
             }.frame(maxWidth: 760)
         }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity).background(next ? Color.panel : .hall)
             .sheet(item: $asking) { a in DetailSheet(idea: a.idea) { asking = nil; make($0) } cancel: { asking = nil } }
+            .onChange(of: tour.typed) { _, s in if !next, tour.step == .idea { words = s } }
             .onAppear { typing = true; if words.isEmpty, inventor.trouble != nil { words = inventor.idea }; missing = Who.claude.tool == nil && Who.gpt.tool == nil }
     }
     /// The person's own first, then some that are quick to draw.
@@ -215,7 +240,21 @@ struct Wish: View {
         let all = engine.scenes.filter { $0.thumb != nil }, mine = all.filter(\.own)
         return Array((mine+all.filter { !$0.own && $0.isStudio }).prefix(14))
     }
+    /// Asked once, when somebody is here for the first time.
+    private var offer: some View {
+        HStack(spacing: 14) {
+            Image(systemName: "hand.point.up.left.fill").font(.system(size: 17)).foregroundStyle(Color.gold).frame(width: 40, height: 40).background(Color.gold.opacity(0.14), in: Circle())
+            VStack(alignment: .leading, spacing: 2) {
+                Text("New here? Let's make your first film together").font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.egg)
+                Text("Two minutes. I show you what to click, and it uses nothing of your plan.").font(.system(size: 12)).foregroundStyle(Color.dim)
+            }
+            Spacer(minLength: 8)
+            Button("Not now") { toured = true }.buttonStyle(Soft())
+            Button("Show me") { tour.start(room) }.buttonStyle(Soft(strong: true))
+        }.padding(14).background(Color.panel, in: RoundedRectangle(cornerRadius: 14)).overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.gold.opacity(0.5), lineWidth: 1)).frame(maxWidth: 680)
+    }
     private func go() {
+        if tour.step == .idea, !next { tour.make(room); return }
         guard !words.trimmingCharacters(in: .whitespaces).isEmpty else { return }
         if missing { return }
         if Brain.shared.who.tool == nil { Brain.shared.who = Who.larger }
@@ -238,7 +277,7 @@ struct Making: View {
             SwiftUI.TimelineView(.periodic(from: .now, by: 1)) { t in
                 VStack(spacing: 6) {
                     Text(playful ? Playful.remark(inventor.busy != nil ? Playful.thinking : Playful.general, since: since, now: t.date) : "Working").font(.system(size: 20, weight: .semibold)).foregroundStyle(Color.egg)
-                    Text(inventor.busy ?? (inventor.picture == nil ? "Drawing the scene" : "This is how it looks. The film is being drawn.")).font(.system(size: 12)).foregroundStyle(Color.dim).lineLimit(2).multilineTextAlignment(.center).frame(maxWidth: 520)
+                    Text(inventor.busy ?? (engine.jobs.first.map { $0.stage.hasPrefix("Waiting") } ?? false ? "Waiting for another film that is being drawn on this Mac" : inventor.picture == nil ? "Drawing the scene" : "This is how it looks. The film is being drawn.")).font(.system(size: 12)).foregroundStyle(Color.dim).lineLimit(2).multilineTextAlignment(.center).frame(maxWidth: 520)
                     if !inventor.idea.isEmpty { Text("“\(inventor.idea)”").font(.system(size: 12)).foregroundStyle(Color.egg).lineLimit(5).multilineTextAlignment(.center).frame(maxWidth: 560).padding(.top, 8).textSelection(.enabled) }
                     Text(verbatim: "\(Int(t.date.timeIntervalSince(since))) s").font(.system(size: 11).monospacedDigit()).foregroundStyle(Color.faint)
                 }
@@ -248,7 +287,7 @@ struct Making: View {
         }.padding(30).frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.hall)
     }
 }
-private struct Going: View {
+struct Going: View {
     @ObservedObject var job: Job
     var body: some View { HStack(spacing: 8) { ProgressView(value: job.share).tint(.gold).controlSize(.small); Text(verbatim: job.total > 0 ? "\(Int(job.share*100)) %" : "").font(.system(size: 11).monospacedDigit()).foregroundStyle(Color.dim).frame(width: 34, alignment: .trailing) } }
 }
@@ -293,91 +332,5 @@ private struct Tile: View {
         let half = Double(p.end-p.start)/60
         guard let i = try? await g.image(at: CMTime(seconds: p.from+half, preferredTimescale: 600)).image else { return nil }
         return NSImage(cgImage: i, size: .zero)
-    }
-}
-
-/// Talking about what somebody pointed at.
-struct Chat: View {
-    @ObservedObject var room: Room
-    @ObservedObject var change: Change
-    @ObservedObject var engine: Engine
-    @ObservedObject var talk: Talk
-    @AppStorage("playful") private var playful = true
-    @State private var since = Date()
-    @FocusState private var typing: Bool
-    private var looking: Bool { change.spot?.title == "Looking" }
-    private var title: String { change.spot.map { $0.name.isEmpty || $0.name == "world" ? (looking ? "Looking…" : "The whole scene") : $0.title } ?? "The whole scene" }
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Image(systemName: change.spot == nil || change.spot?.name == "world" ? "film" : "scope").font(.system(size: 14, weight: .medium)).foregroundStyle(Color.gold).frame(width: 30, height: 30).background(Color.gold.opacity(0.14), in: Circle())
-                VStack(alignment: .leading, spacing: 1) { Text(title).font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.egg).lineLimit(1); Text(change.spot == nil ? "Or click something in the picture" : "What should be different?").font(.system(size: 11)).foregroundStyle(Color.dim) }
-                Spacer(minLength: 0)
-                PromptButton(room: room, prompt: Books.prompt((change.spot?.take ?? room.shown)?.source))
-                Button { talk.open = false; if change.busy == nil { change.clear() } } label: { Image(systemName: "xmark") }.buttonStyle(Icon(size: 24)).help("Close").accessibilityLabel("Close the chat")
-            }.padding(12).overlay(alignment: .bottom) { Rectangle().fill(Color.line).frame(height: 1) }
-            ScrollViewReader { s in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 10) {
-                        if talk.lines.isEmpty { hello }
-                        ForEach(talk.lines) { line($0) }
-                        if let b = change.busy { working(b) }
-                        Color.clear.frame(height: 1).id("end")
-                    }.padding(12)
-                }.scrollIndicators(.never).onChange(of: talk.lines.count) { withAnimation { s.scrollTo("end") } }.onChange(of: change.busy == nil) { since = Date(); withAnimation { s.scrollTo("end") } }
-            }
-            VStack(alignment: .leading, spacing: 9) {
-                if change.busy == nil { Flow { ForEach(chips, id: \.self) { c in Button(c) { room.tell(c) }.buttonStyle(Soft(small: true)).disabled(looking) } } }
-                HStack(alignment: .bottom, spacing: 8) {
-                    TextField("Say what you want changed", text: $talk.words, axis: .vertical).lineLimit(1...6).textFieldStyle(.plain).font(.system(size: 13)).focused($typing).lines(send: send).padding(.vertical, 8)
-                    if change.busy != nil { Button { change.stop() } label: { Image(systemName: "stop.fill") }.buttonStyle(Icon(active: true, size: 30)).help("Stop").accessibilityLabel("Stop") }
-                    else { Button(action: send) { Image(systemName: "arrow.up").font(.system(size: 14, weight: .bold)).foregroundStyle(Color.on).frame(width: 30, height: 30).background(Color.gold, in: Circle()) }.buttonStyle(.plain).opacity(empty ? 0.4 : 1).disabled(empty || looking).help("Send (⌘ Return)").accessibilityLabel("Send") }
-                }.padding(.leading, 12).padding(.trailing, 5).padding(.vertical, 3).background(Color.ink, in: RoundedRectangle(cornerRadius: 18)).overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(typing ? Color.gold.opacity(0.7) : .line, lineWidth: 1))
-                HStack { BrainButton(local: true); Spacer(); SendHint() }
-                QuotaHint()
-            }.padding(12)
-        }.frame(maxHeight: .infinity).background(Color.panel).onAppear { typing = true }.onChange(of: change.spot?.title) { typing = true }
-    }
-    private var empty: Bool { talk.words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    private func send() { guard !empty, change.busy == nil, !looking else { return }; let w = talk.words; talk.words = ""; since = Date(); room.tell(w) }
-    private var chips: [String] {
-        let n = change.spot?.name ?? "world"
-        if n.isEmpty || n == "world" { return ["Warmer light", "Make it night", "Let it rain", "Slower camera"] }
-        if n == "light" || n.contains("lamp") { return ["Warmer", "Brighter", "Darker"] }
-        return ["Another colour", "Bigger", "Shinier", "Remove it"]
-    }
-    private var hello: some View {
-        HStack(alignment: .top, spacing: 10) {
-            if playful { MascotView(mood: .idle, height: 40) }
-            Text(change.spot == nil ? "Tell me what should be different in this scene. You can also click a thing in the picture, and we talk about just that." : "Tell me what you want changed here. A colour, a size, the light, or something new altogether.").font(.system(size: 13)).foregroundStyle(Color.egg).fixedSize(horizontal: false, vertical: true)
-        }.padding(.vertical, 4)
-    }
-    @ViewBuilder private func line(_ l: Talk.Line) -> some View {
-        if l.mine {
-            VStack(alignment: .trailing, spacing: 3) {
-                if !l.about.isEmpty { Text(l.about).font(.system(size: 10, weight: .medium)).foregroundStyle(Color.gold) }
-                Text(l.text).font(.system(size: 13)).foregroundStyle(Color.on).padding(.horizontal, 12).padding(.vertical, 8).background(Color.gold, in: RoundedRectangle(cornerRadius: 14)).textSelection(.enabled)
-            }.frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 40)
-        } else {
-            VStack(alignment: .leading, spacing: 7) {
-                Text(l.text).font(.system(size: 13)).foregroundStyle(l.bad ? Color.alarm : .egg).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                if l.changed, l.id == talk.lines.last(where: \.changed)?.id, change.busy == nil {
-                    if let j = talk.job, engine.jobs.contains(where: { $0 === j }) { Going(job: j) }
-                    Flow {
-                        if change.spot != nil, change.after != nil { Button(change.showBefore ? "Show after" : "Show before") { change.showBefore.toggle() } }
-                        Button("Take it back") { room.takeBack() }
-                        if l.who == .local, Who.larger.tool != nil { Button("Let \(Who.larger.name) do it") { room.askLarger(l) }.help("This was done quickly on this Mac") }
-                    }.buttonStyle(Soft(small: true))
-                }
-            }.padding(.horizontal, 12).padding(.vertical, 9).background(Color.ink, in: RoundedRectangle(cornerRadius: 14)).padding(.trailing, 24)
-        }
-    }
-    private func working(_ b: String) -> some View {
-        HStack(spacing: 10) {
-            if playful { MascotView(mood: .working, height: 44) } else { ProgressView().controlSize(.small) }
-            SwiftUI.TimelineView(.periodic(from: .now, by: 1)) { t in
-                VStack(alignment: .leading, spacing: 2) { if playful { Text(Playful.remark(Playful.thinking, since: since, now: t.date)).font(.system(size: 13, weight: .medium)).foregroundStyle(Color.egg) }; Text(b).font(.system(size: 11)).foregroundStyle(Color.dim).lineLimit(3) }
-            }
-        }.padding(.vertical, 4)
     }
 }

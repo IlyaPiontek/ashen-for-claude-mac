@@ -17,7 +17,7 @@ import UniformTypeIdentifiers
     /// Working on the set of the scene under the playhead: camera, lights, weather.
     @Published var staging = false { didSet { guard staging != oldValue else { return }; if staging { pointing = false; player.pause(); mode = .film; stage() } else { onSet.clear(); sharpen() } } }
     /// All of the app, or only the picture and somebody to talk to.
-    @Published var level = Level.now { didSet { guard level != oldValue else { return }; UserDefaults.standard.set(level.rawValue, forKey: "level"); staging = false; pointing = false; change.clear(); talk.open = false; chosen = []; mode = .film; sharpen() } }
+    @Published var level = Level.now { didSet { guard level != oldValue else { return }; UserDefaults.standard.set(level.rawValue, forKey: "level"); staging = false; pointing = false; change.clear(); talk.open = true; chosen = []; mode = .film; sharpen() } }
     let talk = Talk()
     @Published var zoom = 6.0                     // points a frame has on the timeline
     @Published var snap = true
@@ -32,17 +32,30 @@ import UniformTypeIdentifiers
     var shown: Take? { under(player.frame)?.take }
     @Published var founding: Founding?            // a project that somebody makes or changes
     @Published var searching = false
+    @Published var adding = false                // the next scene, in Beginner mode
     @Published var counting = false              // the page with the statistics
-    @Published private(set) var sharp: (frame: Int, image: CGImage)?
+    @Published private(set) var sharp: (frame: Int, image: CGImage, of: String, scene: String)?
     let player = Player(), change = Change(), onSet = OnSet(), exporter = Exporter(), engine = Engine.shared, projects = Projects.shared
     /// The film on the table. What is drawn for it finds its way even when another one lies there by then.
     struct Desk { var session: UUID, url: URL? }
     private var session = UUID(), went: [String: String] = [:]
     var desk: Desk { Desk(session: session, url: url) }
     private var painting: Task<Void, Never>?
+    /// Waits until somebody lets go of a slider, and then draws what was changed into the film.
+    var nudging: Task<Void, Never>?
+    var settled: Bool { nudging == nil }
     private var past: [Film] = [], future: [Film] = [], last: (key: String, at: Date)?, sharpening: Task<Void, Never>?, saving: Task<Void, Never>?
 
-    init() { player.show(film); onSet.remembered = { [weak self] in self?.objectWillChange.send() } }
+    init() {
+        change.left = { [weak self] s, i in
+            guard let self else { return }
+            if level == .beginner, let i, s.frame == player.frame, !player.playing { sharp = (s.frame, i, "", talk.ahead?.source ?? "") }       // until the film has it
+            Task { self.sharpen() }
+        }
+        player.show(film); onSet.remembered = { [weak self] in self?.objectWillChange.send() }
+    }
+    /// The last change was taken back, and with it its picture.
+    func unhold() { sharp = nil; sharpen() }
 
     // MARK: changing, and taking back
 
@@ -69,8 +82,9 @@ import UniformTypeIdentifiers
     }
     var canUndo: Bool { staging ? onSet.canUndo : !past.isEmpty }
     var canRedo: Bool { staging ? onSet.canRedo : !future.isEmpty }
-    func undo() { if staging { onSet.undo(); return }; guard let f = past.popLast() else { return }; future.append(film); last = nil; put(f) }
-    func redo() { if staging { onSet.redo(); return }; guard let f = future.popLast() else { return }; past.append(film); last = nil; put(f) }
+    func undo() { if staging { onSet.undo(); return }; guard let f = past.popLast() else { return }; future.append(film); last = nil; turn(to: f) }
+    func redo() { if staging { onSet.redo(); return }; guard let f = future.popLast() else { return }; past.append(film); last = nil; turn(to: f) }
+    private func turn(to f: Film) { let was = under(player.frame)?.take.path; put(f); if under(player.frame)?.take.path != was { sharp = nil } }
 
     // MARK: files
 
@@ -392,32 +406,35 @@ import UniformTypeIdentifiers
     /// Whether the picture at a frame is nothing but one scene as it was drawn, so that the bench can draw it as sharp as the screen.
     private func pure(_ frame: Int) -> (take: Take, at: Double)? {
         guard let u = under(frame), u.take.renderer == "studio" else { return nil }
+        let new = latest(u.take)
         var roles: Set<String> = []
         for k in film.pictures where !film.channels[k].hidden {
             if film.channels[k].clips.contains(where: { film.turning($0, k)?.range.contains(frame) ?? false }) { return nil }
-            for c in film.channels[k].clips where c.start <= frame && frame < c.end {
-                guard c.take == u.take.path, c.link == u.clip.link, c.start-Int(c.from) == u.clip.start-Int(u.clip.from), c.look == Look(), c.speed == u.clip.speed, c.fade(at: Double(frame)) >= 1, film.channels[k].level == 1, let r = c.role?.rawValue else { return nil }
+            for c in film.channels[k].clips where c.start <= frame && frame < c.end && c.words == nil {      // words are laid over it afterwards
+                guard c.take == u.take.path, c.link == u.clip.link, c.start-Int(c.from) == u.clip.start-Int(u.clip.from), c.look == u.clip.look, c.look.opacity == 1, c.look.blend == .normal, c.speed == u.clip.speed, c.fade(at: Double(frame)) >= 1, film.channels[k].level == 1, let r = c.role?.rawValue else { return nil }
                 roles.insert(r)
             }
         }
         guard roles.count == u.take.channels.filter({ Role(rawValue: $0.role)?.kind == .picture }).count || roles.contains("picture") else { return nil }
-        if (film.origin(u.clip)?.height ?? 0) >= 700 { return nil }
-        return (u.take, u.at)
+        if new == u.take, (film.origin(u.clip)?.height ?? 0) >= 700 { return nil }
+        return (new, u.at)
     }
     /// A draft is enough while the film runs. As soon as it stands still, this one frame is drawn as well as it can be.
     func sharpen() {
         sharpening?.cancel()
         let frame = player.frame
         if let s = sharp, s.frame != frame { sharp = nil }
-        guard !player.playing, !(aiming && change.spot != nil), !staging, engine.state == .ready, !engine.jobs.contains(where: { $0.state == .running }) else { return }
-        sharp = nil
-        guard let p = pure(frame) else { return }
+        guard !player.playing, !(aiming && change.spot != nil), !staging, engine.state == .ready, !engine.jobs.contains(where: { j in j.state == .running && j !== talk.job && !talk.polish.contains { $0 === j } }) else { return }
+        guard let p = pure(frame) else { sharp = nil; return }
+        let of = "\(p.take.path) \(p.take.drawnFrom) \(p.at)"
+        if sharp?.of == of { return }                 // only its colours or the words over it are others now
+        if let s = sharp, (s.scene as NSString).resolvingSymlinksInPath != (p.take.source as NSString).resolvingSymlinksInPath { sharp = nil }      // the same scene, changed: what was drawn of it stays until this is there
         sharpening = Task {
             try? await Task.sleep(for: .milliseconds(260))
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, !(aiming && change.spot != nil) else { return }
             let tall = 1080.0, wide = (tall*Double(p.take.width)/Double(p.take.height)/2).rounded()*2
-            guard let i = try? await Bench.shared.look(p.take.drawnFrom, p.at, CGSize(width: wide, height: tall)), !Task.isCancelled, player.frame == frame, !player.playing else { return }
-            sharp = (frame, i)
+            guard let i = try? await Bench.shared.look(p.take.drawnFrom, p.at, CGSize(width: wide, height: tall)), !Task.isCancelled, player.frame == frame, !player.playing, !(aiming && change.spot != nil) else { return }
+            sharp = (frame, i, of, p.take.source)
         }
     }
     func moved() { if staging, !player.playing { stage() }; if let s = sharp, s.frame != player.frame || player.playing { sharp = nil }; if !player.playing { sharpen() } }
@@ -438,7 +455,7 @@ import UniformTypeIdentifiers
         let l = u.clip.look
         var px = (x-0.5-l.x)/l.scale, py = (y-0.5-l.y)/l.scale
         if l.rotation != 0 { let a = -l.rotation * .pi/180, r = Double(film.width)/Double(film.height), qx = px*r; (px, py) = ((qx*cos(a)-py*sin(a))/r, qx*sin(a)+py*cos(a)) }
-        change.point(u.take, u.clip.id, frame: player.frame, at: u.at, x: min(1, max(0, px+0.5)), y: min(1, max(0, py+0.5)))
+        change.point(change.changed && change.spot?.take.path == u.take.path ? change.spot!.take : latest(u.take), u.clip.id, frame: player.frame, at: u.at, x: min(1, max(0, px+0.5)), y: min(1, max(0, py+0.5)))
     }
     /// Keeps a change: the scene is saved as the person's own, its take is drawn again, and every cut stays where it is.
     func keepChange() {
@@ -476,7 +493,7 @@ import UniformTypeIdentifiers
             // A draft may have fewer frames a second than the film. The finished stretch has as many as the film, and begins and ends no later
             let rate = quick ? take.fps : take.rate(for: film.fps), k = rate/take.fps
             var o = ["--onto", take.folder, "--from", String(format: "%.5f", (Double(frames.lowerBound)*k+0.001).rounded(.down)/rate), "--to", String(format: "%.5f", (Double(frames.upperBound)*k-0.001).rounded(.up)/rate), "--size", s.rawValue, "--no-sound"]
-            if take.renderer == "studio" { o += ["--fps", "\(Int(rate.rounded()))", "--quality", quick ? "quick" : photo ? "photo" : take.quality == "standard" ? "film" : take.quality] }
+            if take.renderer == "studio" { o += ["--fps", "\(Int(rate.rounded()))", "--quality", photo ? "photo" : take.quality == "standard" ? "film" : take.quality] }
             // Front and background that lie as they were drawn are one picture. Whoever changes one of them later gets both on their own again
             if !take.front.isEmpty, !whole { o += ["--front", take.front.joined(separator: ",")]; if take.by_hand == true { o.append("--by-hand") } } else { o.append("--whole") }
             return engine.draw(take.drawnFrom, "\(take.title), final", o) { path in
@@ -494,6 +511,7 @@ import UniformTypeIdentifiers
         p.canCreateDirectories = true
         guard p.runModal() == .OK, let u = p.url else { return }
         player.pause()
+        Tour.shared.kept()
         let this = film
         if finished { finish(layered: format == .parts) { self.exporter.start(this, format, to: u) } } else { exporter.start(this, format, to: u) }
     }

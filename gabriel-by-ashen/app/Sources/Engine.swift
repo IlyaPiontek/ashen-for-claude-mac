@@ -251,7 +251,8 @@ final class Gathered: @unchecked Sendable {
         guard server === p else { return }
         let why = p.complaint
         server = nil
-        for job in jobs where job.state == .running { finish(job, .failed(job.stage == "Stopping" ? "Stopped" : why.isEmpty ? "The engine stopped." : why)) }
+        // only what ran in it: the next one begins as soon as this is finished, and has an engine of its own
+        for job in jobs.filter({ $0.state == .running }) { finish(job, .failed(job.stage == "Stopping" ? "Stopped" : why.isEmpty ? "The engine stopped." : why)) }
     }
     func stop(_ job: Job) {
         switch job.state {
