@@ -7,6 +7,7 @@
 - Shots in which time stands still within each frame, as with a very short shutter, keep their sharp frames and take a fraction of the time
 - Drafts are drawn a little faster
 - "Finish" cannot be clicked twice any more while it is at work
+- Finishing no longer stops with "Cannot Encode". The movie encoder of the chip gave up on some frames with a front layer, so Apple's software writes them now
 
 ## 1.2
 

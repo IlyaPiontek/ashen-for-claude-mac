@@ -16,6 +16,7 @@
 // Frames are RGB with 16 bits a channel, of which the upper ten are the picture. The six below them hold the mask: 3 in red, 3 in
 // green, 2 in blue. Ahead of each frame goes a byte: 1 the whole, 2 the whole and the background, 3 the whole over the last background.
 #import <AVFoundation/AVFoundation.h>
+#import <VideoToolbox/VideoToolbox.h>
 #import <Accelerate/Accelerate.h>
 #import <ImageIO/ImageIO.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -114,6 +115,10 @@ struct Writer {  // a movie that is being written
                                                     AVVideoCodecKey : clear ? AVVideoCodecTypeAppleProRes4444 : AVVideoCodecTypeAppleProRes422,
                                                     AVVideoWidthKey : @(W),
                                                     AVVideoHeightKey : @(H),
+                                                    // The ProRes unit of the chip gives up on some frames of a front layer (error -12912, always on the
+                                                    // same ones), and all that was drawn before is lost. Apple's software takes them all, and it is still
+                                                    // many times quicker than drawing
+                                                    AVVideoEncoderSpecificationKey : @{(id)kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder : @NO},
                                                     AVVideoColorPropertiesKey : @{
                                                         AVVideoColorPrimariesKey : AVVideoColorPrimaries_ITU_R_709_2,
                                                         AVVideoTransferFunctionKey : AVVideoTransferFunction_ITU_R_709_2,
