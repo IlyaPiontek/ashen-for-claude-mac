@@ -142,7 +142,7 @@ struct News: View {
                     Text("It comes from github.com/embwl0x/ashen-engine, must be signed by its maker and draws a test scene before it goes in. If anything fails, the engine you have stays.").font(.system(size: 11)).foregroundStyle(Color.dim).fixedSize(horizontal: false, vertical: true)
                     if let trouble { Text(trouble).font(.system(size: 12)).foregroundStyle(Color.alarm).fixedSize(horizontal: false, vertical: true) }
                     HStack { Button("Update") { Task { trouble = await engine.update(); if trouble == nil { open = false } } }.buttonStyle(Soft(strong: true)); Button("Later") { open = false }.buttonStyle(Soft()) }
-                }.padding(16).frame(width: 360)
+                }.padding(16).frame(width: 360).presentationBackground(Color.panel)
             }
         }
     }

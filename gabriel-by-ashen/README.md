@@ -63,7 +63,7 @@ With the camera in hand: drag goes round, with Option it turns where it stands, 
 tools/setup.sh          # brings in the path tracer from ../gabriel and the signed release of Ashen
 app/build.sh            # the app, for trying. Start it with GABRIEL_ENGINE=$PWD/engine
 ./package.sh            # the signed disk image. With `notarise` Apple checks it too
-./release.sh 1.2.1      # all of that, and a release on GitHub
+./release.sh 1.2.2      # all of that, and a release on GitHub
 ```
 
 The engine also works alone: `engine/gabriel help`.

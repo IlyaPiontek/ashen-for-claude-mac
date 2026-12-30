@@ -19,7 +19,7 @@ struct Quota: Identifiable, Equatable {
     func pretend(_ w: Who, _ left: Int) { all[w] = [Quota(name: "These 5 hours", left: 60, again: "Dec 30 at 5am"), Quota(name: "This week", left: left, again: "Dec 31 at 5am")] }
     #endif
     /// Those that count for the model that is chosen.
-    func counting(_ w: Who) -> [Quota] { let m = Brain.shared.chosen(w)?.name ?? ""; return (all[w] ?? []).filter { $0.model.isEmpty || $0.model.caseInsensitiveCompare(m) == .orderedSame } }
+    func counting(_ w: Who) -> [Quota] { let m = Brain.shared.family(w); return (all[w] ?? []).filter { $0.model.isEmpty || $0.model.caseInsensitiveCompare(m) == .orderedSame } }
     /// The one that ends first.
     func least(_ w: Who) -> Quota? { counting(w).min { $0.left < $1.left } }
 
@@ -79,7 +79,7 @@ struct Quota: Identifiable, Equatable {
         }
         return out.isEmpty ? nil : out
     }
-    private static func limited<T: Sendable>(_ seconds: Double, _ work: @escaping @Sendable () async throws -> T) async throws -> T {
+    static func limited<T: Sendable>(_ seconds: Double, _ work: @escaping @Sendable () async throws -> T) async throws -> T {
         try await withThrowingTaskGroup(of: T.self) { g in
             g.addTask { try await work() }
             g.addTask { try await Task.sleep(for: .seconds(seconds)); throw CancellationError() }

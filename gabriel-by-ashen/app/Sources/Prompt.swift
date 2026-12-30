@@ -57,7 +57,7 @@ struct PromptButton: View {
     var body: some View {
         if let prompt {
             Button { open = true } label: { Label("Prompt", systemImage: "text.quote") }.buttonStyle(Soft(small: small)).help("What you wrote for this scene")
-                .popover(isPresented: $open, arrowEdge: .bottom) { PromptView(prompt: prompt) { open = false; room.again(prompt) } }
+                .popover(isPresented: $open, arrowEdge: .bottom) { PromptView(prompt: prompt) { open = false; room.again(prompt) }.presentationBackground(Color.panel) }
         }
     }
 }
