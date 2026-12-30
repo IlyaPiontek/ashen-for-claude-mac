@@ -120,6 +120,21 @@ import SwiftUI
             if let c = i.cgImage { try? NSBitmapImageRep(cgImage: c).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: rest)) }
         case "exact": Brain.shared.look(); await until(60) { !Brain.shared.exact.models.isEmpty }; print("exact \(Brain.shared.exact.version) \(Brain.shared.exact.models.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value) \(Brain.plain($0.value))" }) title \(Brain.shared.title)"); for i in ["claude-opus-5-6", "claude-sonnet-5", "claude-opus-5-20261101", "claude-opus-5-6-20261101", "claude-fable-5-2[1m]", "claude-3-5-haiku-20241022", "claude-haiku-5-latest"] { print("  \(i) -> \(Brain.plain(i))") }
         case "renew": Brain.shared.renew(); await until(300) { !Brain.shared.renewing }; print("renewed \(Brain.shared.renewed ?? "-") now \(Brain.shared.exact.version)")
+        case "tour": Tour.shared.start(r)
+        case "until": await until(180) { "\(Tour.shared.step.map { "\($0)" } ?? "none")" == rest }; try? await Task.sleep(for: .milliseconds(700)); print("tour at \(Tour.shared.step.map { "\($0)" } ?? "none"): \(Tour.shared.told)")
+        case "help": Tour.shared.help(r)
+        case "goon": Tour.shared.next(r)
+        case "tint": if let m = Mood.all.first(where: { $0.name == rest }) { r.tint(m.name) { m.put(on: &$0) } }
+        case "words": r.write(); r.caption("text") { $0.words?.text = rest }
+        case "nudge": let p = rest.split(separator: " ").map(String.init); if let f = r.change.fields.first(where: { $0.thing == r.change.spot?.name && $0.path == p[0] }) { r.nudge(f, Double(p[1]) ?? p[1] as Any); await until(60) { r.settled }; print("nudged \(r.change.hand)") } else { print("no field \(p[0]) in \(r.change.fields.map(\.id))") }
+        case "nudge!": let p = rest.split(separator: " ").map(String.init); if let f = r.change.fields.first(where: { $0.thing == r.change.spot?.name && $0.path == p[0] }) { r.nudge(f, Double(p[1]) ?? p[1] as Any) } else { print("no field \(p[0])") }
+        case "back": r.back(); try? await Task.sleep(for: .milliseconds(Int(rest) ?? 1500)); print("back, spot \(r.change.spot?.title ?? "-"), take \(r.shown?.id ?? "-"), coming \(r.coming), sharp \(r.sharp.map { "\($0.scene.suffix(30)) \($0.of.count)" } ?? "-")")
+        case "let": r.letGo(); print("let go, sharp \(r.sharp.map { "\($0.frame)" } ?? "-")")
+        case "tune": r.tune(rest)
+        case "takes": print("takes \(r.film.pictures.flatMap { r.film.channels[$0].clips }.compactMap { $0.take.flatMap { Take.now($0) } }.map { "\($0.id) \($0.music) \($0.size)" })")
+        case "next": r.adding = rest != "off"; try? await Task.sleep(for: .seconds(1))
+        case "win": let p = rest.split(separator: " ").compactMap { Double($0) }; if let w = NSApp.windows.first(where: { $0.identifier?.rawValue == "main" }) { w.setContentSize(NSSize(width: p[0], height: p[1])); try? await Task.sleep(for: .milliseconds(500)); print("window \(w.frame.size) smallest \(w.contentMinSize)") }
+        case "ideas": if let k = r.shown { for n in 0..<4 { print("ideas \(Idea.some(for: k, turn: n).map(\.words))") }; print("things \(Idea.things(k))"); if rest == "special" { let d = Date(); print("special \((try? await Idea.special(for: k).map(\.words)) ?? []) \(Date().timeIntervalSince(d)) s") } }
         case "photo": r.photo = rest == "on"; print("photo \(r.photo), drafts \(r.drafts)")
         case "rate": r.edit { $0.change(fps: Int(rest) ?? 30) }; print("rate \(r.film.fps), \(r.film.length) frames, drafts \(r.drafts)")
         case "prompt": let p = r.film.channels.flatMap(\.clips).compactMap { Books.prompt($0.take.flatMap { Take.now($0) }?.source) }.first; print("prompt \(p.map { "\($0.title): \($0.text) | \($0.with ?? "-")" } ?? "none")"); if rest == "again", let p { r.again(p); try? await Task.sleep(for: .seconds(1)); print("again \(Inventor.shared.idea.prefix(60)) open \(r.inventing)") } else if rest == "show" { r.prompting = p; try? await Task.sleep(for: .seconds(1)) }
@@ -172,6 +187,14 @@ import SwiftUI
         let make = unsafeBitCast(f, to: Make.self)
         guard let w = to.contains("settings") ? NSApp.windows.first(where: { $0.isVisible && $0.identifier?.rawValue != "main" && $0.styleMask.contains(.titled) }) : NSApp.windows.first(where: { $0.identifier?.rawValue == "main" }) else { print("no window"); return }
         let one = w.attachedSheet ?? w
+        if CGDisplayIsAsleep(CGMainDisplayID()) != 0 {        // nothing is put on the glass now, so the window draws itself
+            for (n, v) in [("", w.contentView!.superview ?? w.contentView!)]+(one === w ? [] : [("-sheet", one.contentView!)]) {
+                guard let r = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { continue }
+                v.cacheDisplay(in: v.bounds, to: r)
+                try? r.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: to.replacingOccurrences(of: ".png", with: n+".png")))
+            }
+            return
+        }
         guard let i = make(.null, 8, UInt32(w.windowNumber), 1)?.takeRetainedValue() else { print("no picture"); return }
         try? NSBitmapImageRep(cgImage: i).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: to))
         for (k, p) in NSApp.windows.filter({ $0.isVisible && $0 !== w && $0 !== one && $0.className.contains("Popover") }).enumerated() { if let j = make(.null, 8, UInt32(p.windowNumber), 1)?.takeRetainedValue() { try? NSBitmapImageRep(cgImage: j).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: to.replacingOccurrences(of: ".png", with: "-popover\(k).png"))) } }

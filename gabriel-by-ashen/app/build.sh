@@ -2,7 +2,7 @@
 # Builds the app into build/. Without words a quick one for trying, which uses the engine in this folder. `release` is optimised.
 set -e
 HERE=${0:A:h}; ROOT=${HERE:h}; APP="$ROOT/build/Gabriel by Ashen.app"; [[ $1 == release ]] || APP="$ROOT/build/try/Gabriel try.app"
-VERSION=1.2.2
+VERSION=1.3
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 how=(-Onone -D DRIVE); [[ $1 == release ]] && how=(-O -whole-module-optimization)
 xcrun swiftc -swift-version 5 -parse-as-library $how -target arm64-apple-macosx26.0 -suppress-warnings \

@@ -38,7 +38,7 @@ final class Hand: NSObject, NSApplicationDelegate {
         let r = Room.shared, p = r.player, big = e.modifierFlags.contains(.shift)
         guard !r.film.isEmpty, !r.searching else { return false }
         if r.level == .beginner, ![49, 123, 124, 115, 119, 53].contains(e.keyCode) { return false }
-        if r.level == .beginner, e.keyCode == 53 { r.talk.open = false; if r.change.busy == nil { r.change.clear() }; return true }
+        if r.level == .beginner, e.keyCode == 53 { r.letGo(); return true }
         switch e.keyCode {
         case 49: p.toggle()                       // space
         case 123: p.step(big ? -10 : -1)
@@ -109,7 +109,7 @@ struct Orders: Commands {
             Button("Export…") { room.exporting = true }.keyboardShortcut("e").disabled(room.film.isEmpty)
         }
         CommandGroup(replacing: .undoRedo) {
-            Button("Undo") { room.undo() }.keyboardShortcut("z").disabled(!room.canUndo)
+            Button("Undo") { if room.level == .beginner { room.back() } else { room.undo() } }.keyboardShortcut("z").disabled(!room.canUndo)
             Button("Redo") { room.redo() }.keyboardShortcut("z", modifiers: [.command, .shift]).disabled(!room.canRedo)
         }
         CommandMenu("Clip") {
@@ -139,7 +139,7 @@ struct Orders: Commands {
             Divider()
         }
         CommandGroup(after: .appInfo) { Button("Check for Updates…") { Task { await Updater.shared.look(quiet: false); await engine.look(quiet: false); room.toldNews() } } }
-        CommandGroup(replacing: .help) { Button("Notices and Licences") { if let p = Bundle.main.path(forResource: "NOTICES", ofType: "txt") { NSWorkspace.shared.open(URL(fileURLWithPath: p)) } } }
+        CommandGroup(replacing: .help) { Button("Show Me How") { Tour.shared.start(room) }; Divider(); Button("Notices and Licences") { if let p = Bundle.main.path(forResource: "NOTICES", ofType: "txt") { NSWorkspace.shared.open(URL(fileURLWithPath: p)) } } }
     }
 }
 
@@ -197,7 +197,7 @@ struct Main: View {
                 }
             } }
             StatusBar(room: room, engine: engine, inventor: inventor, change: room.change, exporter: exporter)
-        }
+        }.overlayPreferenceValue(Spots.self) { spots in TourView(tour: Tour.shared, room: room, spots: spots) }
     }
     private var top: some View {
         HStack(spacing: 10) {
@@ -211,12 +211,13 @@ struct Main: View {
             else if let u = exporter.made { Button { NSWorkspace.shared.activateFileViewerSelecting([u]); exporter.made = nil } label: { Label("Show \(u.lastPathComponent)", systemImage: "checkmark.circle.fill") }.buttonStyle(Soft(small: true)) }
             News(engine: engine, updater: updater)
             if room.level == .expert { Sent(engine: engine) }
-            Button { room.counting = true } label: { Image(systemName: "chart.bar") }.buttonStyle(Icon(size: 24)).help("Statistics: time, triangles, lines of code and tokens of every scene").accessibilityLabel("Statistics")
+            if room.level == .expert { Button { room.counting = true } label: { Image(systemName: "chart.bar") }.buttonStyle(Icon(size: 24)).help("Statistics: time, triangles, lines of code and tokens of every scene").accessibilityLabel("Statistics") }
+            else { Button { Tour.shared.start(room) } label: { Image(systemName: "questionmark") }.buttonStyle(Icon(size: 24)).help("Show me how: a first film together, step by step").accessibilityLabel("Show me how") }
             Choice(items: Level.allCases.map { ($0, $0.name) }, now: $room.level).fixedSize().help(room.level.about)
             if room.level == .expert { Button { room.searching = true } label: { Image(systemName: "command") }.buttonStyle(Icon(size: 24)).help("Find anything the app can do (Command K)").accessibilityLabel("Find an action") }
             else { SettingsLink { Image(systemName: "gearshape") }.buttonStyle(Icon(size: 24)).help("Settings").accessibilityLabel("Settings") }
             Button { Shade.set(scheme == .dark ? .light : .dark) } label: { Image(systemName: scheme == .dark ? "sun.max" : "moon") }.buttonStyle(Icon(size: 24)).help(scheme == .dark ? "Light" : "Dark").accessibilityLabel(scheme == .dark ? "Light appearance" : "Dark appearance")
-            Button { if room.level == .beginner { room.export(.h264, finished: true) } else { room.exporting = true } } label: { Label(room.level == .beginner ? "Save film" : "Export", systemImage: "square.and.arrow.up") }.buttonStyle(Soft(strong: true, small: true)).disabled(room.film.isEmpty || exporter.running)
+            Button { if room.level == .beginner { room.export(.h264, finished: true) } else { room.exporting = true } } label: { Label(room.level == .beginner ? "Save film" : "Export", systemImage: "square.and.arrow.up") }.buttonStyle(Soft(strong: true, small: true)).disabled(room.film.isEmpty || exporter.running).spot("save")
         }.padding(.horizontal, 12).frame(height: 38).background(Color.panel).overlay(alignment: .bottom) { Rectangle().fill(Color.line).frame(height: 1) }.gesture(WindowDragGesture())
     }
     private var bottom: some View {

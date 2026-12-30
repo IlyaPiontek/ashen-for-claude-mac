@@ -1,5 +1,26 @@
 # What is new
 
+## 1.3
+
+Beginner mode is new. Everything is clicked, slid, added or said.
+
+- "Show me": a first film made together, from a sentence to a movie, in about two minutes. The tour points at the real buttons and goes on when they were used, or does a step for you. Its scene is ready-made and uses nothing of your plan. It is offered once, and is behind the question mark and in the Help menu after that
+- The panel beside the picture asks what you would like to change. It shows three ideas that fit your scene, with others a click away, and can think of some for just this film
+- Six looks and four sliders for the whole scene: light, warmth, colour and closer. They are there at once
+- Click something in the picture to get its colours and sliders: size, shine and glow. The picture changes at once, and the film follows by itself
+- Add words with size and place, music, or the next scene from the same panel
+- Undo works on what you see: also on a change that is still on its way into the film
+- What is drawn in the background after a change is ready about twice as fast, and looks like the finished film
+- A film that stands still is shown sharp, with its look and its words, also while something is being drawn
+
+Repaired
+
+- A change that was made while the one before it was still being drawn could go missing in the film. It arrives now, and both are there
+
+Pictures
+
+- Haze in films that are lit by many lamps no longer shows a fine pattern like woven cloth, and shining edges no longer show dots. Finishing such films takes about 15 to 20 % longer
+
 ## 1.2.2
 
 - The models of Claude show their version, for example Opus 5.6, in the button beside every prompt, in the list and with each scene that was written. Claude Code says which one it is, so it is never a guess

@@ -137,6 +137,12 @@ final class Compositor: NSObject, AVVideoCompositing, @unchecked Sendable {
             let edge = image.extent
             image = image.clampedToExtent().applyingGaussianBlur(sigma: look.blur*size.height/1080).cropped(to: edge)
         }
+        return coloured(image, look)
+    }
+    /// The colours of a look, without its place.
+    static func coloured(_ picture: CIImage, _ look: Look) -> CIImage {
+        var image = picture
+        if let l = look.light, l != 0 { image = image.applyingFilter("CIGammaAdjust", parameters: ["inputPower": pow(2, -l*1.1)]) }
         if look.brightness != 0 || look.contrast != 1 || look.saturation != 1 {
             image = image.applyingFilter("CIColorControls", parameters: [kCIInputBrightnessKey: look.brightness, kCIInputContrastKey: look.contrast, kCIInputSaturationKey: look.saturation])
         }

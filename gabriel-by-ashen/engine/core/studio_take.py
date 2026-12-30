@@ -19,7 +19,7 @@ from gabriel_layers import Layer, called, in_front, stepped
 import stage
 
 ACTORS = ("person", "measured", "crowd", "car", "sculpture", "figure", "model")
-VERSION = 6                                           # goes into the names of kept backgrounds. Count up when pictures would differ
+VERSION = 7                                           # goes into the names of kept backgrounds. Count up when pictures would differ
 
 
 def opened(path):

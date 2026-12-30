@@ -328,7 +328,13 @@ enum Plan {
     var isFolder: Bool { spot.map { $0.take.renderer != "studio" } ?? false }
     private var main: String { "film.cpp" }
 
-    func clear() { settle(kept ?? spot?.take.source); task?.cancel(); task = nil; spot = nil; fields = []; hand = [:]; before = nil; after = nil; copy = nil; kept = nil; session = nil; busy = nil; trouble = nil; said = nil; showBefore = false; Self.sweep() }
+    func clear() {
+        let was = spot, last = kept == nil ? nil : after
+        settle(kept ?? spot?.take.source); task?.cancel(); task = nil; spot = nil; fields = []; hand = [:]; before = nil; after = nil; copy = nil; kept = nil; session = nil; busy = nil; trouble = nil; said = nil; showBefore = false; Self.sweep()
+        if let was { left?(was, last) }
+    }
+    /// Told when a thing is let go of, with its last picture if the change was kept.
+    var left: ((Spot, CGImage?) -> Void)?
     /// Writes down what the changes to a scene took. What was tried and not kept counts too.
     private func settle(_ scene: String?) {
         let used = bill.take(), seconds = spent, n = orders, asked = asked
