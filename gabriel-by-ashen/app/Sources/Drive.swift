@@ -147,6 +147,12 @@ import SwiftUI
         case "save": try? FileManager.default.createDirectory(atPath: Home.films, withIntermediateDirectories: true); r.saveTo(URL(fileURLWithPath: rest))
         case "open": r.open(URL(fileURLWithPath: rest))
         case "film?", "state": print("film \(r.film.length) frames at \(r.film.fps), \(r.film.width)x\(r.film.height); "+r.film.channels.map { c in "\(c.name): "+c.clips.map { "\($0.start)-\($0.end) \($0.name) \(r.film.origin($0).map { "\($0.height)\($0.draft ? " draft" : "")" } ?? "")" }.joined(separator: ", ") }.joined(separator: " | ")+"; drafts \(r.drafts); sharp \(r.sharp?.frame ?? -1); jobs \(e.jobs.map { "\($0.title) \($0.state)" }); trouble \(r.trouble ?? "-")")
+        case "take": if let t = Take.read(rest+"/take.json") { r.edit { _ = $0.add(t, at: 0) }; try? await Task.sleep(for: .milliseconds(800)) } else { print("no take \(rest)") }
+        case "dim": let p = rest.split(separator: " ").map(String.init); r.edit { f in if let c = f.channels.firstIndex(where: { $0.name == p[0] }), !f.channels[c].clips.isEmpty { f.channels[c].clips[0].look.opacity = Double(p[1]) ?? 1 } }; try? await Task.sleep(for: .milliseconds(1200))
+        case "hide": r.edit { f in if let c = f.channels.firstIndex(where: { $0.name == rest }) { f.channels[c].hidden.toggle() } }; try? await Task.sleep(for: .milliseconds(1200))
+        case "origins": print("origins, drafts \(r.drafts), to draw \(r.film.unfinished(r.size).map { "\($0.frames) \($0.whole ? "whole" : "layers")" }): "+r.film.pictures.flatMap { r.film.channels[$0].clips }.compactMap { c in r.film.origin(c).map { "\(c.role?.name ?? "-") \($0.height) \($0.draft ? "draft" : "final")\($0.whole ? " whole" : "")\($0.empty ? " empty" : "")" } }.joined(separator: "; "))
+        case "frame":                                 // the film as the player puts it together, at the frame where it stands
+            if let g = r.player.generator(960), let i = try? await g.image(at: r.player.moment(r.player.frame)).image { try? NSBitmapImageRep(cgImage: i).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: rest)); print("frame \(r.player.frame)") } else { print("no frame") }
         case "shot": shot(rest)
         case "bye": NSApp.terminate(nil)
         case "click":                                 // in points from the top left of the window

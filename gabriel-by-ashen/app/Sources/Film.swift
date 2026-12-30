@@ -213,7 +213,7 @@ extension Film {
 /// are drawn again later, as well as it should be, and those are its finals.
 struct Take: Codable, Equatable, Identifiable {
     struct Part: Codable, Equatable { var role: String, name: String, file: String, alpha: Bool? }
-    struct Final: Codable, Equatable { var first: Int, frames: Int, fps: Double, width: Int, height: Int, size: String, quality: String, channels: [Part], drawn_in: Double? }
+    struct Final: Codable, Equatable { var first: Int, frames: Int, fps: Double, width: Int, height: Int, size: String, quality: String, channels: [Part], drawn_in: Double?, whole: Bool? }
     var id: String, scene: String, title: String, renderer: String, source: String, copy: String?
     var first: Int?, seconds: Double, fps: Double, frames: Int, width: Int, height: Int
     var size: String, quality: String, front: [String], by_hand: Bool?, separate: Bool, music: String, sound: Bool, made: String
@@ -255,8 +255,9 @@ struct Take: Codable, Equatable, Identifiable {
     }
 }
 
-/// The file a clip is taken from right now, and where in it the clip begins.
-struct Origin: Equatable { var file: String, from: Double, height: Int, draft: Bool, fps = 0.0, photo = false }
+/// The file a clip is taken from right now, and where in it the clip begins. `whole`: front and background are one picture there, which
+/// the clip below shows, so a clip that has nothing of its own to show is `empty`.
+struct Origin: Equatable { var file: String, from: Double, height: Int, draft: Bool, fps = 0.0, photo = false, whole = false, empty = false }
 
 extension Film {
     /// The parts of a take as clips, one below the other at the same frame, each in the channel it belongs to.
@@ -302,39 +303,61 @@ extension Film {
         let a = min(max(first, Int((from+0.01).rounded(.down))), first+max(0, take.frames-1))
         return a..<max(a+1, min(first+take.frames, Int((to-0.01).rounded(.up))))
     }
-    /// The best that there is of a clip: a final that has all its frames, or the draft.
-    func origin(_ clip: Clip) -> Origin? {
+    /// Whether front and background of a take lie in the film just as they were drawn: at the same place, both seen, with nothing between
+    /// them. Then one picture of both looks the same and takes half the time to draw.
+    func asDrawn(_ clip: Clip) -> Bool {
+        guard let path = clip.take, let link = clip.link, clip.role == .front || clip.role == .background, clip.look.opacity == 1, clip.look.blend == .normal else { return false }
+        let solo = pictures.contains { channels[$0].solo }
+        var at: [Role: Int] = [:]
+        for k in pictures {
+            for c in channels[k].clips where c.link == link && c.take == path && c.start < clip.end && clip.start < c.end {
+                guard let role = c.role, at[role] == nil, !channels[k].hidden, !solo || channels[k].solo, channels[k].level == 1, c.start == clip.start, c.length == clip.length, c.from == clip.from, c.speed == clip.speed,
+                      c.look == clip.look, c.fadeIn == clip.fadeIn, c.fadeOut == clip.fadeOut, c.turn == nil, !channels[k].clips.contains(where: { $0.start == c.end && $0.turn != nil }) else { return false }
+                at[role] = k
+            }
+        }
+        guard at.count == 2, let front = at[.front], let back = at[.background], front < back else { return false }
+        return !(front+1..<back).contains { k in channels[k].kind == .picture && !channels[k].hidden && channels[k].clips.contains { $0.start < clip.end && clip.start < $0.end } }
+    }
+    /// The best that there is of a clip: a final that has all its frames, or the draft. `layered` asks for front and background each on its own.
+    func origin(_ clip: Clip, layered: Bool = false) -> Origin? {
         guard let file = clip.file else { return nil }
         guard let path = clip.take, clip.role?.kind == .picture, let take = Take.now(path) else { return Origin(file: file, from: clip.from, height: 0, draft: false) }
         let need = needs(clip, take), name = (file as NSString).lastPathComponent, was = take.channels.first { $0.file == name }?.role
         // A final can have more frames a second than the draft, so both are compared in frames of the draft
         let last = min(need.upperBound, (take.first ?? 0)+take.frames)
-        let fits = (take.finals ?? []).filter { f in let k = take.fps/f.fps; return Double(f.first)*k <= Double(need.lowerBound)+0.02 && Double(f.first+f.frames)*k >= Double(last)-0.02 }
-        if let best = fits.enumerated().max(by: { ($0.element.height, $0.element.fps, $0.offset) < ($1.element.height, $1.element.fps, $1.offset) })?.element, let part = best.channels.first(where: { $0.role == was }) ?? best.channels.first(where: { was == "background" && $0.role == "background" }) {
-            return Origin(file: take.folder+"/"+part.file, from: clip.from-(Double(best.first)/best.fps-take.begin)*Double(fps), height: best.height, draft: false, fps: best.fps, photo: best.quality == "photo")
+        let layers = take.channels.contains { $0.role == "front" }, one = layers && !layered && asDrawn(clip)
+        let fits = (take.finals ?? []).filter { f in let k = take.fps/f.fps; return (one || !layers || f.whole != true) && Double(f.first)*k <= Double(need.lowerBound)+0.02 && Double(f.first+f.frames)*k >= Double(last)-0.02 }
+        if let best = fits.enumerated().max(by: { ($0.element.height, $0.element.fps, $0.offset) < ($1.element.height, $1.element.fps, $1.offset) })?.element, let part = best.channels.first(where: { $0.role == was }) ?? best.channels.first(where: { $0.role == "background" }) {
+            return Origin(file: take.folder+"/"+part.file, from: clip.from-(Double(best.first)/best.fps-take.begin)*Double(fps), height: best.height, draft: false, fps: best.fps, photo: best.quality == "photo",
+                          whole: layers && best.whole == true, empty: was == "front" && part.role != "front")
         }
         return Origin(file: file, from: clip.from, height: take.height, draft: take.isDraft, fps: take.fps, photo: take.quality == "photo")
     }
-    /// What has to be drawn so that nothing in the film is only a draft: for each take the frames that are used.
-    func unfinished(_ size: Size, photo: Bool = false, quick: Bool = false) -> [(take: Take, frames: Range<Int>)] {
-        var spans: [String: (Take, [Range<Int>])] = [:]
+    /// Clips that are seen as one picture with what lies below or above them. When these change, the player needs other files.
+    func wholes(_ layered: Bool) -> Set<UUID> { layered ? [] : Set(pictures.flatMap { channels[$0].clips }.filter { $0.take != nil && origin($0)?.whole == true }.map(\.id)) }
+
+    /// What has to be drawn so that nothing in the film is only a draft: for each take the frames that are used, and whether one picture
+    /// of front and background will do.
+    func unfinished(_ size: Size, photo: Bool = false, quick: Bool = false, layered: Bool = false) -> [(take: Take, frames: Range<Int>, whole: Bool)] {
+        var spans: [String: (Take, [(Range<Int>, Bool)])] = [:]
         for k in pictures where !channels[k].hidden {
             for clip in channels[k].clips {
-                guard let path = clip.take, let take = Take.now(path), let o = origin(clip) else { continue }
+                guard let path = clip.take, let take = Take.now(path), let o = origin(clip, layered: layered) else { continue }
                 let want = take.renderer == "trace" ? min(size.height, 1080) : size.height
                 if max(o.height, 0) >= want*9/10 && !o.draft && (quick || o.fps >= take.rate(for: fps)-0.5) && (!photo || o.photo || take.renderer != "studio") { continue }
-                spans[path, default: (take, [])].1.append(needs(clip, take).clamped(to: (take.first ?? 0)..<(take.first ?? 0)+take.frames))
+                spans[path, default: (take, [])].1.append((needs(clip, take).clamped(to: (take.first ?? 0)..<(take.first ?? 0)+take.frames), !layered && asDrawn(clip)))
             }
         }
-        var out: [(Take, Range<Int>)] = []
+        var out: [(take: Take, frames: Range<Int>, whole: Bool)] = []
         for (_, (take, all)) in spans {
-            var joined: [Range<Int>] = []
-            for r in all.sorted(by: { $0.lowerBound < $1.lowerBound }) {     // stretches that lie close together are drawn in one go
-                if let last = joined.last, r.lowerBound <= last.upperBound+12 { joined[joined.count-1] = last.lowerBound..<max(last.upperBound, r.upperBound) } else { joined.append(r) }
+            var joined: [(Range<Int>, Bool)] = []
+            for (r, whole) in all.sorted(by: { $0.0.lowerBound < $1.0.lowerBound }) {     // stretches that lie close together are drawn in one go
+                if let (last, w) = joined.last, r.lowerBound <= last.upperBound+(w == whole ? 12 : -1) { joined[joined.count-1] = (last.lowerBound..<max(last.upperBound, r.upperBound), w && whole) } else { joined.append((r, whole)) }
             }
-            out += joined.map { (take, $0) }
+            out += joined.map { (take: take, frames: $0.0, whole: $0.1) }
         }
-        return out.sorted { $0.0.id < $1.0.id }.map { (take: $0.0, frames: $0.1) }
+        return out.sorted { $0.take.id < $1.take.id }
     }
 }
 

@@ -196,7 +196,7 @@ struct Inspector: View {
                     if room.staging { SetPanel(room: room, set: room.onSet) }
                     else if room.pointing { ChangePanel(room: room, change: change) }
                     else if let c = room.picked { ClipPanel(room: room, clip: c) }
-                    else { FilmPanel(room: room) }
+                    else { FilmPanel(room: room, engine: engine) }
                 }.padding(12)
             }.scrollIndicators(.never)
             if room.staging { SetKeep(room: room, set: room.onSet) }
@@ -207,6 +207,7 @@ struct Inspector: View {
 
 struct FilmPanel: View {
     @ObservedObject var room: Room
+    @ObservedObject var engine: Engine
     static let shapes: [(String, Int, Int)] = [("Full HD, wide", 1920, 1080), ("4K, wide", 3840, 2160), ("HD, wide", 1280, 720), ("Upright, 9:16", 1080, 1920), ("Square", 1080, 1080), ("Cinema, 2.39:1", 1920, 804)]
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
@@ -231,7 +232,7 @@ struct FilmPanel: View {
                 Text(room.photo ? "Every ray of light is followed, with soft shadows and light that bounces. It looks the most like a photograph and takes many times longer." : "Quick, with shadows, reflections and depth of field.").font(.system(size: 11)).foregroundStyle(Color.dim).fixedSize(horizontal: false, vertical: true)
                 if room.drafts == 0 { Label("Everything is finished like this", systemImage: "checkmark.seal").font(.system(size: 12)).foregroundStyle(Color.egg) } else {
                     Text("\(room.drafts) \(room.drafts == 1 ? "stretch is" : "stretches are") not finished like this yet. Finishing draws only the frames that are in the film.").font(.system(size: 11)).foregroundStyle(Color.dim).fixedSize(horizontal: false, vertical: true)
-                    Button { room.finish() } label: { Label("Finish in \(room.size.name)\(room.film.fps > 30 ? ", \(room.film.fps) a second" : "")", systemImage: "wand.and.rays") }.buttonStyle(Soft(strong: true)).disabled(room.engine.jobs.contains { $0.state == .running })
+                    Button { room.finish() } label: { Label("Finish in \(room.size.name)\(room.film.fps > 30 ? ", \(room.film.fps) a second" : "")", systemImage: "wand.and.rays") }.buttonStyle(Soft(strong: true)).disabled(engine.jobs.contains { $0.state == .running || $0.state == .waiting })
                 }
             }
         }
@@ -258,7 +259,7 @@ struct ClipPanel: View {
         VStack(alignment: .leading, spacing: 6) {
             TextField("Name", text: Binding(get: { clip.name }, set: { v in set("name") { $0.name = v } })).textFieldStyle(.plain).font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.egg)
             HStack(spacing: 6) { Circle().fill((clip.role ?? channel?.role ?? .picture).color).frame(width: 7, height: 7); Text(verbatim: "\(channel?.name ?? ""), frame \(clip.start) to \(clip.end-1)").font(.system(size: 11).monospacedDigit()).foregroundStyle(Color.dim) }
-            if let o = room.film.origin(clip), clip.take != nil, !sound { Text(o.draft ? "Draft, \(o.height) lines, \(Int(o.fps.rounded())) frames a second. Finishing draws it in full." : "Final, \(o.height) lines, \(Int(o.fps.rounded())) frames a second\(o.photo ? ", photo" : "")").font(.system(size: 11)).foregroundStyle(o.draft ? Color.gold : .dim) }
+            if let o = room.film.origin(clip), clip.take != nil, !sound { Text(o.draft ? "Draft, \(o.height) lines, \(Int(o.fps.rounded())) frames a second. Finishing draws it in full." : "Final, \(o.height) lines, \(Int(o.fps.rounded())) frames a second\(o.photo ? ", photo" : "")\(o.whole ? ". Front and background are one picture until you change one of them." : "")").font(.system(size: 11)).foregroundStyle(o.draft ? Color.gold : .dim) }
             if !sound { PromptButton(room: room, prompt: Books.prompt(clip.take.flatMap { Take.now($0) }?.source)) }
         }
         if clip.words != nil { words }

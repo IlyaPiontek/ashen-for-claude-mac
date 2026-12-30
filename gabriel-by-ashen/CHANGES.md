@@ -1,5 +1,13 @@
 # What is new
 
+## 1.2.1
+
+- Finishing in Full HD is several times faster. In scenes with soft focus and lamps the light from all around was worked out many times over in every frame, and that is gone. The picture is the same
+- Front and background are finished as one picture as long as they lie over each other as they were drawn, which halves the work. Change one of them on its own, and finishing draws both apart
+- Shots in which time stands still within each frame, as with a very short shutter, keep their sharp frames and take a fraction of the time
+- Drafts are drawn a little faster
+- "Finish" cannot be clicked twice any more while it is at work
+
 ## 1.2
 
 - One engine. There is nothing to choose before you write. Finish a film with the light of "Film" or "Photo", which follows every ray. CineForge is no longer in the app
