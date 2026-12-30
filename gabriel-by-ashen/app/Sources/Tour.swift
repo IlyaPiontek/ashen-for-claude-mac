@@ -226,7 +226,7 @@ struct TourView: View {
                 if s == .done {
                     Button("Stay with this one") { tour.end() }.buttonStyle(Soft())
                     Spacer()
-                    Button("Make my own") { tour.end(); room.settle(nil); room.new() }.buttonStyle(Soft(strong: true)).keyboardShortcut(.defaultAction)
+                    Button("Make my own") { tour.end(); room.another() }.buttonStyle(Soft(strong: true)).keyboardShortcut(.defaultAction)
                 } else {
                     HStack(spacing: 4) { ForEach(1..<Tour.Step.allCases.count-1, id: \.self) { k in Circle().fill(k <= max(1, s.rawValue) ? Color.gold : Color.line).frame(width: 5, height: 5) } }.accessibilityElement().accessibilityLabel("Step \(s.rawValue+1) of \(Tour.Step.allCases.count-1)")
                     Spacer()

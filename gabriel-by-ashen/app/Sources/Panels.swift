@@ -522,11 +522,13 @@ struct ExportSheet: View {
     @Published private(set) var said: String?
     @Published var trouble: String?
     private var task: Task<Void, Never>?, made: SceneRow?
+    /// The film for which it writes.
+    @Published private(set) var desk: Room.Desk?
     func stop() { task?.cancel(); busy = nil }
     func go(_ room: Room) {
         guard busy == nil, !idea.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         title = name.trimmingCharacters(in: .whitespaces).isEmpty ? Question.title(idea) : name
-        steps = []; since = Date()
+        steps = []; since = Date(); desk = room.desk
         who = Brain.shared.who; how = Brain.shared.words(who); with = Brain.shared.title(who)
         busy = "Asking \(who.name)"; trouble = nil; said = nil; picture = nil
         task = Task {

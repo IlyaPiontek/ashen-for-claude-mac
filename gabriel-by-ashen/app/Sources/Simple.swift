@@ -39,6 +39,10 @@ extension Room {
         let i = Inventor.shared, idea = idea.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !idea.isEmpty, i.busy == nil else { return }
         if url == nil || film.isEmpty && shape != nil {
+            if level == .beginner, film.isEmpty {                 // the file of a wish that came to nothing goes, and the new one gets its own name
+                if let u = url, projects.now == nil { try? FileManager.default.removeItem(at: u) }
+                clean()
+            }
             var f = film
             if let shape { (f.width, f.height) = shape }
             if let url { begin(f, url) } else {
@@ -168,9 +172,10 @@ struct Simple: View {
             }
             if talk.open, !room.film.isEmpty { EasyPanel(room: room, player: player, change: room.change, engine: engine, talk: talk).frame(width: 340).transition(.move(edge: .trailing)) }
         }.background(Color.line).animation(.easeOut(duration: 0.18), value: talk.open)
-            .sheet(isPresented: $room.adding) { Wish(room: room, engine: engine, inventor: inventor, next: true) { room.adding = false }.frame(width: 640, height: 470) }
+            .sheet(isPresented: $room.adding) { Wish(room: room, engine: engine, inventor: inventor, next: true) { room.adding = false }.frame(width: 640).frame(minHeight: 300) }
     }
-    private var making: Bool { inventor.busy != nil || engine.jobs.contains { if case .failed = $0.state { false } else { true } } }
+    /// Another film that is still being made has its own page.
+    private var making: Bool { inventor.busy != nil && room.here(inventor.desk) || engine.jobs.contains { j in if case .failed = j.state { false } else { room.here(j.desk) } } }
     private var ways: some View {
         HStack(spacing: 12) {
             Button { player.toggle() } label: { Image(systemName: player.playing ? "pause.fill" : "play.fill") }.buttonStyle(Icon(active: true, size: 38)).spot("play").help("Play or stop (Space)").accessibilityLabel(player.playing ? "Stop" : "Play")
@@ -191,7 +196,7 @@ struct Wish: View {
     var next = false
     var done: () -> Void = {}
     @State private var words = ""
-    @State private var shape = 0
+    @AppStorage("held") private var held = Held.landscape
     @State private var number = Int.random(in: 0..<1000)
     @State private var missing = false
     @State private var asking: Detailing?
@@ -199,7 +204,6 @@ struct Wish: View {
     @AppStorage("toured") private var toured = false
     @ObservedObject private var tour = Tour.shared
     @FocusState private var typing: Bool
-    private static let shapes = [("Wide", 1920, 1080), ("Upright", 1080, 1920), ("Square", 1080, 1080)]
     private static let ideas = ["A paper boat drifts down a rain gutter at dusk", "A small robot waters a plant on the moon", "Honey runs slowly over a stack of pancakes", "A lighthouse in a storm, seen from the sea", "A toy train circles a Christmas tree", "Glass marbles roll down a wooden stair"]
     var body: some View {
         VStack(spacing: 18) {
@@ -213,7 +217,7 @@ struct Wish: View {
             VStack(alignment: .leading, spacing: 10) {
                 TextField("Describe it in your own words", text: $words, axis: .vertical).lineLimit(2...6).textFieldStyle(.plain).font(.system(size: 16)).foregroundStyle(Color.egg).focused($typing).lines(send: go)
                 HStack {
-                    if !next { Choice(items: Self.shapes.indices.map { ($0, Self.shapes[$0].0) }, now: $shape).fixedSize() }
+                    if !next { Holding(now: $held).fixedSize() }
                     BrainButton()
                     Spacer()
                     SendHint()
@@ -222,16 +226,18 @@ struct Wish: View {
                 }
             }.padding(14).background(Color.panel, in: RoundedRectangle(cornerRadius: 14)).overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(typing ? Color.gold.opacity(0.7) : .line, lineWidth: 1.5)).spot(next ? "" : "prompt").frame(maxWidth: 620)
             QuotaHint().frame(maxWidth: 620)
+            if inventor.busy != nil, !next { Text("Your other film is still being written. This one can begin right after it.").font(.system(size: 12)).foregroundStyle(Color.dim) }
             if let t = inventor.trouble { Text(t).font(.system(size: 12)).foregroundStyle(Color.alarm).multilineTextAlignment(.center).frame(maxWidth: 560).textSelection(.enabled) }
             if missing { Text("New scenes are written by Claude or ChatGPT with the plan you have. Install Claude Code or the ChatGPT app and sign in there once. The scenes below work without that.").font(.system(size: 12)).foregroundStyle(Color.alarm).multilineTextAlignment(.center).frame(maxWidth: 560) }
             Flow { ForEach(0..<3, id: \.self) { k in let s = Self.ideas[(number+k*5) % Self.ideas.count]; Button(s) { words = s; typing = true }.buttonStyle(Soft(small: true)) }; if !next, toured { Button { tour.start(room) } label: { Label("Show me how", systemImage: "hand.point.up.left") }.buttonStyle(Soft(small: true)).help("Make a first film together, step by step. It takes two minutes") } }.frame(maxWidth: 620)
             Spacer(minLength: 0)
-            VStack(alignment: .leading, spacing: 7) {
+            if missing { VStack(alignment: .leading, spacing: 7) {          // without anybody who writes scenes, the ready ones are all there is
                 Text(next ? "Or take one that is there" : "Or begin with one that is there").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.dim)
                 ScrollView(.horizontal) { HStack(alignment: .top, spacing: 10) { ForEach(ready) { s in Button { room.quick(s); done() } label: { Card(title: s.title, note: s.seconds.map { String(format: "%g s", ($0*10).rounded()/10) } ?? "", picture: s.thumb).frame(width: 132) }.buttonStyle(.plain) } } }.scrollIndicators(.never).frame(height: 108)
-            }.frame(maxWidth: 760)
+            }.frame(maxWidth: 760) }
         }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity).background(next ? Color.panel : .hall)
             .sheet(item: $asking) { a in DetailSheet(idea: a.idea) { asking = nil; make($0) } cancel: { asking = nil } }
+            .onChange(of: room.asked) { if !next { words = ""; number += 1; typing = true } }
             .onChange(of: tour.typed) { _, s in if !next, tour.step == .idea { words = s } }
             .onAppear { typing = true; if words.isEmpty, inventor.trouble != nil { words = inventor.idea }; missing = Who.claude.tool == nil && Who.gpt.tool == nil }
     }
@@ -260,7 +266,7 @@ struct Wish: View {
         if Brain.shared.who.tool == nil { Brain.shared.who = Who.larger }
         if Question.helps(words) { asking = Detailing(idea: words) } else { make("") }
     }
-    private func make(_ details: String) { let s = Self.shapes[shape]; room.wish(words, next ? nil : (s.1, s.2), details: details); done() }
+    private func make(_ details: String) { room.wish(words, next ? nil : held.size, details: details); done() }
 }
 
 /// While the first scene is made.

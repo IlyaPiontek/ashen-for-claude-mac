@@ -37,6 +37,8 @@ enum Size: String, CaseIterable, Identifiable { case draft, hd, full, k4 = "4k";
     @Published var step = 0
     @Published var steps = 0
     var result = "", then: ((String?) -> Void)?
+    /// The film for which it is drawn.
+    var desk: Room.Desk?
     init(_ id: Int, _ title: String, _ words: [String], _ work: String) { self.id = id; self.title = title; self.words = words; self.work = work }
     var share: Double { total > 0 ? Double(done)/Double(total) : 0 }
 }

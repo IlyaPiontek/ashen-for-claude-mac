@@ -131,6 +131,16 @@ import SwiftUI
         case "back": r.back(); try? await Task.sleep(for: .milliseconds(Int(rest) ?? 1500)); print("back, spot \(r.change.spot?.title ?? "-"), take \(r.shown?.id ?? "-"), coming \(r.coming), sharp \(r.sharp.map { "\($0.scene.suffix(30)) \($0.of.count)" } ?? "-")")
         case "let": r.letGo(); print("let go, sharp \(r.sharp.map { "\($0.frame)" } ?? "-")")
         case "tune": r.tune(rest)
+        case "wishtall": r.wish(rest, Held.portrait.size); try? await Task.sleep(for: .seconds(1))
+        case "settle": await until(600) { Inventor.shared.busy == nil && e.jobs.isEmpty }; print("settled, trouble \(Inventor.shared.trouble ?? "-")"); r.projects.read()
+        case "another": r.another(); try? await Task.sleep(for: .milliseconds(700)); print("another: film \(r.film.name) \(r.film.isEmpty) url \(r.url?.lastPathComponent ?? "-") project \(r.projects.now?.name ?? "-") asked \(r.asked)")
+        case "held": UserDefaults.standard.set(rest, forKey: "held"); try? await Task.sleep(for: .milliseconds(300))
+        case "shape": print("film \(r.film.width)x\(r.film.height), called \(r.called), size \(r.size.name), url \(r.url?.path ?? "-")")
+        case "films":                                 // the films as an image, also when the screen is off
+            r.projects.read(); let v = Films(room: r, projects: r.projects, engine: e).background(Color.panel).environment(\.colorScheme, Shade.now == .light ? .light : .dark)
+            let w = NSWindow(contentRect: .init(x: 0, y: 0, width: 560, height: 420), styleMask: [.titled], backing: .buffered, defer: false); let h = NSHostingView(rootView: v); w.contentView = h; w.appearance = NSApp.appearance; w.setContentSize(h.fittingSize); w.orderBack(nil)
+            try? await Task.sleep(for: .seconds(2)); w.setContentSize(h.fittingSize); try? await Task.sleep(for: .milliseconds(500))
+            if let b = h.bitmapImageRepForCachingDisplay(in: h.bounds) { h.cacheDisplay(in: h.bounds, to: b); try? b.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: rest)) }; w.orderOut(nil)
         case "takes": print("takes \(r.film.pictures.flatMap { r.film.channels[$0].clips }.compactMap { $0.take.flatMap { Take.now($0) } }.map { "\($0.id) \($0.music) \($0.size)" })")
         case "next": r.adding = rest != "off"; try? await Task.sleep(for: .seconds(1))
         case "win": let p = rest.split(separator: " ").compactMap { Double($0) }; if let w = NSApp.windows.first(where: { $0.identifier?.rawValue == "main" }) { w.setContentSize(NSSize(width: p[0], height: p[1])); try? await Task.sleep(for: .milliseconds(500)); print("window \(w.frame.size) smallest \(w.contentMinSize)") }

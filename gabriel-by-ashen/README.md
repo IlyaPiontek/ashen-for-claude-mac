@@ -8,7 +8,7 @@ Disk images are published under **[Releases](https://github.com/IlyaPiontek/ashe
 
 ## Two ways to work
 
-**Beginner.** Write what you want to see. When the idea is short, a window asks about style, light, time of day, camera, speed and the things in the picture, with answers to choose from. None of them is a must. Then the panel beside the picture asks what you would like to change: click an idea, a look, or anything in the picture, slide its size, colour or light, add words or music, or say it in your own words. Every change can be taken back. Whoever is new can make a first film together with the app, in about two minutes.
+**Beginner.** Write what you want to see, and choose landscape or portrait. Every film is Full HD, and there are only films, no projects. When the idea is short, a window asks about style, light, time of day, camera, speed and the things in the picture, with answers to choose from. None of them is a must. Then the panel beside the picture asks what you would like to change: click an idea, a look, or anything in the picture, slide its size, colour or light, add words or music, or say it in your own words. Every change can be taken back. Whoever is new can make a first film together with the app, in about two minutes.
 
 ![Beginner mode](docs/beginner.jpg)
 
@@ -63,7 +63,7 @@ With the camera in hand: drag goes round, with Option it turns where it stands, 
 tools/setup.sh          # brings in the path tracer from ../gabriel and the signed release of Ashen
 app/build.sh            # the app, for trying. Start it with GABRIEL_ENGINE=$PWD/engine
 ./package.sh            # the signed disk image. With `notarise` Apple checks it too
-./release.sh 1.3        # all of that, and a release on GitHub
+./release.sh 1.3.1      # all of that, and a release on GitHub
 ```
 
 The engine also works alone: `engine/gabriel help`.
