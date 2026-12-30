@@ -59,7 +59,7 @@ extension Room {
     func another() {
         guard mayGo() else { return }
         Task {
-            if nudging != nil, change.changed { nudging?.cancel(); await renewed(); nudging = nil }       // what was changed a moment ago still goes into it
+            if nudging != nil, change.changed || change.undone { nudging?.cancel(); await renewed(); nudging = nil }       // what was changed a moment ago still goes into it
             if Inventor.shared.busy == nil { Inventor.shared.trouble = nil }
             clean()
             asked += 1

@@ -61,7 +61,11 @@ struct Dressing: Equatable {
     struct Lamp: Equatable, Identifiable { var id: String, position: Place, color = "#ffffff", power = 1.0, radius = 0.05, aim: Place?, spread = 60.0, show = false }
     struct Smoke: Equatable, Identifiable { var id: String, kind = "smoke", position: Place, radius = 0.3, height = 3.0, density = 1.0 }
     struct Weather: Equatable { var kind = "own", amount = 1.0, speed = 1.0 }
-    var camera: [Key] = [], lamps: [Lamp] = [], smoke: [Smoke] = [], weather = Weather(), wind: SIMD2<Double>?, fog: Double?, air: Double?, hour: Double?
+    /// A sun and its sky, instead of the light that the scene has. Under the horizon it is night. When it is dark, only lamps shine.
+    struct Sky: Equatable { var around = 0.0, high = 0.0, clouds = 0.0, haze = 0.26, dark = false }
+    var camera: [Key] = [], lamps: [Lamp] = [], smoke: [Smoke] = [], weather = Weather(), wind: SIMD2<Double>?, fog: Double?, air: Double?, hour: Double?, sky: Sky?
+    /// How the camera moves, in a word.
+    var move: String?
     init() {}
     init(_ r: Row?, up: Place) {
         guard let r else { return }
@@ -74,7 +78,10 @@ struct Dressing: Equatable {
         let w = r["weather"] as? Row
         weather = Weather(kind: w?["kind"] as? String ?? "own", amount: n(w?["amount"]) ?? 1, speed: n(w?["speed"]) ?? 1)
         if let a = r["wind"] as? [Any], a.count == 2, let x = n(a[0]), let y = n(a[1]) { wind = SIMD2(x, y) }
-        fog = n(r["fog"]); air = n(r["air"]); hour = n(r["hour"])
+        fog = n(r["fog"]); air = n(r["air"]); hour = n(r["hour"]); move = r["move"] as? String
+        if let k = r["sky"] as? Row {
+            if k["dark"] as? Bool == true { sky = Sky(dark: true) } else if let a = k["sun"] as? [Any], a.count == 2, let x = n(a[0]), let y = n(a[1]) { sky = Sky(around: x, high: y, clouds: n(k["clouds"]) ?? 0, haze: n(k["haze"]) ?? 0.26) }
+        }
     }
     var row: Row {
         var r: Row = ["camera": camera.map { [$0.t, $0.shot.eye.list, $0.shot.target.list, $0.shot.fov, $0.shot.roll] as [Any] },
@@ -83,6 +90,8 @@ struct Dressing: Equatable {
                       "weather": ["kind": weather.kind, "amount": weather.amount, "speed": weather.speed] as Row]
         if let w = wind { r["wind"] = [w.x, w.y] }
         for (k, v) in [("fog", fog), ("air", air), ("hour", hour)] { if let v { r[k] = v } }
+        if let s = sky { r["sky"] = s.dark ? ["dark": true] : ["sun": [s.around, s.high], "clouds": s.clouds, "haze": s.haze] as Row }
+        if let move { r["move"] = move }
         return r
     }
     /// Where the camera is at a second. It goes round what it looks at in an arc, sets off gently and arrives gently.
@@ -309,10 +318,10 @@ struct Dressing: Equatable {
         }
         view = s
     }
-    func key() { let s = view, t = at; change { d in d.camera.removeAll { abs($0.t-t) < 0.02 }; d.camera.append(.init(t: t, shot: s)); d.camera.sort { $0.t < $1.t } } }
-    func whole() { let s = view; change { $0.camera = [.init(t: 0, shot: s)] } }
+    func key() { let s = view, t = at; change { d in d.camera.removeAll { abs($0.t-t) < 0.02 }; d.camera.append(.init(t: t, shot: s)); d.camera.sort { $0.t < $1.t }; d.move = nil } }
+    func whole() { let s = view; change { $0.camera = [.init(t: 0, shot: s)]; $0.move = nil } }
     func forget(_ t: Double) { change { $0.camera.removeAll { $0.t == t } } }
-    func ownCamera() { change { $0.camera = [] }; view = own }
+    func ownCamera() { change { $0.camera = []; $0.move = nil }; view = own }
 
     // MARK: lamps
 
@@ -623,8 +632,8 @@ private struct WeatherPart: View {
             panel("Fog and time of day")
             Dial(name: "Fog", value: Binding(get: { set.hidden }, set: { set.hidden = $0 }), range: 0...0.97, usual: 0)
             if !set.isFolder {
-                Dial(name: "Hour", value: Binding(get: { set.put.hour ?? 12 }, set: { v in set.change("hour") { $0.hour = (v*20).rounded()/20 } }), range: 0...24, usual: 12, words: { v in set.put.hour == nil ? "scene's" : String(format: "%d:%02d", Int(v), Int((v-floor(v))*60)) })
-                if set.put.hour != nil { Button("The scene's own light") { set.change { $0.hour = nil } }.buttonStyle(Soft(small: true)).help("No sun by the hour") }
+                Dial(name: "Hour", value: Binding(get: { set.put.hour ?? 12 }, set: { v in set.change("hour") { $0.hour = (v*20).rounded()/20; $0.sky = nil } }), range: 0...24, usual: 12, words: { v in set.put.hour == nil ? "scene's" : String(format: "%d:%02d", Int(v), Int((v-floor(v))*60)) })
+                if set.put.hour != nil || set.put.sky != nil { Button("The scene's own light") { set.change { $0.hour = nil; $0.sky = nil } }.buttonStyle(Soft(small: true)).help("No sun by the hour") }
             }
         }
     }

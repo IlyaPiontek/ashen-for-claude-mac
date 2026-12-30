@@ -5,17 +5,17 @@ import SwiftUI
 /// scene of it is ready, so it takes seconds and nothing of anybody's plan.
 @MainActor final class Tour: ObservableObject {
     static let shared = Tour()
-    enum Step: Int, CaseIterable { case idea, making, play, click, colour, slide, mood, words, say, save, done
+    enum Step: Int, CaseIterable { case idea, making, play, click, colour, slide, air, words, say, save, done
         /// The name of what is pointed at.
-        var spot: String? { switch self { case .idea: "prompt"; case .making, .done: nil; case .play: "play"; case .click: "boat"; case .colour: "colours"; case .slide: "size"; case .mood: "moods"; case .words: "words"; case .say: "say"; case .save: "save" } }
+        var spot: String? { switch self { case .idea: "prompt"; case .making, .done: nil; case .play: "play"; case .click: "boat"; case .colour: "colours"; case .slide: "size"; case .air: "air"; case .words: "words"; case .say: "say"; case .save: "save" } }
         /// What has the ring, if it is only a part of that.
         var ring: String? { self == .idea ? "make" : nil }
         /// Where it is in the panel, which may have to be scrolled there.
-        var section: String? { switch self { case .colour, .slide: "thing"; case .mood: "moods"; case .words: "add"; default: nil } }
+        var section: String? { switch self { case .colour, .slide: "thing"; case .air: "air"; case .words: "add"; default: nil } }
         var title: String {
             switch self {
             case .idea: "A film begins with a sentence"; case .making: "Now it is being drawn"; case .play: "Here it is. Press play"; case .click: "Click the boat"; case .colour: "Give it another colour"; case .slide: "Slide it bigger"
-            case .mood: "Now the whole picture"; case .words: "Add some words"; case .say: "Or just say it"; case .save: "Keep it"; case .done: "That was your first film"
+            case .air: "Now the whole picture"; case .words: "Add some words"; case .say: "Or just say it"; case .save: "Keep it"; case .done: "That was your first film"
             }
         }
         var text: String {
@@ -26,15 +26,15 @@ import SwiftUI
             case .click: "Everything in the picture can be clicked: the boat, the water, the hills, the sky."
             case .colour: "The picture changes at once. The film follows a few seconds later, by itself."
             case .slide: "Pull Size to the right. Nothing can break, and Undo takes everything back."
-            case .mood: "Click a look you like. \"As it is\" takes you back."
+            case .air: "Click Night. Or let it snow. It is there in a moment, and a second click takes it away."
             case .words: "Click Words. They appear on the picture."
-            case .say: "Whatever has no button, you write here: \"Let it rain\", \"Add a second boat\". Claude or ChatGPT then does it, with the plan you have."
+            case .say: "Write what you want: \"Let it rain\" is there in seconds. For \"Add a second boat\", Claude or ChatGPT needs a few minutes and uses the plan you have."
             case .save: "Save film draws everything once more in full quality and makes a movie of it. Do that whenever you like it."
             case .done: "Sentence, click, slide, add, save. There is nothing more to know. What do you want to see next?"
             }
         }
         /// What the button says that does it for somebody.
-        var help: String? { switch self { case .idea, .play, .click, .colour, .slide, .mood, .words: "Do it for me"; default: nil } }
+        var help: String? { switch self { case .idea, .play, .click, .colour, .slide, .air, .words: "Do it for me"; default: nil } }
     }
     @Published private(set) var step: Step?
     /// The sentence, as far as it is typed.
@@ -93,7 +93,7 @@ import SwiftUI
         case .slide:
             guard let f = field(room, "scale") else { return }
             Task { for k in 1...12 { room.nudge(f, (1+0.35*Double(k)/12)*((f.value as? NSNumber)?.doubleValue ?? 1)); try? await Task.sleep(for: .milliseconds(60)) } }
-        case .mood: if let m = Mood.all.first(where: { $0.name == "Vivid" }) { room.tint(m.name) { m.put(on: &$0) } }
+        case .air: room.quickly([.hour(.night)])
         case .words: room.write(); room.caption("text") { $0.words?.text = "My first film" }
         default: break
         }
@@ -126,8 +126,8 @@ import SwiftUI
             if let s = room.change.spot, !s.name.isEmpty { if s.name == Self.thing { if !room.change.fields.isEmpty { go(.colour) } } else { aside = "That is \"\(s.title)\", and it can be changed too. For now try the boat." } }
         case .colour: if changed(room, "color") { if !used { used = true; since = Date() } else if long > 1.1 { go(.slide) } } else { back(room) }
         case .slide:
-            if changed(room, "scale"), NSEvent.pressedMouseButtons == 0 { if !used { used = true; since = Date() } else if long > 1.4, room.settled { room.change.clear(); go(.mood) } } else if changed(room, "scale") { used = false } else { back(room) }
-        case .mood: if room.look.saturation != 1 || room.look.warmth != 0 || room.look.light != nil { if !used { used = true; since = Date() } else if long > 1.3 { go(.words) } }
+            if changed(room, "scale"), NSEvent.pressedMouseButtons == 0 { if !used { used = true; since = Date() } else if long > 1.4, room.settled { room.change.clear(); go(.air) } } else if changed(room, "scale") { used = false } else { back(room) }
+        case .air: if room.change.busy == nil, room.dressing != Dressing() { if !used { used = true; since = Date() } else if long > 1.8, room.settled { go(.words) } }
         case .words: if room.caption != nil, !used { used = true; aside = "Write what you like. Below it you choose how large it is and where." }
         default: break
         }

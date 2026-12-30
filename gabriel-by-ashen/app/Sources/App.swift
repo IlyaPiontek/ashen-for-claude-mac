@@ -217,7 +217,7 @@ struct Main: View {
             else if let u = exporter.made { Button { NSWorkspace.shared.activateFileViewerSelecting([u]); exporter.made = nil } label: { Label("Show \(u.lastPathComponent)", systemImage: "checkmark.circle.fill") }.buttonStyle(Soft(small: true)) }
             News(engine: engine, updater: updater)
             if room.level == .expert { Sent(engine: engine) }
-            if room.level == .expert { Button { room.counting = true } label: { Image(systemName: "chart.bar") }.buttonStyle(Icon(size: 24)).help("Statistics: time, triangles, lines of code and tokens of every scene").accessibilityLabel("Statistics") }
+            if room.level == .expert { Button { room.counting = true } label: { Image(systemName: "chart.bar") }.buttonStyle(Icon(size: 24)).help("Statistics: time, triangles, lines of code and tokens of the finished film").accessibilityLabel("Statistics") }
             else { Button { Tour.shared.start(room) } label: { Image(systemName: "questionmark") }.buttonStyle(Icon(size: 24)).help("Show me how: a first film together, step by step").accessibilityLabel("Show me how") }
             Choice(items: Level.allCases.map { ($0, $0.name) }, now: $room.level).fixedSize().help(room.level.about)
             if room.level == .expert { Button { room.searching = true } label: { Image(systemName: "command") }.buttonStyle(Icon(size: 24)).help("Find anything the app can do (Command K)").accessibilityLabel("Find an action") }

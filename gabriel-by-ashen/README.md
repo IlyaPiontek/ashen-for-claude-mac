@@ -8,7 +8,7 @@ Disk images are published under **[Releases](https://github.com/IlyaPiontek/ashe
 
 ## Two ways to work
 
-**Beginner.** Write what you want to see, and choose landscape or portrait. Every film is Full HD, and there are only films, no projects. When the idea is short, a window asks about style, light, time of day, camera, speed and the things in the picture, with answers to choose from. None of them is a must. Then the panel beside the picture asks what you would like to change: click an idea, a look, or anything in the picture, slide its size, colour or light, add words or music, or say it in your own words. Every change can be taken back. Whoever is new can make a first film together with the app, in about two minutes.
+**Beginner.** Write what you want to see, and choose landscape or portrait. Every film is Full HD, and there are only films, no projects. When the idea is short, a window asks about style, light, time of day, camera, speed and the things in the picture, with answers to choose from. None of them is a must. Then the panel beside the picture asks what you would like to change: click an idea, a time of day, the weather, a camera movement, a look, or anything in the picture, slide its size, colour or light, choose clothes for people, add words or music, or say it in your own words. Small changes like these are made by the app itself within seconds. Larger ones go to Claude or ChatGPT. Every change can be taken back. Whoever is new can make a first film together with the app, in about two minutes.
 
 ![Beginner mode](docs/beginner.jpg)
 
@@ -26,7 +26,7 @@ Disk images are published under **[Releases](https://github.com/IlyaPiontek/ashe
 - **Camera, light and weather by hand.** Go round the scene with the mouse, turn and lean the camera, change its lens, and set keys at different seconds for a movement. Put lights where a set has them (key, fill, rim, side, above, low) or where you click, and drag them in the picture. Let it rain or snow, turn the wind, add fog, smoke or steam.
 - **Point and change.** Click something in the picture and turn its dials, or say what should be different. A model on your Mac (Ollama) does lights, colours and sizes. Claude or ChatGPT do the larger things with the plan you are signed in with. There is no API key.
 - **New scenes from words.** Describe one, and Claude or ChatGPT writes it. A button beside every prompt chooses the agent, its model and its effort. It shows how much of each plan is left for these hours and for the week, and offers the other agent when one comes to its end. "At work" shows what is being written and drawn while you go on. The prompt stays with its scene, to read, copy and use again.
-- **Statistics.** For every project and scene: time from prompt to result, time to render, triangles, lines of code, and tokens split into this Mac, Claude and ChatGPT. Save the page as an image or as a table.
+- **Statistics.** For every finished film: how long it took from the prompt to the final film, the time of the final render, triangles, lines of code, and tokens split into this Mac, Claude and ChatGPT. Save the page as an image or as a table.
 - **What your Mac is doing.** The bar at the bottom shows processor, graphics chip, memory, free space and the tokens used today. Say how much of the graphics chip drawing may take. It works at once.
 - **Updates.** The app looks for a new version of itself and for a new release of [ashen-engine](https://github.com/embwl0x/ashen-engine). Both must be signed by their makers. An Ashen also has to draw a test scene before it goes in.
 - **Your own repository.** New scenes and cuts can go to GitHub by themselves. Movies never do.
@@ -36,7 +36,7 @@ Disk images are published under **[Releases](https://github.com/IlyaPiontek/ashe
 
 ![A camera, a lamp, smoke and snow put on the set of a film by hand](docs/set.jpg)
 
-![The statistics of a project](docs/statistics.png)
+![The statistics of a film](docs/statistics.png)
 
 ## Keys
 
@@ -63,7 +63,7 @@ With the camera in hand: drag goes round, with Option it turns where it stands, 
 tools/setup.sh          # brings in the path tracer from ../gabriel and the signed release of Ashen
 app/build.sh            # the app, for trying. Start it with GABRIEL_ENGINE=$PWD/engine
 ./package.sh            # the signed disk image. With `notarise` Apple checks it too
-./release.sh 1.3.1      # all of that, and a release on GitHub
+./release.sh 1.4        # all of that, and a release on GitHub
 ```
 
 The engine also works alone: `engine/gabriel help`.

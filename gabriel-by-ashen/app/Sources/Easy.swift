@@ -69,6 +69,8 @@ struct Idea: Identifiable, Equatable {
         if like("ground|floor|wall|road|street|grass|sand|snow|hill|mountain|table|ceiling|platform|beach|field") { return [.init(words: "Make the \(t) wet and shiny", symbol: "drop"), .init(words: "Let the \(t) look old and worn", symbol: "clock.arrow.circlepath"), .init(words: "Put small things on the \(t)", symbol: "square.stack.3d.up")] }
         return [.init(words: "Another one beside the \(t)", symbol: "plus.square.on.square"), .init(words: "Let the \(t) move more", symbol: "figure.walk.motion"), .init(words: "Take the \(t) away", symbol: "eraser")]
     }
+    /// For somebody who was clicked.
+    static let people = [Idea(words: "Let them wave at the camera", symbol: "hand.wave"), Idea(words: "Give them a dog", symbol: "dog"), Idea(words: "Let them look around in wonder", symbol: "eyes")]
     /// Ideas about just this film. The smallest Claude thinks of them, or the model on this Mac.
     @MainActor static func special(for t: Take) async throws -> [Idea] {
         let rules = """
@@ -103,26 +105,32 @@ extension Room {
         player.pause()
         if let s = change.spot, s.frame != player.frame { player.seek(s.frame) }
         change.set(f, v)
+        settleSoon()
+    }
+    func settleSoon() {
         nudging?.cancel()
         nudging = Task {
             try? await Task.sleep(for: .seconds(1.2))
             guard !Task.isCancelled else { return }
-            if change.busy == nil, change.changed { await renewed() }
+            if change.busy == nil, change.changed || change.undone { await renewed() }
             if !Task.isCancelled { nudging = nil }
         }
     }
+    /// What is on the set of the scene that one sees, as it is now or will be in a moment.
+    var dressing: Dressing { change.dressing ?? under(player.frame).map { Dressing.read(latest($0.take).drawnFrom) } ?? Dressing() }
     /// The words that lie over the picture now.
     var caption: Clip? { film.channels.filter { $0.role == .titles }.flatMap(\.clips).first { $0.words != nil && $0.start <= player.frame && player.frame < $0.end } }
     func write() {
         letGo(); player.pause()
-        let at = min(player.frame, max(0, film.length-2*film.fps))
+        // They begin a little before what one sees, so the picture can stay where it is
+        let now = player.frame, at = max(0, min(now, max(0, film.length-2*film.fps))-film.fps/2)
         edit { f in
             var c = Clip(name: "Your words", file: nil, words: Words(text: "Your words"), start: at, length: min(max(f.fps, f.length-at), 4*f.fps))
             c.fadeIn = f.fps/3; c.fadeOut = f.fps/3; c.look.y = 0.32
             f.put(c, in: f.channel(for: .titles))
             talk.wrote = c.id
         }
-        player.seek(min(film.length-1, at+film.fps/2))
+        if now < at+film.fps/3 { player.seek(min(film.length-1, at+film.fps/2)) }
     }
     func caption(_ key: String, _ what: (inout Clip) -> Void) { guard let id = caption?.id else { return }; edit("caption "+key) { f in if var c = f[id] { what(&c); c.name = c.words?.text ?? c.name; f[id] = c } } }
     /// Other music for the scene that one sees. The pictures are drawn along, because a take is one thing.
@@ -164,10 +172,10 @@ struct EasyPanel: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 17) {
                         if let t = thing { ThingPart(room: room, change: change, spot: t).id("thing") } else { whole }
-                        if !talk.lines.isEmpty || change.busy != nil { said }
+                        if !talk.lines.isEmpty || change.busy != nil && !change.quick { said }
                         Color.clear.frame(height: 1).id("end")
                     }.padding(14)
-                }.scrollIndicators(.automatic).onChange(of: talk.lines.count) { withAnimation { s.scrollTo("end") } }.onChange(of: change.busy == nil) { since = Date(); withAnimation { s.scrollTo("end") } }
+                }.scrollIndicators(.automatic).onChange(of: talk.lines.count) { withAnimation { s.scrollTo("end") } }.onChange(of: change.busy == nil) { since = Date(); if !change.quick { withAnimation { s.scrollTo("end") } } }
                     .onChange(of: talk.wrote) { _, n in if n != nil { Task { try? await Task.sleep(for: .milliseconds(60)); withAnimation { s.scrollTo("end") } } } }
                     .onChange(of: tour.step) { _, n in if let n, let to = n.section { withAnimation { s.scrollTo(to, anchor: .center) } } }
             }
@@ -194,14 +202,24 @@ struct EasyPanel: View {
     @ViewBuilder private var whole: some View {
         if let t = take {
             Part("Try something") {
-                ForEach(special.isEmpty ? Idea.some(for: t, turn: turn) : special) { idea($0) }
+                let ideas = special.isEmpty ? Idea.some(for: t, turn: turn) : special, names = Idea.things(t), quick = ideas.filter { t.renderer == "studio" && Instant.knows($0.words, names: names) }.count
+                ForEach(ideas) { i in idea(i, t.renderer == "studio" && Instant.knows(i.words, names: names)) }
                 HStack(spacing: 6) {
                     Button { special = []; turn += 1 } label: { Label("Others", systemImage: "arrow.clockwise") }.help("Three other ideas")
                     if thinking != nil { ProgressView().controlSize(.small).padding(.horizontal, 6); Text("Thinking about your film").font(.system(size: 11)).foregroundStyle(Color.dim) }
                     else { Button { think(t) } label: { Label("Ideas for this film", systemImage: "sparkles") }.help("Thinks about just this film. Uses a very small part of your plan") }
                 }.buttonStyle(Soft(small: true)).disabled(change.busy != nil)
-                Text(sorry ?? "\(brain.who.tool == nil ? "Claude or ChatGPT" : brain.title) makes these. It can take a few minutes.").font(.system(size: 11)).foregroundStyle(sorry == nil ? Color.dim : .alarm).fixedSize(horizontal: false, vertical: true)
+                Group {
+                    if let sorry { Text(sorry).foregroundStyle(Color.alarm) } else {
+                        let who = brain.who.tool == nil ? "Claude or ChatGPT" : brain.title
+                        (quick == 0 ? Text("\(who) makes these. It can take a few minutes.") : quick == ideas.count ? Text("\(Image(systemName: "bolt.fill")) There in seconds") : Text("\(Image(systemName: "bolt.fill")) is there in seconds. \(who) makes the others in a few minutes.")).foregroundStyle(Color.dim)
+                    }
+                }.font(.system(size: 11)).fixedSize(horizontal: false, vertical: true)
             }.id("ideas").spot("ideas")
+        }
+        if take?.renderer == "studio" {
+            Part("Time and weather", "Instant") { Air(room: room, change: change) }.id("air").spot("air").disabled(change.busy != nil)
+            Part("Camera", "Instant") { Ways(room: room, change: change) }.id("camera").spot("camera").disabled(change.busy != nil)
         }
         if !room.scenery.isEmpty {
             Part("Look", "Instant") { Moods(room: room, player: player) }.id("moods").spot("moods")
@@ -223,7 +241,7 @@ struct EasyPanel: View {
         }.id("add")
     }
     private static let tunes = [("off", "None"), ("auto", "Whatever fits"), ("ambient", "Calm"), ("cinematic", "Big cinema"), ("neon", "Neon night")]
-    private func idea(_ i: Idea) -> some View { IdeaRow(idea: i) { since = Date(); room.tell(i.words) }.disabled(change.busy != nil || looking) }
+    private func idea(_ i: Idea, _ quick: Bool) -> some View { IdeaRow(idea: i, quick: quick) { since = Date(); room.tell(i.words) }.disabled(change.busy != nil || looking) }
     private func think(_ t: Take) {
         sorry = nil
         thinking = Task {
@@ -237,7 +255,7 @@ struct EasyPanel: View {
     private var said: some View {
         VStack(alignment: .leading, spacing: 10) {
             ForEach(talk.lines) { line($0) }
-            if let b = change.busy { working(b) }
+            if let b = change.busy, !change.quick { working(b) }
         }
     }
     private var foot: some View {
@@ -262,12 +280,13 @@ struct EasyPanel: View {
         } else {
             VStack(alignment: .leading, spacing: 7) {
                 Text(l.text).font(.system(size: 13)).foregroundStyle(l.bad ? Color.alarm : .egg).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                if l.bad, !l.order.isEmpty, l.id == talk.lines.last?.id, change.busy == nil, Who.larger.tool != nil { Button("Let \(Who.larger.name) try it") { since = Date(); room.tell(l.order, by: Who.larger) }.buttonStyle(Soft(small: true)).help("It can take a few minutes") }
                 if l.changed, l.id == talk.lines.last(where: \.changed)?.id, change.busy == nil {
                     if let j = talk.job, engine.jobs.contains(where: { $0 === j }) { Going(job: j) }
                     Flow {
-                        if change.spot != nil, change.after != nil { Button(change.showBefore ? "Show after" : "Show before") { change.showBefore.toggle() } }
+                        if change.spot != nil, change.after != nil, !l.look { Button(change.showBefore ? "Show after" : "Show before") { change.showBefore.toggle() } }
                         Button("Take it back") { room.takeBack() }
-                        if l.who == .local, Who.larger.tool != nil { Button("Let \(Who.larger.name) do it") { room.askLarger(l) }.help("This was done quickly on this Mac") }
+                        if l.who == .local || l.who == nil && !l.order.isEmpty, Who.larger.tool != nil { Button("Let \(Who.larger.name) do it") { room.askLarger(l) }.help(l.who == nil ? "The app did this by itself. \(Who.larger.name) can think about it" : "This was done quickly on this Mac") }
                     }.buttonStyle(Soft(small: true))
                 }
             }.padding(.horizontal, 12).padding(.vertical, 9).background(Color.ink, in: RoundedRectangle(cornerRadius: 14)).padding(.trailing, 24)
@@ -301,7 +320,7 @@ private struct Big: View {
     var body: some View { VStack(spacing: 6) { Image(systemName: symbol).font(.system(size: 16, weight: .medium)).foregroundStyle(Color.gold); Text(name).font(.system(size: 11, weight: .medium)).foregroundStyle(Color.egg) }.frame(maxWidth: .infinity).frame(height: 56).background(Color.raised, in: RoundedRectangle(cornerRadius: 9)).contentShape(Rectangle()).opacity(on ? 1 : 0.4) }
 }
 private struct IdeaRow: View {
-    let idea: Idea, go: () -> Void
+    let idea: Idea, quick: Bool, go: () -> Void
     @State private var over = false
     @Environment(\.isEnabled) private var on
     var body: some View {
@@ -310,9 +329,58 @@ private struct IdeaRow: View {
                 Image(systemName: idea.symbol).font(.system(size: 13, weight: .medium)).foregroundStyle(Color.gold).frame(width: 26, height: 26).background(Color.gold.opacity(0.14), in: Circle())
                 Text(idea.words).font(.system(size: 13)).foregroundStyle(Color.egg).lineLimit(2).multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
-                Image(systemName: "arrow.right").font(.system(size: 10, weight: .bold)).foregroundStyle(over ? Color.gold : .faint)
+                Image(systemName: quick ? "bolt.fill" : "arrow.right").font(.system(size: 10, weight: .bold)).foregroundStyle(over || quick ? Color.gold : .faint).accessibilityLabel(quick ? "There in seconds" : "")
             }.padding(.horizontal, 9).frame(minHeight: 37).background(over ? Color.raised : Color.ink, in: RoundedRectangle(cornerRadius: 10)).contentShape(Rectangle()).opacity(on ? 1 : 0.45)
         }.buttonStyle(.plain).onHover { over = $0 }
+    }
+}
+
+/// A small button with a picture and a word, for things that are there or not.
+private struct Chip: View {
+    let symbol: String, name: String, on: Bool, go: () -> Void
+    @State private var over = false
+    @Environment(\.isEnabled) private var enabled
+    var body: some View {
+        Button(action: go) {
+            VStack(spacing: 4) {
+                Image(systemName: symbol).font(.system(size: 14, weight: .medium)).foregroundStyle(on ? Color.gold : .egg).frame(height: 18)
+                Text(name).font(.system(size: 10.5, weight: on ? .semibold : .regular)).foregroundStyle(on ? Color.gold : .egg).lineLimit(1).minimumScaleFactor(0.85)
+            }.frame(maxWidth: .infinity).frame(height: 46).background(over ? Color.raised : .ink, in: RoundedRectangle(cornerRadius: 9)).overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(on ? Color.gold : .line, lineWidth: on ? 1.5 : 1)).contentShape(Rectangle()).opacity(enabled ? 1 : 0.45)
+        }.buttonStyle(.plain).onHover { over = $0 }.accessibilityLabel(name).accessibilityAddTraits(on ? .isSelected : []).help(on ? "Click again to take it away" : name)
+    }
+}
+private let four = Array(repeating: GridItem(.flexible(), spacing: 7), count: 4)
+
+/// The time of day and what is in the air. The same button again takes it away.
+private struct Air: View {
+    @ObservedObject var room: Room
+    @ObservedObject var change: Change
+    var body: some View {
+        let d = room.dressing, h = d.hourOf, far = change.ground?.reach
+        let foggy = d.fog.map { f in far.map { 1-exp(-f*$0) > 0.22 } ?? (d.camera.isEmpty && h != .morning && room.shown?.drawnFrom.hasSuffix(".py") == true && f > 0) } ?? false
+        let windy = d.wind.map { hypot($0.x, $0.y) > 0.5 } ?? false
+        LazyVGrid(columns: four, spacing: 7) {
+            Chip(symbol: "sunrise", name: "Morning", on: h == .morning) { go(.hour(h == .morning ? nil : .morning)) }
+            Chip(symbol: "sun.max", name: "Day", on: h == .day) { go(.hour(h == .day ? nil : .day)) }
+            Chip(symbol: "sun.horizon", name: "Evening", on: h == .evening) { go(.hour(h == .evening ? nil : .evening)) }
+            Chip(symbol: "moon.stars", name: "Night", on: h == .night) { go(.hour(h == .night ? nil : .night)) }
+            Chip(symbol: "cloud.rain", name: "Rain", on: ["rain", "storm"].contains(d.weather.kind)) { go(["rain", "storm"].contains(d.weather.kind) ? .fall(nil, 0) : .fall("rain", 2.2)) }
+            Chip(symbol: "cloud.snow", name: "Snow", on: d.weather.kind == "snow") { go(d.weather.kind == "snow" ? .fall(nil, 0) : .fall("snow", 2)) }
+            Chip(symbol: "cloud.fog", name: "Fog", on: foggy) { go(.mist(foggy ? nil : 0.35)) }
+            Chip(symbol: "wind", name: "Wind", on: windy) { go(.wind(windy ? nil : 9)) }
+        }
+    }
+    private func go(_ a: Act) { room.quickly([a]) }
+}
+/// How the camera moves. The way is shown at once.
+private struct Ways: View {
+    @ObservedObject var room: Room
+    @ObservedObject var change: Change
+    private static let all: [(Move, String, String)] = [(.closer, "plus.magnifyingglass", "Closer"), (.around, "arrow.triangle.2.circlepath", "Around"), (.above, "arrow.down.to.line", "From above"), (.wider, "minus.magnifyingglass", "Farther")]
+    var body: some View {
+        let d = room.dressing
+        LazyVGrid(columns: four, spacing: 7) { ForEach(Self.all, id: \.0) { m, s, n in Chip(symbol: s, name: n, on: d.move == m.rawValue) { room.quickly([.move(d.move == m.rawValue ? nil : m)]) } } }
+        if !d.camera.isEmpty, !Self.all.contains(where: { $0.0.rawValue == d.move }) { Button("The film's own camera") { room.quickly([.move(nil)]) }.buttonStyle(Soft(small: true)) }
     }
 }
 
@@ -364,22 +432,41 @@ private struct ThingPart: View {
     @ObservedObject var room: Room
     @ObservedObject var change: Change
     let spot: Change.Spot
+    /// Whose colour the dots change, when it is a person.
+    @State private var of = "color"
     private static let colours = ["#F4F1EA", "#1C1D21", "#D8342B", "#F07F22", "#F3C332", "#4C9A4E", "#2C7FB8", "#23408F", "#7D4BA8", "#EC86AE"]
     var body: some View {
         let mine = change.fields.filter { $0.thing == spot.name }
-        let colour = mine.first { $0.path == "color" && $0.type == "color" }, size = mine.first { $0.path == "scale" && numbers($0.value) != nil } ?? mine.first { ["size", "height"].contains($0.path) && numbers($0.value) != nil }
-        let rough = mine.first { $0.path == "roughness" && $0.type == "number" }, glow = mine.first { $0.path == "emission" && $0.type == "number" }
+        let person = change.clothes, colour = person == nil ? mine.first { $0.path == "color" && $0.type == "color" } : mine.first { $0.path == of }, size = mine.first { $0.path == "scale" && numbers($0.value) != nil } ?? (person != nil ? nil : mine.first { ["size", "height"].contains($0.path) && numbers($0.value) != nil })
+        let rough = person != nil ? nil : mine.first { $0.path == "roughness" && $0.type == "number" }, glow = person != nil ? nil : mine.first { $0.path == "emission" && $0.type == "number" }
         let sky = spot.name == "light", power = mine.first { $0.path == "power" && $0.type == "number" }, soft = mine.first { $0.path == "ambient" && $0.type == "number" }
         if spot.name.isEmpty { HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Seeing what is there").font(.system(size: 12)).foregroundStyle(Color.dim) } }
         else {
+            if sky { Part("Time and weather", "Instant") { Air(room: room, change: change) }.disabled(change.busy != nil) }
+            if let f = person {
+                Part("Clothes", "Instant") {
+                    let worn = Wardrobe.now(change.now(f))
+                    Flow { ForEach(Wardrobe.whole, id: \.0) { id, name in Button(name) { room.nudge(f, Wardrobe.with(id, worn, off: false)) }.buttonStyle(Soft(strong: worn.contains(id), small: true)).accessibilityAddTraits(worn.contains(id) ? .isSelected : []) } }
+                    Flow { ForEach(Wardrobe.more, id: \.0) { id, name in Button { room.nudge(f, Wardrobe.with(id, worn)) } label: { Label(name, systemImage: worn.contains(id) ? "checkmark" : "plus") }.buttonStyle(Soft(strong: worn.contains(id), small: true)).accessibilityAddTraits(worn.contains(id) ? .isSelected : []) } }
+                }.spot("clothes")
+            }
             if let f = colour {
                 Part(sky ? "Colour of the light" : "Colour", "Instant") {
                     let now = Field.color(change.now(f))
+                    if person != nil { Choice(items: [("color", "Top"), ("trousers", "Trousers"), ("shoes", "Shoes"), ("hair", "Hair")].filter { p in mine.contains { $0.path == p.0 } }, now: $of) }
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: 6), spacing: 7) {
-                        ForEach(Self.colours, id: \.self) { h in let c = NSColor(hex: h); dot(c, now.map { near($0, c) } ?? false) { room.nudge(f, f.written(c)) } }
-                        ColorPicker("", selection: Binding(get: { Color(nsColor: now ?? .white) }, set: { room.nudge(f, f.written(NSColor($0))) }), supportsOpacity: false).labelsHidden().help("Any other colour")
+                        ForEach(Self.colours, id: \.self) { h in let c = NSColor(hex: h); dot(c, now.map { near($0, c) } ?? false) { room.nudge(f, paint(f, c)) } }
+                        ColorPicker("", selection: Binding(get: { Color(nsColor: now ?? .white) }, set: { room.nudge(f, paint(f, NSColor($0))) }), supportsOpacity: false).labelsHidden().help("Any other colour")
                     }
                 }.spot("colours")
+            }
+            if person != nil {
+                Part("Slide", "Instant") {
+                    if let f = mine.first(where: { $0.path == "height" }) { let was = number(f.value) ?? 1.72; Slide("arrow.down", "arrow.up", "Height", value: number(change.now(f)) ?? 1.72, in: 1.35...2.25, rest: was) { v in room.nudge(f, (v*100).rounded()/100) } }
+                    if let f = mine.first(where: { $0.path == "person.build" }) ?? mine.first(where: { $0.path == "build" }) { let was = number(f.value) ?? 1; Slide("figure.stand", "figure.arms.open", "Build", value: number(change.now(f)) ?? 1, in: 0.72...1.48, rest: was) { v in room.nudge(f, (v*100).rounded()/100) } }
+                    if let f = mine.first(where: { $0.path == "muscle" }) { Slide("dumbbell", "dumbbell.fill", "Muscles", value: number(change.now(f)) ?? 0.3, in: 0...1, rest: number(f.value) ?? 0.3) { v in room.nudge(f, (v*100).rounded()/100) } }
+                    if let f = mine.first(where: { $0.path == "smile" }) { Slide("cloud", "face.smiling", "Smile", value: number(change.now(f)) ?? 0, in: -1...1, rest: number(f.value) ?? 0) { v in room.nudge(f, (v*100).rounded()/100) } }
+                }.spot("person")
             }
             if size != nil || rough != nil || glow != nil || power != nil {
                 Part("Slide", "Instant") {
@@ -394,12 +481,14 @@ private struct ThingPart: View {
             }
             if let t = change.trouble { Text(t).font(.system(size: 12)).foregroundStyle(Color.alarm).fixedSize(horizontal: false, vertical: true) }
             if change.changed, change.busy == nil, let j = room.talk.job, room.engine.jobs.contains(where: { $0 === j }) { HStack { Text("Drawing it into the film").font(.system(size: 11)).foregroundStyle(Color.dim); Spacer(); Going(job: j).frame(width: 120) } }
-            if spot.title != "Nothing to change here" { Part("Try something") { ForEach(Idea.some(about: spot.name, title: spot.title)) { i in IdeaRow(idea: i) { room.tell(i.words) }.disabled(change.busy != nil) } } }
+            if spot.title != "Nothing to change here" { Part("Try something") { ForEach(person != nil ? Idea.people : Idea.some(about: spot.name, title: spot.title)) { i in IdeaRow(idea: i, quick: Instant.knows(i.words, about: person != nil ? .person(spot.name) : .thing(spot.name))) { room.tell(i.words) }.disabled(change.busy != nil) } } }
         }
     }
     private func dot(_ c: NSColor, _ on: Bool, _ go: @escaping () -> Void) -> some View {
         Button(action: go) { Circle().fill(Color(nsColor: c)).frame(height: 30).overlay(Circle().strokeBorder(Color.line, lineWidth: 1)).padding(3).overlay(Circle().strokeBorder(on ? Color.gold : .clear, lineWidth: 2)).contentShape(Circle()) }.buttonStyle(.plain).accessibilityLabel("Colour \(c.hex)")
     }
+    /// Some colours of people are only known as words like #aabbcc.
+    private func paint(_ f: Field, _ c: NSColor) -> Any { f.type == "color" ? f.written(c) : c.hex.lowercased() }
     private func near(_ a: NSColor, _ b: NSColor) -> Bool { guard let p = a.usingColorSpace(.sRGB), let q = b.usingColorSpace(.sRGB) else { return false }; return abs(p.redComponent-q.redComponent)+abs(p.greenComponent-q.greenComponent)+abs(p.blueComponent-q.blueComponent) < 0.04 }
     private func number(_ v: Any?) -> Double? { (v as? NSNumber)?.doubleValue }
     private func numbers(_ v: Any?) -> [Double]? { if let n = number(v) { return [n] }; guard let a = v as? [Any] else { return nil }; let n = a.compactMap { ($0 as? NSNumber)?.doubleValue }; return n.count == a.count && !n.isEmpty ? n : nil }

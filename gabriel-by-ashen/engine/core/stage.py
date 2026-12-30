@@ -5,24 +5,34 @@
   lamps    {id, position, color, power: how bright a metre away, radius, aim: a place or none, spread, show}
   weather  {kind: own, none, rain, snow or storm, amount, speed}. `own` is what the scene has by itself
   wind     [x, y] in metres a second · fog: how much a metre of air hides · air: beams of light · hour. None is what the scene has
+  sky      {sun: [where around, how high] in degrees, clouds, haze}: this sun and its sky instead of the light that the scene has.
+           Under the horizon it is night and the moon shines. {dark: true} leaves only the lamps
+  move     a word for how the camera moves, for the app
   smoke    {id, kind: smoke, steam, dust, campfire, fire or chimney, position, radius, height, density}
 
-  .json     all of it in the scene's own fields. The keys of the camera stay as views called gabriel-1-at-0 and so on
+  .json     all of it in the scene's own fields. The keys of the camera stay as views called gabriel-1-at-0 and so on. What camera and
+            light were before is kept in the state folder, and a view called gabriel-own-… says where
   .py       a few lines at the end of the file
   film.cpp  set.json in the folder of the film, which the path tracer gets with every command (engine/trace/engine/set.h)"""
 import hashlib
 import inspect
 import json
 import math
+import os
 from pathlib import Path
 import re
 
 BEGIN, END = "# ---- Put here by hand in Gabriel by Ashen", "# ---- until here"
 SMOKES = ("smoke", "steam", "dust", "campfire", "fire", "chimney")
 FALLS = {"rain": -9.8, "storm": -10.8, "snow": -1.42}
+# What stays of the light of a scene when it gets another sky
+KEPT = ("fog", "wind", "air", "layers", "water", "panels", "area_position", "area_radius", "reflection_z")
+# Snow that falls and does not lie: on a flat mirror of water it would lie as on a floor
+FLAKES = {"size": .0045, "streak": .06, "flutter": .13, "color": "#eef5ff"}
+DROP = {"rain": .0011, "storm": .0012}
 
 
-def empty(): return dict(camera=[], lamps=[], weather=dict(kind="own", amount=1, speed=1), wind=None, fog=None, air=None, hour=None, smoke=[])
+def empty(): return dict(camera=[], lamps=[], weather=dict(kind="own", amount=1, speed=1), wind=None, fog=None, air=None, hour=None, sky=None, move=None, smoke=[])
 
 
 def path_at(keys, t, up=2):
@@ -95,6 +105,11 @@ def checked(given):
     if out["wind"] is not None: out["wind"] = [number(x, -60, 60) for x in out["wind"]][:2]
     for k, hi in (("fog", 2), ("air", 50), ("hour", 24)):
         if out[k] is not None: out[k] = number(out[k], 0, hi)
+    if out["sky"] is not None:
+        sky = out["sky"]
+        if sky.get("dark"): out["sky"] = dict(dark=True)
+        else: out["sky"] = dict(sun=[number(sky["sun"][0], -720, 720), number(sky["sun"][1], -90, 90)], clouds=number(sky.get("clouds", 0), 0, 1), haze=number(sky.get("haze", .26), 0, 1))
+    if out["move"] is not None: named(out["move"])
     smoke = []
     for s in out["smoke"]:
         if s.get("kind", "smoke") not in SMOKES: raise ValueError("Smoke is one of "+", ".join(SMOKES))
@@ -141,15 +156,20 @@ def in_fields(data):
         out["smoke"].append(dict(id=name, kind=kind, position=v.get("position", v.get("pos")), radius=v.get("radius", usual[0]), height=v.get("height", usual[1]), density=v.get("density", 1)))
     w = data.get("weather")
     w = dict(like=w) if isinstance(w, str) else dict(w or {})
-    kind = w.get("like", w.get("kind"))
+    kind = w.get("like", w.get("kind", "snow" if all(w.get(k) == v for k, v in FLAKES.items()) else None))
     if kind in FALLS: out["weather"] = dict(kind=kind, amount=w.get("amount", 1), speed=w["velocity"][2]/FALLS[kind] if "velocity" in w else 1)
     world = data.get("world")
     wind = light.get("wind", world.get("wind") if isinstance(world, dict) else None)
     if isinstance(wind, list) and all(isinstance(x, (int, float)) for x in wind): out["wind"] = wind
     out.update(fog=light.get("fog"), air=light.get("air"), hour=light.get("time"))
+    if not light.keys()-{*KEPT, "sun", "clouds", "haze", "power"} and light.get("power", MOON) == MOON and isinstance(light.get("sun"), list) and isinstance(light.get("clouds", 0), (int, float)):
+        out["sky"] = dict(sun=light["sun"], clouds=light.get("clouds", 0), haze=light.get("haze", .26))
+    if light == {**{k: v for k, v in light.items() if k in KEPT}, **DARK}: out["sky"] = dict(dark=True)
     return out
 
 
+MOON = .1                                            # so strong that one sees people by it
+DARK = dict(direction=[.3, -.4, .87], power=.02, color=[.6, .75, 1], ambient=.05, horizon=[.02, .024, .034], zenith=[.006, .008, .014], stars=0)
 USUAL = {"smoke": (.62, 8.8), "steam": (.028, .38), "dust": (.48, 8.2), "campfire": (.26, 2.2), "fire": (.48, 3.5), "chimney": (.16, 6.8)}
 
 
@@ -165,13 +185,50 @@ def write(source, given, to):
     else: to.write_text(in_python(source.read_text(), new))
 
 
+STATE = Path(os.environ.get("GABRIEL_STATE") or Path.home()/"Library/Application Support/Gabriel by Ashen")/"own"
+
+
+def own_of(data):
+    """Camera, light and weather as they were in the scene before anybody put something on its set."""
+    for name in data.get("views", {}):
+        if found := re.fullmatch(r"gabriel-own-([0-9a-f]{16})", name):
+            try: return json.loads((STATE/(found[1]+".json")).read_text())
+            except (OSError, ValueError): return None
+    return None
+
+
+def remembered(data):
+    """The same scene, which now knows where its own camera and light are kept."""
+    if any(n.startswith("gabriel-own-") for n in data.get("views", {})): return data
+    own = {k: data[k] for k in ("camera", "cuts", "light", "weather") if k in data}
+    own["tracks"] = {k: v for k, v in data.get("tracks", {}).items() if k.split(".")[0] in ("camera", "light", "weather") or k == "world.rain"}
+    text, camera = json.dumps(own, sort_keys=True), data["camera"]
+    if "eye" not in camera or "target" not in camera or len(data.get("views", {})) > 20: return data
+    name = hashlib.sha256(text.encode()).hexdigest()[:16]
+    STATE.mkdir(parents=True, exist_ok=True)
+    (STATE/(name+".json")).write_text(text)
+    return {**data, "views": {**data.get("views", {}), "gabriel-own-"+name: {k: camera[k] for k in ("eye", "target", "fov", "roll") if k in camera}}}
+
+
+def shining(sky):
+    """The light of a sky, in the words of the studio."""
+    return DARK if sky.get("dark") else {**sky, "power": MOON} if sky["sun"][1] < -5 else sky
+
+
 def rounded(v): return [round(float(x), 5) for x in v]
 
 
 def in_json(data, new):
     old = checked(in_fields(data))
+    if new["camera"] != old["camera"] or new["sky"] != old["sky"]: data = remembered(data)
+    own = own_of(data)
     data, tracks = dict(data), dict(data.get("tracks", {}))
-    if new["camera"] != old["camera"] and new["camera"]: data, tracks = filmed(data, tracks, new["camera"])
+    if new["camera"] != old["camera"]:
+        if new["camera"]: data, tracks = filmed(data, tracks, new["camera"])
+        elif own:                                    # the scene's own camera again
+            data = {k: v for k, v in data.items() if k not in ("camera", "cuts")} | {k: own[k] for k in ("camera", "cuts") if k in own}
+            data["views"] = {k: v for k, v in data.get("views", {}).items() if not re.match(r"gabriel-\d", k)}
+            tracks = {k: v for k, v in tracks.items() if not k.startswith("camera.")} | {k: v for k, v in own["tracks"].items() if k.startswith("camera.")}
     if new["lamps"] != old["lamps"]:
         lamps, had = dict(data.get("lamps", {})), {l["id"]: l for l in old["lamps"]}
         for name in had.keys()-{l["id"] for l in new["lamps"]}: lamps.pop(name)
@@ -197,12 +254,24 @@ def in_json(data, new):
             world = data.get("world")
             if world is not None: data["world"] = {**(dict(like=world) if isinstance(world, str) else world), "rain": 0}
             for k in [k for k in tracks if k == "world.rain" or k.startswith("weather.")]: tracks.pop(k)
-        elif w["kind"] != "own":
+        elif w["kind"] == "own":
+            put(data, "weather", (own or {}).get("weather"))
+        else:
             row = data.get("weather")
             row = {k: v for k, v in row.items() if k not in ("kind", "velocity")} if isinstance(row, dict) and row.get("like") == w["kind"] else {}
-            data["weather"] = {**row, "like": w["kind"], "amount": w["amount"]}
+            flat = w["kind"] == "snow" and "water" not in data and light_of(data).get("reflection_z") is not None
+            data["weather"] = {**FLAKES, "fall": 1, "amount": w["amount"], "velocity": [0, 0, FALLS["snow"]]} if flat else {**row, "like": w["kind"], "amount": w["amount"]}
+            if w["kind"] in DROP and w["amount"] > 1: data["weather"]["size"] = round(DROP[w["kind"]]*w["amount"], 5)
             if w["speed"] != 1: data["weather"]["velocity"] = [0, 0, round(FALLS[w["kind"]]*w["speed"], 4)]
     light = light_of(data)
+    if new["sky"] != old["sky"]:
+        light = {k: v for k, v in light.items() if k in KEPT}
+        for k in [k for k in tracks if k.startswith("light.") and k[6:].split(".")[0] not in KEPT]: tracks.pop(k)
+        if new["sky"]: light.update(shining(new["sky"]))
+        elif own:
+            light = {**{k: v for k, v in light_of(own).items() if k not in KEPT}, **light}
+            tracks.update({k: v for k, v in own["tracks"].items() if k.startswith("light.") and k[6:].split(".")[0] not in KEPT})
+        data["light"] = light
     for name, field in (("wind", "wind"), ("fog", "fog"), ("air", "air"), ("hour", "time")):
         if new[name] == old[name]: continue
         tracks.pop("light."+field, None)
@@ -222,7 +291,7 @@ def filmed(data, tracks, keys):
     data = {k: v for k, v in data.items() if k != "cuts"}
     camera = {k: v for k, v in data["camera"].items() if k not in ("fly", "on")}
     tracks = {k: v for k, v in tracks.items() if k not in ("camera.eye", "camera.target", "camera.fov", "camera.roll")}
-    views = {k: v for k, v in data.get("views", {}).items() if not k.startswith("gabriel-")}
+    views = {k: v for k, v in data.get("views", {}).items() if not re.match(r"gabriel-\d", k)}
     eye, target, fov, roll = path_at(keys, 0)
     camera.update(eye=rounded(eye), target=rounded(target), fov=round(fov, 3), roll=round(roll, 3))
     if len(keys) > 1:
@@ -241,9 +310,11 @@ def filmed(data, tracks, keys):
 def gabriel_set(scene, put):
     """The scene, and then what was put on its set. Its own camera and its own rain wait when there are others."""
     order = "direction power color ambient fog horizon zenith clouds stars wind area_position area_radius air softness".split()
+    kept, flakes = put["kept"], put["flakes"]
 
     def build(s, t):
-        keys, light, waiting, focus = put["camera"], {}, {}, []
+        keys, light, waiting, focus, sky = put["camera"], {}, {}, [], put.get("sky")
+        if sky: light.update(put["shining"])
         for name, field in (("wind", "wind"), ("fog", "fog"), ("air", "air"), ("hour", "time")):
             if put[name] is not None: light[field] = put[name]
         if keys:
@@ -251,7 +322,12 @@ def gabriel_set(scene, put):
             film = s.camera
 
             def rests(*a, **k):
-                if k.get("focus") is not None: focus[:] = [k["focus"]]
+                f = k.get("focus")
+                if isinstance(f, (int, float)) and f is not False:          # what was sharp stays sharp, from wherever one looks
+                    here, there = a[0] if a else k.get("eye"), a[1] if len(a) > 1 else k.get("target", (0, 0, 0))
+                    away = sum((q-p)**2 for p, q in zip(here, there))**.5 if k.get("on") is None and "to" not in k and here is not None else 0
+                    f = tuple(float(p+(q-p)*f/away) for p, q in zip(here, there)) if away else "auto"
+                if f is not None: focus[:] = [f]
             film(eye, target, fov=fov, roll=roll)
             waiting.update(camera=film, fly=s.fly)
             s.camera = s.fly = rests
@@ -260,7 +336,8 @@ def gabriel_set(scene, put):
 
             def mixed(*a, **k):
                 lit.append(1)
-                return shine(**{**dict(zip(order, a)), **k, **light})
+                own = {**dict(zip(order, a)), **k}
+                return shine(**{**({n: v for n, v in own.items() if n in kept} if sky else own), **light})
             waiting["light"], s.light = shine, mixed
         weather = put["weather"]
         if weather["kind"] != "own":
@@ -274,8 +351,14 @@ def gabriel_set(scene, put):
             s.lamp(l["position"], color=l["color"], power=l["power"], radius=l["radius"], show=l["show"], **(dict(aim=l["aim"], spread=l["spread"]) if l["aim"] else {}))
         for c in put["smoke"]: s.volume(c["kind"], c["position"], radius=c["radius"], height=c["height"], density=c["density"])
         if weather["kind"] not in ("own", "none"):
-            fall = {"rain": -9.8, "storm": -10.8, "snow": -1.42}[weather["kind"]]*weather["speed"]
-            s.weather(weather["kind"], weather["amount"], **({} if weather["speed"] == 1 else dict(velocity=(0, 0, fall))))
+            kind, much, more = weather["kind"], weather["amount"], {}
+            fall = {"rain": -9.8, "storm": -10.8, "snow": -1.42}[kind]*weather["speed"]
+            if weather["speed"] != 1: more["velocity"] = (0, 0, fall)
+            if kind in put["drop"] and much > 1: more["size"] = put["drop"][kind]*much
+            world = getattr(s, "scene", None)
+            if kind == "snow" and getattr(world, "reflection_z", None) is not None and not (getattr(world, "_nature", None) or {}).get("water"):
+                kind, more = None, dict(flakes, fall=1., velocity=(0, 0, fall))
+            s.weather(kind, much, **more)
     return build
 
 
@@ -288,6 +371,7 @@ def in_python(text, new):
 {BEGIN}: camera, lamps, weather, wind and smoke
 import json
 GABRIEL_SET = json.loads(r'''{json.dumps(new)}''')
+GABRIEL_SET.update(kept={KEPT!r}, shining={shining(new["sky"]) if new["sky"] else None!r}, flakes={FLAKES!r}, drop={DROP!r})
 {"CUTS = ()" if new["camera"] else ""}
 
 {inspect.getsource(path_at).replace("def path_at", "def gabriel_path_at")}
@@ -335,8 +419,8 @@ def words(path, cache):
 
 
 def triangles(shot, scene):
-    """How many triangles a studio scene has at one moment, every copy counted."""
+    """How many triangles a studio scene has at one moment, every copy counted. A shot counts itself before its people are dressed."""
     try:
         from studio.sculpt import triangle_count
-        return int(getattr(shot, "triangles", 0) or sum(triangle_count(o.mesh)*getattr(o, "count", 1) for o in scene.objects)) or None
+        return max(int(getattr(shot, "triangles", 0) or 0), int(sum(triangle_count(o.mesh)*getattr(o, "count", 1) for o in scene.objects))) or None
     except (ImportError, AttributeError, TypeError): return None

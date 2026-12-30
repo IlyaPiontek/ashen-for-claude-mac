@@ -1,5 +1,28 @@
 # What is new
 
+## 1.4
+
+Small changes no longer need Claude or ChatGPT. The app writes them into the scene itself, usually within a few seconds, and they use nothing of your plan.
+
+- Time and weather: morning, day, evening, night, rain, snow, fog and wind, each with one click. A second click takes it away
+- Camera: closer, once around, from above, farther. The movement is shown right away, and then drawn into the film
+- People: click somebody to choose clothes, a hat or glasses, the colour of top, trousers, shoes and hair, and to slide height, build, muscles and smile
+- The same in your own words, in English, German and Polish: "make it night", "Lass es schneien", "give her a red coat", "a bit warmer". Things can be named too: "make the boat red"
+- Ideas that are done this way have a small lightning bolt. Everything else goes to Claude or ChatGPT, as before
+- When something cannot be done this way, the app says why, for example because there is a roof over the scene, and offers to ask Claude or ChatGPT
+
+Statistics
+
+- The page is about one finished film: only the scenes that are in it, and only the final render. Drafts, scenes that were left out and earlier versions no longer count. Another film can be chosen at the top
+- People are counted among the triangles now. They were missing before
+
+Repaired
+
+- Snow covered ponds and lakes as if they were ground. Now it falls into the water and does not lie on it
+- When the camera moves by hand, what was sharp in the scene stays sharp
+- Claude could ask for several test pictures of a large scene at the same time and fill the memory of the Mac with them. They are drawn one after another now, with a limit on memory and time, and stop when nobody waits for them any more
+- What was changed by hand after Claude or ChatGPT had worked on a scene is kept when they work on it again
+
 ## 1.3.1
 
 Beginner mode is simpler still.
