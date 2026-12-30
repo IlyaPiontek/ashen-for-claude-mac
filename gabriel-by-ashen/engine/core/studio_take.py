@@ -15,11 +15,11 @@ import time
 import numpy as np
 
 import gabriel_layers
-from gabriel_layers import Layer, called, in_front
+from gabriel_layers import Layer, called, in_front, stepped
 import stage
 
 ACTORS = ("person", "measured", "crowd", "car", "sculpture", "figure", "model")
-VERSION = 5                                           # goes into the names of kept backgrounds. Count up when pictures would differ
+VERSION = 6                                           # goes into the names of kept backgrounds. Count up when pictures would differ
 
 
 def opened(path):
@@ -224,9 +224,16 @@ def draw(order, say):
             try: stops = lifted(shot, (w, h), fps, count, first, last)
             except Exception as e: stops = print(f"The brightness of the draft was not compared: {type(e).__name__}: {e}", file=sys.stderr)
             if stops: args["exposure"] = stops
-        # Soft edges take 32 looks at every frame in Ashen. Half of them differ from that by less than one can see, 45 dB
-        if order["quality"] == "film" and getattr(shot, "soft", False) and not getattr(shot, "places", None): args["subframes"] = 16
         plan, settings, reusable = planned(shot, "render", args, size, (w, h), count, fps)
+        # Where there are lamps or daylight Ashen lights one look for each frame and shares it with the frames around, which is by far the
+        # quickest. Only a shot in which time goes in steps is not like that: there each frame gets looks of its own. Where looks are not
+        # shared, soft edges take 32 of them in Ashen, and half of those differ by less than one can see, 45 dB
+        if order["quality"] == "film":
+            steps = bool(plan.get("neighbours")) and stepped(shot, plan, first, last)
+            if steps or not plan.get("neighbours") and plan.get("subframes") == 32 and getattr(shot, "soft", False) and not getattr(shot, "places", None):
+                # Where nothing moves in a frame, looks are only for edges, the lens and rays: twelve are like sixty-four then
+                plan, settings, reusable = planned(shot, "render", dict(args, subframes=12 if steps else 16), size, (w, h), count, fps)
+                if steps: plan["stepped"] = True
         how = dict(settings=settings, size=(w, h), name=size, action="render", reusable=reusable)
         noises, outdoors = sound_plan(shot, order, count/fps) if order["sound"] else (None, False)
         key = known = plate = None

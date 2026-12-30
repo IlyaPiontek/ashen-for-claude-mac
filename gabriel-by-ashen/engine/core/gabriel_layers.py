@@ -20,6 +20,8 @@ import time
 
 import numpy as np
 
+import ashen_core.renderer as native
+import ashen_core.scene as native_scene
 import studio.direct as direct
 import studio.render as render
 from studio.direct import HOOKS, Script
@@ -122,6 +124,105 @@ class Meshes:
 if not isinstance(direct.triangles, Meshes): direct.triangles = Meshes(direct.triangles)
 
 
+MIX = np.array([0x9E3779B97F4A7C15, 0xC2B2AE3D27D4EB4F, 0x165667B19E3779F9, 0xD6E8FEB86659FD93, 0xFF51AFD7ED558CCD, 0xC4CEB9FE1A85EC53], np.uint64)
+
+
+def shared(points, normals):
+    """The same triangles with every corner only once, and which three belong to each. None where that saves little."""
+    rows, key = np.concatenate((points.view("u4"), normals.view("u4")), 1), np.zeros(len(points), np.uint64)
+    for k in range(6):
+        key ^= rows[:, k]*MIX[k]
+        key = (key ^ (key >> np.uint64(29)))*MIX[(k+1) % 6]
+    _, first, where = np.unique(key, return_index=True, return_inverse=True)
+    if len(first) > .8*len(points): return None
+    order = np.argsort(first)                         # as they come, so that what lies close together stays close
+    place = np.empty_like(order)
+    place[order] = np.arange(len(order))
+    first, where = first[order], place[where.ravel()]
+    out = points[first], normals[first], where.astype("u4")
+    return out if np.array_equal(out[0][where], points) and np.array_equal(out[1][where], normals) else None
+
+
+class Corners(native._Upload):
+    """A mesh of a script comes as loose triangles, so the chip works out most corners six times, in every look. For a renderer that only
+    draws poses that rest, as in a draft, each corner goes up once. With things that move it would have to be the same corners in every pose."""
+
+    def __init__(self, renderer, mesh, arrays):
+        points, normals, extra, corners = arrays
+        lean = None
+        if (getattr(renderer, "rests", False) and type(mesh) is native_scene.Mesh and extra is None and corners is None and len(points) > 300
+                and points.dtype == normals.dtype == np.float32 and points.flags.c_contiguous and normals.flags.c_contiguous
+                and not points.flags.writeable and not normals.flags.writeable):
+            lean = shared(points, normals)
+        if lean is None: return super().__init__(renderer, mesh, arrays)
+        for a in lean: a.setflags(write=False)
+        super().__init__(renderer, mesh, (lean[0], lean[1], None, lean[2]))
+        self.arrays = arrays
+
+
+native._Upload = Corners
+
+
+def same(x, y):
+    """Whether two things hold the same, whatever they are made of."""
+    if x is y: return True
+    if isinstance(x, np.ndarray) or isinstance(y, np.ndarray):
+        return isinstance(x, np.ndarray) and isinstance(y, np.ndarray) and x.dtype == y.dtype and np.array_equal(x, y)
+    if type(x) is not type(y): return False
+    if isinstance(x, (list, tuple)): return len(x) == len(y) and all(map(same, x, y))
+    if isinstance(x, dict): return x.keys() == y.keys() and all(same(v, y[k]) for k, v in x.items())
+    try: return bool(x == y)
+    except Exception: return False
+
+
+def alike(one, other):
+    """Whether two moments show the same: the things, where they are and what they are made of, the camera and all light."""
+    (a, ca), (b, cb) = one, other
+    if not same(vars(ca), vars(cb)) or len(a.objects) != len(b.objects): return False
+    own = {"objects", "surface_time", "passage", "_static_token", "in_front", "with_marks", "behind", "still"}
+    first, second = ({k: v for k, v in vars(s).items() if k not in own} for s in (a, b))
+    for s in (first, second): s["sun"] = vars(s["sun"]) if hasattr(s.get("sun"), "__dict__") else s.get("sun")
+    if not same(first, second): return False
+    for x, y in zip(a.objects, b.objects):
+        if x is y: continue
+        if type(x) is not type(y): return False
+        p, q = vars(x), vars(y)
+        if p.keys() != q.keys(): return False
+        for k, v in p.items():
+            w = q[k]
+            if v is w: continue
+            if k == "mesh":
+                m, n = (vars(o) if type(o) is native_scene.Mesh else None for o in (v, w))
+                if m is None or n is None or not same(m, n): return False
+            elif not same(v, w): return False
+    return True
+
+
+def rests(shot, scene):
+    """Whether only what the script says moves: no wind, no weather, no water, and no shader of the shot that bends things."""
+    world = getattr(scene, "world", None) or {}
+    return not (dict(hooks_of(shot)).get("MOVE") or hasattr(scene, "_nature") or getattr(scene, "daylight", 0) or np.any(world.get("wind", 0)) or np.any(getattr(scene, "wind", None) or 0)
+                or any(world.get(k) for k in ("rain", "snow", "wet")))
+
+
+def stepped(shot, plan, first, last):
+    """Whether time goes in steps in this shot: things move from frame to frame, but rest while one is exposed, as with a very short
+    shutter. Looks that frames share would blur just that."""
+    fps, open_ = plan["fps"], plan.get("shutter_seconds", 0)
+    if not open_ or last-first < 12 or not isinstance(shot, Script): return False
+    still = moves = 0
+    # Steps of a sixtieth do not fit 24 frames a second: a frame there shows two of them. So only its middle is asked, and that of the next
+    probes = [first+round((last-first-3)*k)+more for k in (.5, .3, .8) for more in (0, 1)]
+    for k, n in enumerate(probes):
+        t = n/fps
+        a = shot.frame(t-.2*open_)
+        if not rests(shot, a[0]): return False
+        still += alike(a, shot.frame(t+.2*open_))
+        if k and not still: return False              # the usual case, known after four poses
+        moves += not alike(a, shot.frame(t+1/fps-.2*open_))
+    return bool(moves) and 3*still >= len(probes)
+
+
 def in_front(name, front):
     """Whether a thing or what it is a part of is among them."""
     if name in front: return True
@@ -166,7 +267,8 @@ LAMPS = (("""    for (int i=0;i<int(view.room.x);++i) {
         CoreLamp lamp = view.lamps[i];
         float reach = lamp.from.w"""),
          ("""        int count = ASHEN_DAY ? 1+int(7.f*saturate(30.f*max3(shine.r,shine.g,shine.b))) : max(1,int(ceil(12.f/view.shutter.w)));
-""", """        int count = ASHEN_DAY ? view.room.x > 6.f && view.shutter.w > 8.f ? 1 : 1+int(7.f*saturate(30.f*max3(shine.r,shine.g,shine.b))) : max(1,int(ceil(12.f/view.shutter.w)));
+""", """        int count = ASHEN_DAY ? view.shutter.w > 8.f && view.adaptation.z == 0.f ? 1+int(saturate(30.f*max3(shine.r,shine.g,shine.b))) :
+            view.room.x > 6.f && view.shutter.w > 8.f ? 1 : 1+int(7.f*saturate(30.f*max3(shine.r,shine.g,shine.b))) : max(1,int(ceil(12.f/view.shutter.w)));
         if (many) {
             float2 middle = float2(.5f); float far1;
             const float3 q1 = lampPoint(lamp,p,middle.x,middle.y,far1)-p; const float off1 = max(1.e-4f,length(q1));
@@ -241,7 +343,15 @@ LAMPS = (("""    for (int i=0;i<int(view.room.x);++i) {
         total *= float(hop);
 #endif
         if (chance > 0.f) {
-            // Dust hangs in slow clouds."""))
+            // Dust hangs in slow clouds."""),
+         # The light that has bounced is gathered in a quarter of a million places, with sixty to a hundred rays from each, and that in
+         # every look. One look alone needs them. Many looks, each with rays of its own, add up to the same picture with a few in each
+         ("""        const int bulbs = 24;
+""", """        const bool shares = view.shutter.w > 8.f && view.adaptation.z == 0.f;
+        const int bulbs = shares ? clamp(int(ceil(32.f/view.shutter.w)),2,24) : 24;
+        if (shares) looks = min(looks,max(1,int(ceil(16.f/view.shutter.w))));
+"""),
+         ("""view.shutter.w <= 1.f ? 16 : view.shutter.w <= 6.f ? 6 : int(ceil(36.f/view.shutter.w));""", """view.shutter.w <= 1.f ? 4 : view.shutter.w <= 6.f ? 6 : view.shutter.w > 8.f && view.adaptation.z == 0.f ? 1 : int(ceil(36.f/view.shutter.w));"""))
 
 
 def quicker(text):
@@ -313,6 +423,21 @@ def travel(before, after, height):
     return most
 
 
+def apart(drawing, t, rested):
+    """A frame with looks of its own, from one pose if nothing moves in it. Otherwise poses go up one by one: two at once would need the
+    same corners in both."""
+    if rested is not None: return drawing.renderer.still(*drawing.pose_at(rested))
+    total, open_, (lo, hi) = drawing.plan["subframes"], drawing.plan["shutter_seconds"], drawing.within(t)
+
+    def poses():
+        last = None
+        for i in range(total):
+            one = drawing.pose_at(min(hi, max(lo, t+open_*((i+.5)/total-.5))))
+            if last is None or not alike(one, last): last = one
+            yield last
+    return drawing.renderer.submit(poses(), t)
+
+
 class Back(render.Drawing):
     """The same shot at the same moments, without what is in front."""
     main = None
@@ -321,6 +446,7 @@ class Back(render.Drawing):
         size, name = self.size, self.made["name"]
         self.renderer = self.made["renderer_type"](*size, 1024 if name == "draft" else 3072 if max(size) > 2600 else 2048, source=plain(hooks_of(self.shot)), **self.made["settings"])
         self.report["shader"] = self.renderer.shader_sha256
+        self.renderer.rests = bool(self.plan.get("stepped")) or self.plan.get("subframes", 1) == 1
 
     def survey(self, t, lo, hi):
         self.paths, self.lenses, self.next_pose = self.main.paths, self.main.lenses, None
@@ -336,6 +462,9 @@ class Back(render.Drawing):
 
     def titles(self, t): return ()
 
+    def exposure(self, t):
+        return apart(self, t, self.main.rested) if self.plan.get("stepped") else super().exposure(t)
+
 
 class Layer(render.Drawing):
     """`front` names what is in front. `parts` says which pictures are wanted: "whole", "back" or both, "whole+back"."""
@@ -343,6 +472,7 @@ class Layer(render.Drawing):
     def __init__(self, *args, front=(), parts="whole", **how):
         self.front, self.parts, self.kept, self.known, self.other = tuple(front), parts, [], OrderedDict(), None
         self.packed = bool(self.front) and "whole" in parts
+        self.rested = None                                # the moment that stands for a whole exposure in which nothing moves
         super().__init__(*args, **how)
         self.made.update(front=self.front, parts=parts)
         self.worked, self.chip = getattr(self, "chip", None), self.told_chip
@@ -358,6 +488,7 @@ class Layer(render.Drawing):
             source = (shader if self.packed else plain)(hooks_of(self.shot))
             self.renderer = self.made["renderer_type"](*size, shadow, source=source, **self.made["settings"])
             self.report["shader"] = self.renderer.shader_sha256
+            self.renderer.rests = bool(self.plan.get("stepped")) or self.plan.get("subframes", 1) == 1
         if "back" in self.parts:
             how = {k: v for k, v in self.made.items() if k not in ("front", "parts")}
             self.other = Back(self.shot, self.plan, **how)
@@ -396,8 +527,20 @@ class Layer(render.Drawing):
     def exposure(self, t):
         self.opened, self.steps = t, None
         # Poses of large scenes take a hundred megabytes and more. Only those that this frame and the next one share are kept
-        near = 1.2/max(1, self.plan["fps"])
-        for k in [k for k in self.known if abs(k-t) > near]: del self.known[k]
+        # With looks that frames share, the only new one is that of the last frame around this one
+        near, ahead = 1.2/max(1, self.plan["fps"]), t+self.memory/max(1, self.plan["fps"])
+        for k in [k for k in self.known if min(abs(k-t), abs(k-ahead)) > near]: del self.known[k]
+        self.rested = None
+        if self.plan.get("stepped"):
+            lo, hi = self.within(t)
+            self.cut, self.near = lo, {}
+            self.survey(t, lo, hi)
+            # The first and the last look of this frame. If they show the same, one pose does for all, and the chip sorts it once for its rays
+            reach = self.plan["shutter_seconds"]*(.5-.5/self.plan["subframes"])
+            ends = [super(Layer, self).pose_at(min(hi, max(lo, t+k))) for k in (-reach, reach)]
+            here = self.whole_at(t)
+            self.rested = t if all(alike(here, e) for e in ends) else None
+            return apart(self, t, self.rested)
         return super().exposure(t)
 
     def step(self, time):

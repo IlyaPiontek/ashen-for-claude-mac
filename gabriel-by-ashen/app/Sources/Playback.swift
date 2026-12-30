@@ -34,8 +34,8 @@ final class Source: @unchecked Sendable {
 /// The film as something that plays: tracks, the plan of the picture and the plan of the sound.
 struct Built {
     var composition: AVMutableComposition, picture: AVMutableVideoComposition, sound: AVMutableAudioMix
-    /// `only`: one channel alone, for an export in parts.
-    static func make(_ film: Film, only: UUID? = nil, clear: Bool = false, fixed: Bool = false, most: Int = .max) async throws -> Built {
+    /// `only`: one channel alone, for an export in parts. `layered`: front and background each on its own, also where one picture would do.
+    static func make(_ film: Film, only: UUID? = nil, clear: Bool = false, fixed: Bool = false, layered: Bool = false, most: Int = .max) async throws -> Built {
         let c = AVMutableComposition(), rate = CMTimeScale(film.fps*100), length = max(1, film.length)
         func time(_ frame: Int) -> CMTime { CMTime(value: CMTimeValue(frame*100), timescale: rate) }
         // Something has to be there from the first frame to the last, so there is a black strip below everything.
@@ -78,7 +78,7 @@ struct Built {
             if channel.kind == .picture, !channel.hidden || only != nil, !anySolo || channel.solo || only != nil {
                 var lanes: [(track: AVMutableCompositionTrack, end: Int)] = []
                 for clip in channel.clips {
-                    guard clip.words == nil, !clip.still, let origin = film.origin(clip), let source = await Source.open(origin.file), let video = source.video else { continue }
+                    guard clip.words == nil, !clip.still, let origin = film.origin(clip, layered: layered || only != nil), !origin.empty, let source = await Source.open(origin.file), let video = source.video else { continue }
                     let r = film.reach(clip, k)
                     guard let n = free(&lanes, .video, clip.start-r.front..<clip.end+r.back) else { continue }
                     try lay(clip, r, origin.from, video, lanes[n].track, source.seconds, picture: true)
@@ -205,6 +205,9 @@ enum Black {
     var drawn: (() -> Void)?                      // a new picture is there
     private var output: AVPlayerItemVideoOutput?, built: Built?
     private var film = Film(), round = 0, wish: Int?, seeking = false, rate: Float = 1
+    private var wholes: Set<UUID> = []
+    /// Somebody looks at the channels one by one, so front and background are needed each on its own.
+    var layered = false { didSet { if layered != oldValue { show(film) } } }
     private var building: Task<Void, Never>?
 
     init() { player.actionAtItemEnd = .pause; player.automaticallyWaitsToMinimizeStalling = false }
@@ -213,16 +216,16 @@ enum Black {
 
     /// Another film, or the same one with something moved.
     func show(_ new: Film, again: Bool = false) {
-        let same = !again && new.cutLike(film) && built != nil
-        film = new
+        let one = new.wholes(layered), same = !again && new.cutLike(film) && built != nil && one == wholes
+        film = new; wholes = one
         Stage.shared.set(new)
         if same { return refresh() }
         round += 1
-        let mine = round
+        let mine = round, layered = layered
         building?.cancel()
         building = Task {
             do {
-                let b = try await Built.make(new, most: 1080)
+                let b = try await Built.make(new, layered: layered, most: 1080)
                 guard mine == round, !Task.isCancelled else { return }
                 let item = AVPlayerItem(asset: b.composition)
                 item.videoComposition = b.picture

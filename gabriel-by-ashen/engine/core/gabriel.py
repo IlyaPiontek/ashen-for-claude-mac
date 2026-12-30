@@ -532,7 +532,8 @@ class Take:
             file = self.onto/"take.json"
             whole = json.loads(file.read_text())
             channels = [dict(c, file=f"{self.folder.name}/{c['file']}") for c in channels if c["role"] in ("front", "background")]
-            whole["finals"] = [*whole.get("finals", []), dict(about, channels=channels)]
+            # One picture for a take in layers does as long as front and background lie in the film as they were drawn
+            whole["finals"] = [*whole.get("finals", []), dict(about, channels=channels, **({"whole": True} if a.whole and whole.get("front") else {}))]
         else:
             file = self.folder/"take.json"
             source = Path(self.scene["path"])

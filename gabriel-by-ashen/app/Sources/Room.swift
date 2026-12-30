@@ -12,7 +12,7 @@ import UniformTypeIdentifiers
     @Published var chosen: Set<UUID> = []
     @Published private(set) var url: URL?
     @Published private(set) var edited = false
-    @Published var mode = Mode.film { didSet { Stage.shared.watched = mode == .channels; if mode == .channels { player.redraw() } } }
+    @Published var mode = Mode.film { didSet { Stage.shared.watched = mode == .channels; player.layered = mode == .channels; if mode == .channels { player.redraw() } } }
     @Published var pointing = false { didSet { if !pointing { change.clear() } else { staging = false; player.pause() } } }
     /// Working on the set of the scene under the playhead: camera, lights, weather.
     @Published var staging = false { didSet { guard staging != oldValue else { return }; if staging { pointing = false; player.pause(); mode = .film; stage() } else { onSet.clear(); sharpen() } } }
@@ -467,17 +467,18 @@ import UniformTypeIdentifiers
     @Published private(set) var drafts = 0
     private func count() { let n = film.unfinished(size, photo: photo && level == .expert).count; if n != drafts { drafts = n } }
     /// Draws what is only a draft and really used. Nothing else.
-    @discardableResult func finish(_ size: Size? = nil, quick: Bool = false, then: (() -> Void)? = nil) -> [Job] {
-        let size = size ?? self.size, photo = photo && !quick && level == .expert, all = film.unfinished(size, photo: photo, quick: quick).filter { !quick || $0.take.renderer != "trace" }
+    @discardableResult func finish(_ size: Size? = nil, quick: Bool = false, layered: Bool = false, then: (() -> Void)? = nil) -> [Job] {
+        let size = size ?? self.size, photo = photo && !quick && level == .expert, all = film.unfinished(size, photo: photo, quick: quick, layered: layered).filter { !quick || $0.take.renderer != "trace" }
         guard !all.isEmpty else { then?(); return [] }
         var left = all.count, good = true
-        return all.map { take, frames in
+        return all.map { take, frames, whole in
             let s = take.renderer == "trace" && size == .k4 ? Size.full : size
             // A draft may have fewer frames a second than the film. The finished stretch has as many as the film, and begins and ends no later
             let rate = quick ? take.fps : take.rate(for: film.fps), k = rate/take.fps
             var o = ["--onto", take.folder, "--from", String(format: "%.5f", (Double(frames.lowerBound)*k+0.001).rounded(.down)/rate), "--to", String(format: "%.5f", (Double(frames.upperBound)*k-0.001).rounded(.up)/rate), "--size", s.rawValue, "--no-sound"]
             if take.renderer == "studio" { o += ["--fps", "\(Int(rate.rounded()))", "--quality", quick ? "quick" : photo ? "photo" : take.quality == "standard" ? "film" : take.quality] }
-            if !take.front.isEmpty { o += ["--front", take.front.joined(separator: ",")]; if take.by_hand == true { o.append("--by-hand") } } else { o.append("--whole") }
+            // Front and background that lie as they were drawn are one picture. Whoever changes one of them later gets both on their own again
+            if !take.front.isEmpty, !whole { o += ["--front", take.front.joined(separator: ",")]; if take.by_hand == true { o.append("--by-hand") } } else { o.append("--whole") }
             return engine.draw(take.drawnFrom, "\(take.title), final", o) { path in
                 left -= 1
                 if path == nil { good = false } else { self.player.show(self.film, again: true); self.count() }
@@ -494,6 +495,6 @@ import UniformTypeIdentifiers
         guard p.runModal() == .OK, let u = p.url else { return }
         player.pause()
         let this = film
-        if finished { finish { self.exporter.start(this, format, to: u) } } else { exporter.start(this, format, to: u) }
+        if finished { finish(layered: format == .parts) { self.exporter.start(this, format, to: u) } } else { exporter.start(this, format, to: u) }
     }
 }
