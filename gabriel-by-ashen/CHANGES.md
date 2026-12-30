@@ -1,5 +1,16 @@
 # What is new
 
+## 1.3.1
+
+Beginner mode is simpler still.
+
+- "New film" is at the top right, always. The film that was open is kept, and what is drawn for it goes on
+- Only films, no projects. "My films" shows all of them with their pictures, the newest first, wherever they lie. A film that is still being made is there too
+- One question about the picture: landscape or portrait, with a phone on its side or upright. Every new film is Full HD
+- The first page is only your sentence. Ready scenes are offered only where neither Claude nor ChatGPT is installed
+
+Projects, sizes, shapes and frames a second are in Expert mode, as before.
+
 ## 1.3
 
 Beginner mode is new. Everything is clicked, slid, added or said.

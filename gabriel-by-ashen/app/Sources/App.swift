@@ -94,19 +94,23 @@ struct Orders: Commands {
     @ObservedObject var engine: Engine
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
-            Button("New Film") { room.new() }.keyboardShortcut("n")
-            Button("New Project…") { room.founding = Founding() }.keyboardShortcut("n", modifiers: [.command, .option])
-            Button("New Scene…") { room.inventing = true }.keyboardShortcut("n", modifiers: [.command, .shift])
+            Button("New Film") { if room.level == .beginner { room.another() } else { room.new() } }.keyboardShortcut("n")
+            if room.level == .expert {
+                Button("New Project…") { room.founding = Founding() }.keyboardShortcut("n", modifiers: [.command, .option])
+                Button("New Scene…") { room.inventing = true }.keyboardShortcut("n", modifiers: [.command, .shift])
+            }
             Button("Open…") { room.open() }.keyboardShortcut("o")
-            Button("Import…") { room.bringIn() }.keyboardShortcut("i")
-            Divider()
-            Button("Find an Action…") { room.searching.toggle() }.keyboardShortcut("k")
+            if room.level == .expert {
+                Button("Import…") { room.bringIn() }.keyboardShortcut("i")
+                Divider()
+                Button("Find an Action…") { room.searching.toggle() }.keyboardShortcut("k")
+            }
         }
         CommandGroup(replacing: .saveItem) {
             Button("Save") { room.save() }.keyboardShortcut("s").disabled(room.film.isEmpty)
             Button("Save As…") { room.saveAs() }.keyboardShortcut("s", modifiers: [.command, .shift]).disabled(room.film.isEmpty)
             Divider()
-            Button("Export…") { room.exporting = true }.keyboardShortcut("e").disabled(room.film.isEmpty)
+            Button(room.level == .beginner ? "Save Film…" : "Export…") { if room.level == .beginner { room.export(.h264, finished: true) } else { room.exporting = true } }.keyboardShortcut("e").disabled(room.film.isEmpty)
         }
         CommandGroup(replacing: .undoRedo) {
             Button("Undo") { if room.level == .beginner { room.back() } else { room.undo() } }.keyboardShortcut("z").disabled(!room.canUndo)
@@ -127,10 +131,12 @@ struct Orders: Commands {
             }.disabled(room.level == .beginner)
         }
         CommandGroup(before: .toolbar) {
-            Button("Film") { room.mode = .film }.keyboardShortcut("1")
-            Button("Channels") { room.mode = .channels }.keyboardShortcut("2")
-            Button("Frames") { room.mode = .frames }.keyboardShortcut("3")
-            Divider()
+            if room.level == .expert {
+                Button("Film") { room.mode = .film }.keyboardShortcut("1")
+                Button("Channels") { room.mode = .channels }.keyboardShortcut("2")
+                Button("Frames") { room.mode = .frames }.keyboardShortcut("3")
+                Divider()
+            }
             ForEach(Level.allCases, id: \.self) { l in Toggle(l.name, isOn: Binding(get: { room.level == l }, set: { if $0 { room.level = l } })) }
             Divider()
             Button("Statistics") { room.counting = true }.keyboardShortcut("i", modifiers: [.command, .shift])
@@ -203,8 +209,8 @@ struct Main: View {
         HStack(spacing: 10) {
             Color.clear.frame(width: 68)
             if room.level == .beginner { Shelf(room: room) }
-            if let p = projects.now { Text(p.name).font(.system(size: 13)).foregroundStyle(Color.dim).lineLimit(1); Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Color.faint) }
-            Text(room.film.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.egg).lineLimit(1)
+            if room.level == .expert, let p = projects.now { Text(p.name).font(.system(size: 13)).foregroundStyle(Color.dim).lineLimit(1); Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Color.faint) }
+            Text(room.level == .beginner ? room.called : room.film.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.egg).lineLimit(1)
             if room.edited && room.url == nil && !room.film.isEmpty { Text("not saved").font(.system(size: 11)).foregroundStyle(Color.dim) }
             Spacer()
             if exporter.running { ProgressView(value: exporter.done).frame(width: 110).tint(.gold); Text(exporter.what).font(.system(size: 11)).foregroundStyle(Color.dim).lineLimit(1); Button("Stop") { exporter.stop() }.buttonStyle(Soft(small: true)) }
@@ -217,7 +223,8 @@ struct Main: View {
             if room.level == .expert { Button { room.searching = true } label: { Image(systemName: "command") }.buttonStyle(Icon(size: 24)).help("Find anything the app can do (Command K)").accessibilityLabel("Find an action") }
             else { SettingsLink { Image(systemName: "gearshape") }.buttonStyle(Icon(size: 24)).help("Settings").accessibilityLabel("Settings") }
             Button { Shade.set(scheme == .dark ? .light : .dark) } label: { Image(systemName: scheme == .dark ? "sun.max" : "moon") }.buttonStyle(Icon(size: 24)).help(scheme == .dark ? "Light" : "Dark").accessibilityLabel(scheme == .dark ? "Light appearance" : "Dark appearance")
-            Button { if room.level == .beginner { room.export(.h264, finished: true) } else { room.exporting = true } } label: { Label(room.level == .beginner ? "Save film" : "Export", systemImage: "square.and.arrow.up") }.buttonStyle(Soft(strong: true, small: true)).disabled(room.film.isEmpty || exporter.running).spot("save")
+            if room.level == .beginner { Button { room.another() } label: { Label("New film", systemImage: "plus") }.buttonStyle(Soft(strong: room.film.isEmpty, small: true)).help("Begin a new film (Command N). This one is kept") }
+            if room.level == .expert || !room.film.isEmpty { Button { room.level == .beginner ? room.export(.h264, finished: true) : (room.exporting = true) } label: { Label(room.level == .beginner ? "Save film" : "Export", systemImage: "square.and.arrow.up") }.buttonStyle(Soft(strong: true, small: true)).disabled(room.film.isEmpty || exporter.running).spot("save") }
         }.padding(.horizontal, 12).frame(height: 38).background(Color.panel).overlay(alignment: .bottom) { Rectangle().fill(Color.line).frame(height: 1) }.gesture(WindowDragGesture())
     }
     private var bottom: some View {
@@ -241,20 +248,6 @@ struct Main: View {
                 Timeline(room: room, player: player, hold: holder) { away = $0 }
             }.background(Color.line)
         }
-    }
-}
-
-/// The films and projects, for whoever does not have them on the left.
-struct Shelf: View {
-    @ObservedObject var room: Room
-    @State private var open = false
-    var body: some View {
-        Button { open.toggle() } label: { Label("My films", systemImage: "square.grid.2x2") }.buttonStyle(Soft(small: true)).popover(isPresented: $open, arrowEdge: .bottom) {
-            VStack(spacing: 10) {
-                ProjectsList(room: room, projects: room.projects, word: "").frame(height: 420)
-                HStack { Button { open = false; room.new() } label: { Label("New film", systemImage: "plus") }.buttonStyle(Soft(strong: true)); Button { open = false; room.founding = Founding() } label: { Label("New project", systemImage: "folder.badge.plus") }.buttonStyle(Soft()) }
-            }.padding(12).frame(width: 300).presentationBackground(Color.panel)
-        }.onChange(of: room.url) { open = false }
     }
 }
 

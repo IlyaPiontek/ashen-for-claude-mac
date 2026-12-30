@@ -17,7 +17,7 @@ import UniformTypeIdentifiers
     /// Working on the set of the scene under the playhead: camera, lights, weather.
     @Published var staging = false { didSet { guard staging != oldValue else { return }; if staging { pointing = false; player.pause(); mode = .film; stage() } else { onSet.clear(); sharpen() } } }
     /// All of the app, or only the picture and somebody to talk to.
-    @Published var level = Level.now { didSet { guard level != oldValue else { return }; UserDefaults.standard.set(level.rawValue, forKey: "level"); staging = false; pointing = false; change.clear(); talk.open = true; chosen = []; mode = .film; sharpen() } }
+    @Published var level = Level.now { didSet { guard level != oldValue else { return }; UserDefaults.standard.set(level.rawValue, forKey: "level"); staging = false; pointing = false; change.clear(); talk.open = true; chosen = []; mode = .film; if level == .beginner, film.isEmpty { clean() }; sharpen() } }
     let talk = Talk()
     @Published var zoom = 6.0                     // points a frame has on the timeline
     @Published var snap = true
@@ -32,6 +32,7 @@ import UniformTypeIdentifiers
     var shown: Take? { under(player.frame)?.take }
     @Published var founding: Founding?            // a project that somebody makes or changes
     @Published var searching = false
+    @Published var asked = 0                     // how often somebody asked for a new film, in Beginner mode
     @Published var adding = false                // the next scene, in Beginner mode
     @Published var counting = false              // the page with the statistics
     @Published private(set) var sharp: (frame: Int, image: CGImage, of: String, scene: String)?
@@ -115,6 +116,7 @@ import UniformTypeIdentifiers
         if let url { save(to: url) } else if !film.isEmpty, let d = try? Self.written(film) { try? d.write(to: URL(fileURLWithPath: safe), options: .atomic) }
     }
     func wake() {
+        defer { if level == .beginner, film.isEmpty { clean() } }
         projects.read()
         let d = UserDefaults.standard
         if let c = FileManager.default.contents(atPath: safe), let f = try? Self.read(c) { projects.enter(nil); film = f; player.show(f); edited = true; count(); return }
@@ -246,11 +248,12 @@ import UniformTypeIdentifiers
     /// Draws a scene and lays it into the film when it is there.
     func draw(_ scene: SceneRow, _ options: [String], at frame: Int? = nil, for to: Desk? = nil, work: String = Home.work, then: ((Bool) -> Void)? = nil) {
         let to = to ?? desk
-        engine.draw(scene.path, scene.title, options, work: work) { path in
+        let job = engine.draw(scene.path, scene.title, options, work: work) { path in
             then?(path != nil)
             guard let path, let take = Take.now(path) else { return }
             self.lay(take, at: frame, for: to)
         }
+        job.desk = to
     }
     /// A change to the film that something was drawn for. When another one lies on the table by now, it is changed in its file.
     private func deliver(_ to: Desk, _ what: (inout Film) -> Void) {
