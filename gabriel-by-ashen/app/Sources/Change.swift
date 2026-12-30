@@ -1,4 +1,5 @@
 import AppKit
+import simd
 import SwiftUI
 
 typealias Row = [String: Any]
@@ -44,10 +45,10 @@ typealias Row = [String: Any]
     func end() { program?.close(); program?.stop() }
 
     /// A picture of a scene at a second, as it is or with changes.
-    func look(_ scene: String, _ at: Double, _ size: CGSize, hand: Row = [:], quick: Bool = false) async throws -> CGImage {
+    func look(_ scene: String, _ at: Double, _ size: CGSize, hand: Row = [:], quick: Bool = false, more: Row = [:]) async throws -> CGImage {
         let out = Home.caches+"/look-\(UUID().uuidString.prefix(8)).jpg"
         defer { try? FileManager.default.removeItem(atPath: out) }
-        _ = try await ask(["do": "look", "scene": scene, "at": at, "size": [Int(size.width), Int(size.height)], "shape": size.width/size.height, "out": out, "hand": hand, "quick": quick])
+        _ = try await ask(more.merging(["do": "look", "scene": scene, "at": at, "size": [Int(size.width), Int(size.height)], "shape": size.width/size.height, "out": out, "hand": hand, "quick": quick]) { $1 })
         guard let d = FileManager.default.contents(atPath: out), let s = CGImageSourceCreateWithData(d as CFData, nil), let i = CGImageSourceCreateImageAtIndex(s, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) else { throw Trouble("No picture came.") }
         return i
     }
@@ -171,6 +172,7 @@ enum Plan {
     static func environment() -> [String: String] {
         // no key, so it is the plan and never an API, and nothing of a tool that this app may have been opened from
         var e = ProcessInfo.processInfo.environment.filter { k in !["CLAUDE", "ANTHROPIC", "OPENAI", "CODEX", "GABRIEL_", "DYLD_"].contains { k.key.hasPrefix($0) } }
+        e["BASH_DEFAULT_TIMEOUT_MS"] = "330000"                      // a picture of a large scene may take a while, and one after another is drawn
         e["PATH"] = NSHomeDirectory()+"/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
         return e
     }
@@ -294,7 +296,7 @@ enum Plan {
         `./gabriel still . --at SECONDS --size hd --out look.jpg` builds it and draws one moment. Look at that picture and correct what is wrong before you end.
         """ : """
         The scene is \(file), for Ashen's studio renderer. What a scene can hold is in \(e)/studio/DIRECTING.md and \(e)/studio/STUDIO.md, with more in the other .md files there, and \(e)/studio/examples has many scenes. \
-        `./gabriel still \(file) --at SECONDS --size hd --out look.jpg` draws one moment. Look at that picture and correct what is wrong before you end. When this command is not allowed here, check the file with care instead.
+        `./gabriel still \(file) --at SECONDS --size hd --out look.jpg` draws one moment. Look at that picture and correct what is wrong before you end. It draws one after another, never several at once, so a few well chosen moments are enough. When this command is not allowed here, check the file with care instead.
         """
     }
 }
@@ -307,6 +309,14 @@ enum Plan {
     @Published var words = ""
     @Published var who = Who(rawValue: UserDefaults.standard.string(forKey: "who") ?? "") ?? .local { didSet { UserDefaults.standard.set(who.rawValue, forKey: "who") } }
     @Published private(set) var hand: [String: Row] = [:]
+    /// What is on the set, when it is not what the file says: the sky, the weather, the camera.
+    @Published private(set) var dress: Dressing?
+    /// The looks that a wish asked for. They lie over the film and are not in the scene.
+    private(set) var grades: [Grade] = []
+    /// Whether the last wish changed the scene, and not only the look of the film.
+    private(set) var touched = true
+    /// Whether what is going on was a click on a button, which needs no words.
+    private(set) var quick = false
     @Published private(set) var before: CGImage?
     @Published private(set) var after: CGImage?
     @Published private(set) var busy: String?
@@ -322,7 +332,9 @@ enum Plan {
     /// What the changes used that are not in the books yet.
     private let bill = Usage.Bill()
     private var spent = 0.0, orders = 0, asked: [String] = []
-    var changed: Bool { copy != nil || !hand.isEmpty }
+    var changed: Bool { copy != nil || !hand.isEmpty || dress != nil }
+    /// Whether something was kept that is not wanted any more.
+    var undone: Bool { !changed && kept != nil }
     var scene: String { copy ?? spot?.take.drawnFrom ?? "" }
     /// A film in a folder: written in C++, and changed as a whole.
     var isFolder: Bool { spot.map { $0.take.renderer != "studio" } ?? false }
@@ -330,7 +342,8 @@ enum Plan {
 
     func clear() {
         let was = spot, last = kept == nil ? nil : after
-        settle(kept ?? spot?.take.source); task?.cancel(); task = nil; spot = nil; fields = []; hand = [:]; before = nil; after = nil; copy = nil; kept = nil; session = nil; busy = nil; trouble = nil; said = nil; showBefore = false; Self.sweep()
+        showing?.cancel()
+        settle(kept ?? spot?.take.source); task?.cancel(); task = nil; spot = nil; fields = []; hand = [:]; dress = nil; ground = nil; grades = []; steady = nil; before = nil; after = nil; copy = nil; kept = nil; session = nil; busy = nil; trouble = nil; said = nil; showBefore = false; Self.sweep()
         if let was { left?(was, last) }
     }
     /// Told when a thing is let go of, with its last picture if the change was kept.
@@ -351,14 +364,15 @@ enum Plan {
     func point(_ take: Take, _ clip: UUID, frame: Int, at: Double, x: Double, y: Double) {
         let same = spot?.take == take && changed
         if !same { clear() }
-        trouble = nil
+        trouble = nil; showing?.cancel()
         let old = spot
+        if old?.at != at { ground = nil }
         spot = Spot(take: take, clip: clip, frame: frame, at: at, x: x, y: y, name: "", title: "Looking", box: nil, note: "")
         task?.cancel()
         task = Task {
             do {
                 if take.renderer != "studio" { try await pickTrace(take, at, x, y) } else {
-                    let r = try await Bench.shared.ask(["do": "pick", "scene": scene, "at": at, "spot": [x, y], "shape": Double(take.width)/Double(take.height), "hand": hand])
+                    let r = try await Bench.shared.ask(along(["do": "pick", "scene": scene, "at": at, "spot": [x, y], "shape": Double(take.width)/Double(take.height), "hand": hand]))
                     try Task.checkCancellation()
                     let b = (r["box"] as? [Double]).flatMap { $0.count == 4 ? CGRect(x: $0[0], y: $0[1], width: $0[2]-$0[0], height: $0[3]-$0[1]) : nil }
                     spot?.name = r["name"] as? String ?? "light"; spot?.title = r["title"] as? String ?? "Something"; spot?.box = b
@@ -381,7 +395,7 @@ enum Plan {
         guard let spot else { return }
         var all: [Field] = []
         for name in [spot.name]+(spot.name == "light" ? [] : ["light"]) {
-            guard let r = try? await Bench.shared.ask(["do": "fields", "scene": scene, "at": spot.at, "name": name, "hand": hand]) else { continue }
+            guard let r = try? await Bench.shared.ask(along(["do": "fields", "scene": scene, "at": spot.at, "name": name, "hand": hand], view: false)) else { continue }
             all += (r["fields"] as? [Row] ?? []).compactMap { Field(r["name"] as? String ?? name, $0) }
         }
         try Task.checkCancellation()
@@ -410,7 +424,7 @@ enum Plan {
     func now(_ f: Field) -> Any? { hand[f.thing]?[f.path] ?? f.value }
     func set(_ f: Field, _ v: Any?) {
         if let v { hand[f.thing, default: [:]][f.path] = v } else { hand[f.thing]?[f.path] = nil; if hand[f.thing]?.isEmpty == true { hand[f.thing] = nil } }
-        said = nil
+        said = nil; showing?.cancel()
         Task { await draw() }
     }
     /// The picture with the changes. While one is drawn, only the last wish counts.
@@ -421,10 +435,298 @@ enum Plan {
         defer { drawing = false }
         repeat {
             again = false
-            do { after = changed ? try await Bench.shared.look(scene, spot.at, size, hand: hand) : nil; trouble = nil } catch { trouble = error.localizedDescription }
+            do { after = changed || undone ? try await Bench.shared.look(scene, spot.at, size, hand: hand, more: along([:])) : nil; steady = after; trouble = nil } catch { trouble = error.localizedDescription }
         } while again
     }
-    func undo() { hand = [:]; copy = nil; session = nil; after = nil; said = nil; trouble = nil; Self.sweep(); Task { try? await readFields() } }
+    func undo() { showing?.cancel(); steady = nil; hand = [:]; dress = nil; ground = nil; copy = nil; session = nil; after = nil; said = nil; trouble = nil; Self.sweep(); Task { try? await readFields() } }
+
+    // MARK: at once
+
+    /// What this moment is like before anything is changed: the film's own camera, what is on the set, how far one sees, and whether there is a roof.
+    struct Ground { var camera: Shot, set: Dressing, seconds: Double, reach: Double, roofed: Bool, cuts: Bool, painted: Bool }
+    private(set) var ground: Ground?
+    private var showing: Task<Void, Never>?
+    /// The last picture of this very moment, and not one of a camera that is just being shown.
+    private var steady: CGImage?
+    private static let up = Place(0, 0, 1)
+    private var shape: Double { size.width/size.height }
+
+    /// A question together with what is on the set by now.
+    private func along(_ q: Row, view: Bool = true, at: Double? = nil) -> Row {
+        guard let dress else { return q }
+        var q = q
+        q["set"] = dress.row
+        if view, let s = dress.shot(at: at ?? spot?.at ?? 0) { q["view"] = s.row }
+        return q
+    }
+    private func written(_ q: Row) -> Row {
+        var q = q
+        q["do"] = "write"; q["hand"] = hand
+        if let dress { q["set"] = dress.row }
+        return q
+    }
+    /// How far one sees from here in the middle of the picture. Nothing is as far as what the camera looks at.
+    private func free(_ s: Shot, _ set: Dressing, at: Double) async throws -> Double? {
+        var bare = set
+        bare.camera = []
+        let r = try await Bench.shared.ask(["do": "where", "scene": scene, "at": at, "shape": shape, "spot": [0.5, 0.5], "view": s.row, "set": bare.row, "hand": hand])
+        guard r["hit"] as? Bool == true, let p = Place(any: r["at"]) else { return nil }
+        return simd_length(p-s.eye)
+    }
+    /// The scene's own camera at a second, whatever somebody did with it.
+    private func own(_ t: Double, _ set: Dressing) async throws -> (Shot, Row) {
+        var bare = set
+        bare.camera = []
+        var q: Row = ["do": "set", "scene": scene, "at": t, "shape": shape, "hand": hand]
+        if !set.camera.isEmpty { q["set"] = bare.row }
+        let r = try await Bench.shared.ask(q)
+        guard let s = Shot(r["camera"] as? Row, up: Self.up) else { throw Instant.Unfit("The camera of this scene could not be read.") }
+        return (s, r)
+    }
+    private func stand() async throws -> Ground {
+        if let ground { return ground }
+        guard let spot else { throw CancellationError() }
+        let first = try await Bench.shared.ask(["do": "set", "scene": scene, "at": spot.at, "shape": shape])
+        let set = Dressing(first["set"] as? Row, up: Self.up), camera = try await own(spot.at, set).0, far = try await free(camera, set, at: spot.at)
+        // A roof is over the camera and over what it looks at
+        var roofs = 0
+        for p in [camera.eye, camera.eye+camera.ahead*min(far ?? camera.distance, camera.distance)*0.8] {
+            var s = camera
+            s.eye = p; s.target = p+Place(0.02, 0.02, 1); s.fov = 40; s.roll = 0
+            if let high = try await free(s, set, at: spot.at), high < max(30, camera.distance*12) { roofs += 1 }
+        }
+        let text = (try? String(contentsOfFile: scene, encoding: .utf8)) ?? ""
+        let cuts = scene.hasSuffix(".json") ? ((try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? Row)?["cuts"] is [Any] : text.contains(#/(?m)^CUTS\s*=\s*[\[(]\s*[^\])\s]/#)
+        let g = Ground(camera: camera, set: set, seconds: (first["seconds"] as? NSNumber)?.doubleValue ?? spot.take.seconds, reach: far ?? camera.distance, roofed: roofs == 2, cuts: cuts, painted: scene.hasSuffix(".py") && text.contains(#/(?m)^\s*(GLSL_)?SKY\s*=/#))
+        ground = g
+        return g
+    }
+    /// What is on the set now, for whoever shows it.
+    var dressing: Dressing? { spot == nil ? nil : dress ?? ground?.set }
+
+    /// A wish that needs nobody to think. Whether it was one, and is done.
+    private func alone(_ order: String) async throws -> Bool {
+        guard let spot, !isFolder else { return false }
+        let about: Subject = ["world", ""].contains(spot.name) ? .whole : clothes == nil ? .thing(spot.name) : .person(spot.name)
+        var known = Instant.read(order, about: about)
+        if known == nil, let r = try? await Bench.shared.ask(["do": "things", "scene": scene, "at": spot.at, "shape": shape]) {
+            known = Instant.read(order, about: about, names: (r["things"] as? [Row] ?? []).compactMap { $0["name"] as? String })
+        }
+        guard let known else { return false }
+        busy = "Changing it here"
+        let real = known.acts.filter { !$0.isGrade }
+        if !real.isEmpty { do { try await act(real) } catch let e { if e is CancellationError || Task.isCancelled { throw CancellationError() }; return false } }
+        touched = !real.isEmpty
+        grades = known.acts.compactMap { if case .grade(let g) = $0 { g } else { nil } }
+        said = Instant.said(known.acts, known.tongue)
+        return true
+    }
+    /// The same from a button.
+    func quickly(_ acts: [Act], then: @escaping @MainActor (Error?) -> Void) {
+        guard busy == nil else { return }
+        trouble = nil; said = nil; showBefore = false; grades = []; quick = true; showing?.cancel(); busy = "Changing it here"
+        let looking = task
+        task = Task {
+            var wrong: Error?
+            await looking?.value
+            do { try Task.checkCancellation(); before = steady ?? before; try await act(acts) } catch { wrong = Task.isCancelled ? CancellationError() : error }
+            busy = nil
+            then(wrong)
+        }
+    }
+
+    /// Writes such a wish into the scene and looks at it. When nothing of it can be seen, it was not the right way.
+    private func act(_ acts: [Act]) async throws {
+        guard let spot, !isFolder else { throw Instant.Unfit("Only scenes of the studio can be changed this way.") }
+        let g = try await stand(), was = (hand, dress, steady)
+        // In a scene in Python only what was put there by hand is on the set. In the other kind it is one with what the scene has by itself
+        let code = scene.hasSuffix(".py")
+        var d = dress ?? g.set, moved = false
+        func undone(_ e: Error) -> Error { (hand, dress, after) = was; steady = was.2; trouble = nil; return e }
+        do {
+            for a in acts {
+                switch a {
+                case .hour(let h): try hour(h, g, &d)
+                case .fall(let kind, let much):
+                    if kind != nil, g.roofed { throw Instant.Unfit("There is a roof over this scene, so nothing falls into it.") }
+                    d.weather = kind.map { .init(kind: $0, amount: much) } ?? .init(kind: g.set.weather.kind == "own" && dress?.weather != g.set.weather && dress != nil ? "own" : "none")
+                case .mist(let m): d.fog = m.map { round4(min(2, $0/max(0.05, g.reach))) } ?? (code ? (d.fog == nil ? 0 : nil) : g.set.fog == d.fog ? 0 : g.set.fog)
+                case .wind(let w):
+                    let r = g.camera.level.right
+                    d.wind = w.map { SIMD2(round4(r.x*$0), round4(r.y*$0)) } ?? (code ? (d.wind == nil ? .zero : nil) : g.set.wind == d.wind ? .zero : g.set.wind)
+                case .move(let m):
+                    guard let m else { d.camera = []; d.move = nil; break }
+                    if g.cuts { throw Instant.Unfit("This scene cuts from one camera to another.") }
+                    d.camera = try await way(m, g, d, to: acts.lazy.compactMap { if case .at(let n) = $0 { n } else { nil } }.first); d.move = m.rawValue; moved = true
+                case .grade, .at: break
+                case .thing(let name, let t): try await trait(name, t)
+                }
+                try Task.checkCancellation()
+            }
+            dress = d == g.set ? nil : d
+            while drawing { try await Task.sleep(for: .milliseconds(20)) }
+            let old = was.2 ?? before, new = try await Bench.shared.look(scene, spot.at, size, hand: hand, more: along([:]))
+            try Task.checkCancellation()
+            if let old, !moved, !acts.allSatisfy(\.isOff) {
+                let small = acts.contains { if case .thing = $0 { true } else { false } }, s = Seen.difference(old, new, fine: small)
+                if s.share < (small ? 0.00004 : 0.003) { throw Instant.Unfit("That cannot be seen in this scene.") }
+                if acts.contains(.hour(.night)), s.now > max(60, s.was*0.9) { throw Instant.Unfit("It would not look like night here.") }
+                if s.now < 5, s.was > 11 { throw Instant.Unfit("It would be too dark to see anything.") }
+            }
+            after = new; steady = new
+        } catch { throw undone(error) }
+        if moved { show() }
+    }
+    private func hour(_ h: Hour?, _ g: Ground, _ d: inout Dressing) throws {
+        if g.roofed, h != .lamp, h != nil { throw Instant.Unfit("This scene is indoors, where one does not see the sky.") }
+        if g.painted, h != .lamp, h != nil { throw Instant.Unfit("This scene has a sky of its own that was painted for it.") }
+        let mist = round4(min(2, 0.17/max(0.05, g.reach)))
+        if d.fog == mist, h != .morning { d.fog = g.set.fog }                    // that of the morning goes with it
+        d.lamps.removeAll { $0.id == "one-lamp" }
+        d.hour = nil
+        guard let h else { d.sky = nil; d.hour = g.set.sky == nil ? g.set.hour : nil; return }
+        let look = g.camera.around+180, side = min(25, atan(g.camera.slope*shape)*180 / .pi*0.88)
+        func sky(_ a: Double, _ up: Double, _ clouds: Double = 0) -> Dressing.Sky { .init(around: round4((look+a).truncatingRemainder(dividingBy: 360)), high: up, clouds: clouds) }
+        switch h {
+        case .morning: d.sky = sky(side, 8); d.fog = mist
+        case .day: d.sky = sky(150, 46, 0.12)
+        case .evening: d.sky = sky(-side, 4)
+        case .night: d.sky = sky(-50, -30)
+        case .grey: d.sky = sky(-20, 28, 0.9)
+        case .lamp:
+            d.sky = .init(dark: true)
+            var s = g.camera
+            if g.reach < s.distance*0.5 || g.reach > s.distance*2 { s.target = s.eye+s.ahead*min(g.reach, 12) }
+            let to = s.target
+            s.stand(around: s.around-42, rise: 38, distance: s.distance*0.7)
+            d.lamps.append(.init(id: "one-lamp", position: s.eye, color: "#ffb46a", power: round4(OnSet.bright*s.distance*s.distance), radius: round4(max(0.002, s.distance*0.03)), aim: nil))
+            _ = to
+        }
+    }
+
+    /// Where the camera is at some seconds when it moves like this. It goes along with the film's own one.
+    private func way(_ m: Move, _ g: Ground, _ d: Dressing, to name: String?) async throws -> [Dressing.Key] {
+        guard let spot else { throw CancellationError() }
+        let end = max(0.1, g.seconds), steps = m == .around ? 8 : 6
+        var dist = g.camera.distance
+        var own: [(t: Double, q: Double, s: Shot)] = []
+        for k in 0...steps { let q = Double(k)/Double(steps); own.append((round4(end*q), q, try await self.own(min(end-0.001, end*q), g.set).0)) }
+        var there = g.reach > dist*0.3 && g.reach < dist*1.7                   // whether what it looks at is a thing, or only a direction
+        // What was named or clicked, or somebody's face, rather than the middle of the picture
+        var aim = Place(0, 0, 0)
+        if m != .wider, m != .opening {
+            var at: [Double]?
+            let all = (try? await Bench.shared.ask(["do": "things", "scene": scene, "at": spot.at, "shape": shape]))?["things"] as? [Row] ?? []
+            func box(_ r: Row) -> [Double]? { (r["box"] as? [Any])?.compactMap { ($0 as? NSNumber)?.doubleValue } }
+            if let name {
+                guard let b = all.first(where: { $0["name"] as? String == name }).flatMap(box), b.count == 4 else { throw Instant.Unfit("That is not in the picture at this moment.") }
+                at = [(b[0]+b[2])/2, (b[1]+b[3])/2]
+            }
+            else if !["world", "", "light", "water"].contains(spot.name) { at = [spot.x, spot.y] }
+            else if m == .closer, let b = all.filter({ $0["kind"] as? String == "person" }).compactMap(box).filter({ $0.count == 4 && $0[0] < 0.62 && $0[2] > 0.38 && $0[3]-$0[1] > 0.2 }).max(by: { $0[3]-$0[1] < $1[3]-$1[1] }) { at = [(b[0]+b[2])/2, b[1]+(b[3]-b[1])*0.17] }
+            if let at, let r = try? await Bench.shared.ask(["do": "where", "scene": scene, "at": spot.at, "shape": shape, "spot": at, "view": g.camera.row, "hand": hand]), r["hit"] as? Bool == true, let p = Place(any: r["at"]) {
+                let far = simd_length(p-g.camera.eye)
+                if name != nil || far < g.reach*3 { aim = p-g.camera.target; there = true; if m != .closer { dist = max(far, dist*0.35) } }
+            } else if name != nil { throw Instant.Unfit("That is not in the picture at this moment.") }
+        }
+        func behind(_ s: Shot, _ far: Double, at t: Double) async throws -> Double {
+            var b = s
+            b.target = s.eye-s.ahead; b.roll = 0
+            return min(far, (try await free(b, d, at: t) ?? far*2)*0.7)
+        }
+        func keys(_ f: (Double, Shot) -> Shot) -> [Dressing.Key] { own.map { .init(t: $0.t, shot: f($0.q, $0.s)) } }
+        switch m {
+        case .closer:
+            if aim != Place(0, 0, 0) { return keys { q, s in var n = s; let to = s.target+aim; n.target = s.target+aim*min(1, q*1.4); n.eye = s.eye+(to-s.eye)*(0.52*q); return n } }
+            if there { let k = min(0.5, max(0.12, 0.55*g.reach/dist)); return keys { q, s in var n = s; n.closer(1-k*q); return n } }
+            let far = 0.35*g.reach
+            return keys { q, s in var n = s; let step = s.ahead*(far*q); n.eye += step; n.target += step; return n }
+        case .wider:
+            let back = try await behind(own.last!.s, 0.9*max(dist, there ? 0 : g.reach*0.2), at: end-0.001)
+            guard back > dist*0.15 else { throw Instant.Unfit("There is no room behind the camera.") }
+            return keys { q, s in var n = s; n.eye -= s.ahead*(back*q); return n }
+        case .opening:
+            guard there else { throw Instant.Unfit("The camera looks at nothing in particular here.") }
+            let back = try await behind(own.last!.s, 0.5*dist, at: end-0.001), near = min(0.5, max(0.1, 0.55*g.reach/dist))
+            return keys { q, s in var n = s; n.eye -= s.ahead*(-near*dist*(1-q)+back*q); return n }
+        case .above, .low:
+            guard there else { throw Instant.Unfit("The camera looks at nothing in particular here.") }
+            for rise in m == .above ? [64.0, 52, 42] : [3.0, 8] {
+                func from(_ q: Double, _ s: Shot) -> Shot { var n = s; n.target += aim; n.stand(around: s.around+14*(q-0.5), rise: rise, distance: dist*(m == .above ? 1.1 : 1)); n.roll = 0; return n }
+                var good = true
+                for o in [own[0], own[steps/2], own[steps]] where good { if let f = try await free(from(o.q, o.s), d, at: min(end-0.001, o.t)), f < dist*0.5 { good = false } }
+                if good { return keys(from) }
+            }
+            throw Instant.Unfit("Something is in the way there.")
+        case .around:
+            guard there else { throw Instant.Unfit("The camera looks at nothing in particular here.") }
+            for (rise, k) in [(max(6, g.camera.rise), 1.0), (20, 1), (32, 1), (32, 0.75), (46, 0.9)] {
+                func from(_ q: Double, _ s: Shot) -> Shot { var n = s; n.target += aim; n.stand(around: own[0].s.around+360*q, rise: rise, distance: dist*k); n.roll = 0; return n }
+                var good = true
+                for o in own.dropLast() where good { if let f = try await free(from(o.q, o.s), d, at: min(end-0.001, o.t)), f < dist*k*0.42 { good = false } }
+                if good { return keys(from) }
+            }
+            throw Instant.Unfit("Something is in the way there.")
+        }
+    }
+    /// The way of the camera, at once and about as fast as it will be in the film.
+    private func show() {
+        showing?.cancel()
+        guard let from = spot, let dress, let end = dress.camera.last?.t, end > 0.2 else { return }
+        let scene = scene, hand = hand, small = CGSize(width: (size.width*0.75/2).rounded()*2, height: (size.height*0.75/2).rounded()*2)
+        showing = Task {
+            let fast = max(1, end/7)
+            var began: Date?
+            while !Task.isCancelled, spot == from {
+                let asked = Date(), t = (began.map { Date().timeIntervalSince($0) } ?? 0)*fast
+                guard t < end, let s = dress.shot(at: t), let i = try? await Bench.shared.look(scene, min(t, end-0.001), small, hand: hand, quick: true, more: ["set": dress.row, "view": s.row]), !Task.isCancelled, spot == from else { break }
+                after = i
+                // The first picture is made ready before the clock runs. What takes longer than that for each picture is no movement
+                if began == nil { began = Date() } else if Date().timeIntervalSince(asked) > 0.8 { break }
+            }
+            if !Task.isCancelled, spot == from { showing = nil; await draw() }
+        }
+    }
+    var isShowing: Bool { showing != nil && !(showing?.isCancelled ?? true) }
+
+    /// What the thing that was clicked wears, if it is a person.
+    var clothes: Field? { spot.flatMap { s in Self.clothes(fields.filter { $0.thing == s.name }) } }
+    static func clothes(_ f: [Field]) -> Field? { f.first { ["person.wear", "wear"].contains($0.path) && $0.choices.contains("raincoat") } }
+    private func trait(_ name: String, _ t: Trait) async throws {
+        guard let spot else { throw CancellationError() }
+        var mine = fields.filter { $0.thing == name }
+        if mine.isEmpty { mine = ((try await Bench.shared.ask(along(["do": "fields", "scene": scene, "at": spot.at, "name": name, "hand": hand], view: false)))["fields"] as? [Row] ?? []).compactMap { Field(name, $0) } }
+        func field(_ p: String...) throws -> Field { for q in p { if let f = mine.first(where: { $0.path == q }) { return f } }; throw Instant.Unfit("This cannot be changed here.") }
+        func number(_ f: Field) -> Double? { (now(f) as? NSNumber)?.doubleValue }
+        func put(_ f: Field, _ v: Any) throws {
+            guard let v = f.fitting(v) else { throw Instant.Unfit("This cannot be changed here.") }
+            hand[name, default: [:]][f.path] = v
+        }
+        switch t {
+        case .colour(let part, let hex):
+            let f = try field(part.isEmpty ? "color" : part)
+            hand[name, default: [:]][f.path] = f.type == "color" ? f.written(NSColor(hex: hex)) : hex.lowercased() as Any
+        case .size(let k):
+            let r = try await Bench.shared.ask(["do": "things", "scene": scene, "at": spot.at, "shape": shape]), first = name.split(whereSeparator: { " _.".contains($0) }).first.map(String.init) ?? name
+            guard (r["things"] as? [Row] ?? []).compactMap({ $0["name"] as? String }).filter({ $0.hasPrefix(first) }).count < 2 else { throw Instant.Unfit("This is made of several parts.") }
+            let f = try field("scale")
+            if let n = number(f) { try put(f, n*k) } else if let a = (now(f) as? [Any])?.compactMap({ ($0 as? NSNumber)?.doubleValue }), a.count == 3 { hand[name, default: [:]][f.path] = a.map { round4($0*k) } } else { throw Instant.Unfit("This cannot be changed here.") }
+        case .glow(let on): let f = try field("emission"); try put(f, on ? max(3, (number(f) ?? 0)*2.2) : 0)
+        case .rough(let r): try put(field("roughness"), r)
+        case .made(let m):
+            let metal = ["gold": "#E0A93B", "silver": "#D6D9DE", "copper": "#C77B4E", "steel": "#A9B0B8"]
+            if let c = metal[m] { let f = try field("color"); hand[name, default: [:]][f.path] = f.written(NSColor(hex: c)); try put(field("metallic"), 1.0); try put(field("roughness"), m == "steel" ? 0.35 : 0.22) }
+            else if m == "glass" { try put(field("transmission"), 0.92); try put(field("roughness"), 0.05) }
+            else { try put(field("made"), m) }
+        case .wear(let c):
+            guard let f = Self.clothes(mine) else { throw Instant.Unfit("Only people wear something.") }
+            hand[name, default: [:]][f.path] = Wardrobe.with(c, Wardrobe.now(now(f)), off: false)
+        case .height(let k): let f = try field("height"); try put(f, (number(f) ?? 1.72)+0.2*k)
+        case .build(let k): let f = try mine.first { $0.path == "person.build" } ?? field("build"); try put(f, min(1.48, max(0.72, (number(f) ?? 1)+0.22*k)))
+        case .muscle(let k): try put(field("muscle"), k > 0 ? 0.95 : 0.1)
+        case .smile(let k): try put(field("smile"), k > 0 ? 0.85 : -0.6)
+        }
+    }
 
     // MARK: in words
 
@@ -438,6 +740,7 @@ enum Plan {
         let began = Date()
         task = Task {
             do {
+                if who == .local, !isFolder, order.isEmpty == false, let known = Instant.read(order, about: spot.name == "world" ? .whole : clothes == nil ? .thing(spot.name) : .person(spot.name)), !known.acts.contains(where: \.isGrade), (try? await act(known.acts)) != nil { said = Instant.said(known.acts, known.tongue); orders += 1; asked.append(order); words = ""; busy = nil; return }
                 try await Usage.$bill.withValue(bill) { if who == .local { if isFolder { try await lines(order, spot) } else { try await numbers(order, spot) } } else { try await plan(order, spot, by: who) } }
                 orders += 1; asked.append(order); spent += Date().timeIntervalSince(began)
                 words = ""
@@ -447,18 +750,20 @@ enum Plan {
     }
 
     /// For somebody who only wants to say it. What is quick is done on this Mac, and everything else by the larger one that is signed in.
-    func magic(_ order: String, earlier: [String] = [], by only: Who? = nil, then: @escaping @MainActor (Result<Who, Error>) -> Void) {
+    func magic(_ order: String, earlier: [String] = [], by only: Who? = nil, then: @escaping @MainActor (Result<Who?, Error>) -> Void) {
         guard busy == nil else { return }
-        trouble = nil; said = nil; showBefore = false; busy = "Looking"
+        trouble = nil; said = nil; showBefore = false; busy = "Looking"; grades = []; touched = true; quick = false; showing?.cancel()
         let looking = task, began = Date()
         task = Task {
-            var out: Result<Who, Error>
+            var out: Result<Who?, Error>
             do {
                 await looking?.value
                 guard let spot else { throw CancellationError() }
                 try Task.checkCancellation()
-                before = after ?? before; trouble = nil
+                before = steady ?? before; trouble = nil
                 var by = only ?? .local, done = false
+                if only == nil, try await alone(order) { orders += 1; asked.append(order); spent += Date().timeIntervalSince(began); busy = nil; then(.success(nil)); return }
+                try Task.checkCancellation()
                 let bigger = order.contains(#/(?i)\b(add|remove|delete|replace|put|insert|instead|into|another|swap|walk|run|fly|jump|camera|slower|faster|rain|snow|night|day|füge|hinzu|entfern\w*|ersetz\w*|statt|dodaj|usuń)\b/#)
                 if by == .local, !isFolder, only != nil || !bigger && Brain.shared.macFirst, await Ollama.model() != nil {
                     busy = "Trying it on this Mac"
@@ -482,7 +787,7 @@ enum Plan {
     /// The model on this Mac chooses among what can be changed, and says what it should be. With `all` it also says whether that is enough for the wish.
     private func numbers(_ order: String, _ spot: Spot, all fully: Bool = false) async throws {
         var all = fields
-        for name in ["camera", "world"] { if let r = try? await Bench.shared.ask(["do": "fields", "scene": scene, "at": spot.at, "name": name, "hand": hand]) { all += (r["fields"] as? [Row] ?? []).compactMap { Field(name, $0) } } }
+        for name in ["camera", "world"] { if let r = try? await Bench.shared.ask(along(["do": "fields", "scene": scene, "at": spot.at, "name": name, "hand": hand], view: false)) { all += (r["fields"] as? [Row] ?? []).compactMap { Field(name, $0) } } }
         let usable = all.filter { $0.type != "text" }.prefix(90)
         guard !usable.isEmpty else { throw Trouble("Nothing here can be changed by numbers. Ask Claude or ChatGPT.") }
         let list = usable.map { f -> String in
@@ -527,7 +832,10 @@ enum Plan {
     /// A copy of the scene in a folder of its own, where it can be changed without danger.
     private func workbench(_ spot: Spot) async throws -> (folder: String, scene: String) {
         let f = FileManager.default
-        if let copy { try? f.createSymbolicLink(atPath: (isFolder ? copy : (copy as NSString).deletingLastPathComponent)+"/gabriel", withDestinationPath: Home.engine+"/gabriel"); return (isFolder ? copy : (copy as NSString).deletingLastPathComponent, copy) }
+        if let copy {
+            // what was changed by hand since then goes along
+            if !isFolder, !hand.isEmpty || dress != nil { _ = try await Bench.shared.ask(written(["scene": copy, "at": spot.at, "to": copy])) }
+            try? f.createSymbolicLink(atPath: (isFolder ? copy : (copy as NSString).deletingLastPathComponent)+"/gabriel", withDestinationPath: Home.engine+"/gabriel"); return (isFolder ? copy : (copy as NSString).deletingLastPathComponent, copy) }
         let from = spot.take.drawnFrom, folder: String, scene: String
         if isFolder {
             let base = "change-\(UUID().uuidString.prefix(6).lowercased())"
@@ -538,7 +846,7 @@ enum Plan {
             folder = Self.place+"/\(UUID().uuidString.prefix(8))"
             try f.createDirectory(atPath: folder, withIntermediateDirectories: true)
             scene = folder+"/scene."+(from as NSString).pathExtension
-            if hand.isEmpty { try f.copyItem(atPath: from, toPath: scene) } else { _ = try await Bench.shared.ask(["do": "write", "scene": from, "at": spot.at, "hand": hand, "to": scene]) }
+            if hand.isEmpty, dress == nil { try f.copyItem(atPath: from, toPath: scene) } else { _ = try await Bench.shared.ask(written(["scene": from, "at": spot.at, "to": scene])) }
         }
         try? f.createSymbolicLink(atPath: folder+"/gabriel", withDestinationPath: Home.engine+"/gabriel")
         return (folder, scene)
@@ -547,7 +855,7 @@ enum Plan {
 
     private func plan(_ order: String, _ spot: Spot, by who: Who, earlier: [String] = []) async throws {
         let (folder, scene) = try await workbench(spot), picture = folder+"/now.jpg"
-        if let i = after ?? before { try? NSBitmapImageRep(cgImage: i).representation(using: .jpeg, properties: [.compressionFactor: 0.85])?.write(to: URL(fileURLWithPath: picture)) }
+        if let i = steady ?? before { try? NSBitmapImageRep(cgImage: i).representation(using: .jpeg, properties: [.compressionFactor: 0.85])?.write(to: URL(fileURLWithPath: picture)) }
         let there = String(format: "%.0f %% from the left and %.0f %% from the top", spot.x*100, spot.y*100)
         let about = """
         \(Plan.about(spot.take.renderer, (scene as NSString).lastPathComponent))
@@ -564,7 +872,7 @@ enum Plan {
             a = try await Plan.run(who, "The scene cannot be drawn now: \(e.localizedDescription)\nCorrect it.", rules: Plan.rules, folder: folder, session: a.session) { self.busy = $0 }
             try await see(scene, spot)
         }
-        copy = scene; hand = [:]
+        copy = scene; hand = [:]; dress = nil; ground = nil
         said = a.words
         if !isFolder { try? await readFields() }
     }
@@ -573,7 +881,7 @@ enum Plan {
         guard FileManager.default.fileExists(atPath: scene, isDirectory: &dir), dir.boolValue else { return try Data(contentsOf: URL(fileURLWithPath: scene)) }
         return try FileManager.default.contentsOfDirectory(atPath: scene).sorted().filter { ["cpp", "h", "mm", "metal", "js", "mjs", "json"].contains(($0 as NSString).pathExtension) }.reduce(into: Data()) { $0 += try Data(contentsOf: URL(fileURLWithPath: scene+"/"+$1)) }
     }
-    private func see(_ scene: String, _ spot: Spot) async throws { after = isFolder ? try await still(scene, spot.at) : try await Bench.shared.look(scene, spot.at, size) }
+    private func see(_ scene: String, _ spot: Spot) async throws { after = isFolder ? try await still(scene, spot.at) : try await Bench.shared.look(scene, spot.at, size); steady = after }
 
     /// The model on this Mac rewrites single lines of a film in C++. Whatever does not build is thrown away.
     private func lines(_ order: String, _ spot: Spot) async throws {
@@ -608,14 +916,14 @@ enum Plan {
 
     /// The changed scene becomes one of the person's own. Gives its path. The version before it stays with the take it was drawn for.
     func keep() async throws -> SceneRow {
-        guard let spot, changed else { throw Trouble("Nothing was changed.") }
+        guard let spot, changed || undone else { throw Trouble("Nothing was changed.") }
         let f = FileManager.default
         let fresh: String
         if isFolder { guard let copy else { throw Trouble("Nothing was changed.") }; tidied(copy); fresh = copy } else {
             let folder = Self.place+"/keep-\(UUID().uuidString.prefix(6))"
             try f.createDirectory(atPath: folder, withIntermediateDirectories: true)
             fresh = folder+"/"+(spot.take.source as NSString).lastPathComponent
-            _ = try await Bench.shared.ask(["do": "write", "scene": scene, "at": spot.at, "hand": hand, "to": fresh])
+            _ = try await Bench.shared.ask(written(["scene": scene, "at": spot.at, "to": fresh]))
         }
         let row = try await Kept.save(fresh, spot.take, into: kept)
         kept = row.path

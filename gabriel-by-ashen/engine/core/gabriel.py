@@ -341,7 +341,8 @@ def lines(scene):
     """How many lines of code a scene has. Empty ones do not count, and neither does what was put on its set by hand."""
     scene = Path(scene)
     files = [scene] if scene.is_file() else [f for f in scene.rglob("*") if f.is_file() and f.suffix in CODE and f.name not in ("set.json", "about.json") and not any(p.startswith(".") for p in f.relative_to(scene).parts)]
-    return sum(sum(1 for l in f.read_text(errors="replace").splitlines() if l.strip()) for f in files)
+    own = lambda text: re.sub(re.escape(stage.BEGIN)+r".*?"+re.escape(stage.END), "", text, flags=re.S)
+    return sum(sum(1 for l in own(f.read_text(errors="replace")).splitlines() if l.strip()) for f in files)
 
 
 def measure(args):
@@ -623,7 +624,50 @@ def serve():
     return 0
 
 
+def footprint(pid):
+    """How many bytes of memory a program holds, with what the graphics chip has for it and what had to go to the disk."""
+    import ctypes
+    try:
+        told = (ctypes.c_uint64*64)()
+        return told[9] if ctypes.CDLL("/usr/lib/libproc.dylib").proc_pid_rusage(pid, 0, told) == 0 else 0
+    except (OSError, AttributeError): return 0
+
+
+def watched(program, seconds=300):
+    """Ends a program that takes more memory than this Mac can give, or that never comes to an end. Gives a list in which the reason stands then."""
+    import threading
+    whole, why = os.sysconf("SC_PAGE_SIZE")*os.sysconf("SC_PHYS_PAGES"), []
+    most, began, asked = max(6 << 30, whole*3//4), time.monotonic(), os.getppid()
+
+    def look():
+        while program.poll() is None:
+            if os.getppid() != asked:                                 # whoever wanted it is gone, so nobody would ever see it
+                program.kill()
+                os._exit(1)
+            if (held := footprint(program.pid)) > most: why.append(f"This moment took more than {held >> 30} GB of memory, and this Mac has {whole >> 30}. Make the scene lighter: fewer or simpler things, fewer copies, and nothing that is made anew for every picture.")
+            elif time.monotonic()-began > seconds: why.append(f"This picture was not ready after {seconds//60} minutes. Make the scene lighter, or look at it with --size draft.")
+            if why: return program.kill()
+            time.sleep(.4)
+    threading.Thread(target=look, daemon=True).start()
+    return why
+
+
 def still(args):
+    """One picture. Whoever asks for several at the same time gets one after another, because each may need most of the memory."""
+    import fcntl
+    CACHE.mkdir(parents=True, exist_ok=True)
+    with open(CACHE/"still.lock", "w") as alone:
+        asked = os.getppid()
+        while True:
+            try: fcntl.flock(alone, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                if os.getppid() != asked: return 1
+                time.sleep(.3)
+            else: break
+        return one_still(args)
+
+
+def one_still(args):
     scene = find(args.scene)
     out = Path(args.out).expanduser().resolve() if args.out else TAKES/"Stills"/f"{scene['id']}-{args.at:g}s.png"
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -639,6 +683,7 @@ def still(args):
     else:
         with tempfile.TemporaryFile("w+") as log:
             bench = start(studio("bench"), around(), log)
+            why = watched(bench)
 
             def ask(**what):
                 try:
@@ -647,7 +692,7 @@ def still(args):
                     told = json.loads(bench.stdout.readline() or "{}")
                 except (OSError, ValueError): told = {}
                 log.seek(0)
-                if "no" in told or not told: raise Trouble(told.get("no") or words(log.read()) or "No picture came.")
+                if "no" in told or not told: raise Trouble(told.get("no") or "".join(why[:1]) or words(log.read()) or "No picture came.")
                 return told
             try:
                 w, h, *_ = {"draft": (640, 360), "hd": (1280, 720), "full": (1920, 1080), "4k": (3840, 2160)}[args.size]

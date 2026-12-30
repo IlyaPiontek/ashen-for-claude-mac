@@ -15,7 +15,7 @@ enum Level: String, CaseIterable { case beginner, expert
 
 /// What was said about the film that is open.
 @MainActor final class Talk: ObservableObject {
-    struct Line: Identifiable { let id = UUID(); var mine: Bool, text: String, about = "", who: Who?, bad = false, changed = false, order = "" }
+    struct Line: Identifiable { let id = UUID(); var mine: Bool, text: String, about = "", who: Who?, bad = false, changed = false, order = "", look = false }
     @Published var lines: [Line] = []
     @Published var open = true
     @Published var words = ""
@@ -27,7 +27,7 @@ enum Level: String, CaseIterable { case beginner, expert
     /// The take that is being changed, as it will be when that job is done. What is changed meanwhile builds on it.
     var ahead: Take?
     func clear() { lines = []; open = true; words = ""; job = nil; polish = []; ahead = nil }
-    func answer(_ text: String, by who: Who? = nil, bad: Bool = false, changed: Bool = false, order: String = "") { lines.append(Line(mine: false, text: text, who: who, bad: bad, changed: changed, order: order)) }
+    func answer(_ text: String, by who: Who? = nil, bad: Bool = false, changed: Bool = false, order: String = "", look: Bool = false) { lines.append(Line(mine: false, text: text, who: who, bad: bad, changed: changed, order: order, look: look)) }
 }
 
 extension Room {
@@ -80,9 +80,28 @@ extension Room {
         if who == nil { talk.lines.append(.init(mine: true, text: order, about: ["", "world"].contains(change.spot?.name ?? "") ? "" : change.spot?.title ?? "", who: nil)) }
         change.magic(order, earlier: earlier, by: who) { r in
             switch r {
-            case .success(let who): self.talk.answer(self.change.said.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 } ?? "Done. This is how it looks now.", by: who, changed: true, order: order); self.renew()
+            case .success(let who):
+                let c = self.change
+                self.talk.answer(c.said.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 } ?? "Done. This is how it looks now.", by: who, changed: true, order: order, look: !c.touched)
+                if !c.grades.isEmpty { self.tint("wish") { l in for g in c.grades { g.put(on: &l) } } }
+                if c.touched { self.renew() }
             case .failure(let e): if !(e is CancellationError) { self.talk.answer(e.localizedDescription, bad: true) } else { self.talk.answer("Stopped.") }
             }
+        }
+    }
+    /// A button for something that the app does by itself. The picture shows it now, and the film a moment later.
+    func quickly(_ acts: [Act]) {
+        guard change.busy == nil else { return }
+        player.pause(); talk.open = true
+        if change.spot == nil {
+            guard let u = under(player.frame) else { talk.answer(Self.foreign, bad: true); return }
+            change.whole(latest(u.take), u.clip.id, frame: player.frame, at: u.at)
+        }
+        if let s = change.spot, s.frame != player.frame { player.seek(s.frame) }
+        nudging?.cancel()
+        change.quickly(acts) { e in
+            if let e, !(e is CancellationError) { self.talk.answer(e.localizedDescription, bad: true, order: acts.first?.words ?? "") }
+            self.settleSoon()
         }
     }
     static let foreign = "This part of the film came from a file. Only what the engine draws can be changed by saying so."
@@ -110,7 +129,7 @@ extension Room {
     /// Lets go of the thing that was clicked. What was changed a moment ago still goes into the film.
     func letGo() {
         guard change.busy == nil else { return }
-        guard nudging != nil, change.changed, let s = change.spot else { change.clear(); return }
+        guard nudging != nil, change.changed || change.undone, let s = change.spot else { change.clear(); return }
         nudging?.cancel()
         nudging = Task { await renewed(); nudging = nil; if let n = change.spot, n.x == s.x, n.y == s.y, n.frame == s.frame { change.clear() } }
     }
@@ -118,6 +137,7 @@ extension Room {
     func back() { if nudging != nil || coming { takeBack() } else { change.clear(); undo() } }
     /// The film as it was before the last change.
     func takeBack() {
+        if let k = talk.lines.lastIndex(where: \.changed), talk.lines[k].look { talk.lines[k].changed = false; undo(); return }        // only the look was another
         let s = change.spot, waits = nudging != nil, running = coming
         nudging?.cancel(); nudging = nil
         if running { still([talk.job!]) } else if !waits { still(talk.polish); undo() }
@@ -181,7 +201,7 @@ struct Simple: View {
             Button { player.toggle() } label: { Image(systemName: player.playing ? "pause.fill" : "play.fill") }.buttonStyle(Icon(active: true, size: 38)).spot("play").help("Play or stop (Space)").accessibilityLabel(player.playing ? "Stop" : "Play")
             Slider(value: Binding(get: { Double(player.frame) }, set: { player.pause(); player.seek(Int($0)) }), in: 0...Double(max(1, room.film.length-1))).tint(.gold).accessibilityLabel("Where in the film")
             Text(verbatim: "\(short(player.frame)) / \(short(room.film.length))").font(.system(size: 12).monospacedDigit()).foregroundStyle(Color.dim).fixedSize()
-            Button { room.back() } label: { Label("Undo", systemImage: "arrow.uturn.backward") }.buttonStyle(Soft()).disabled(!(room.canUndo || room.coming) || room.change.busy != nil)
+            Button { room.back() } label: { Label("Undo", systemImage: "arrow.uturn.backward") }.buttonStyle(Soft()).disabled(!(room.canUndo || room.coming || !room.settled) || room.change.busy != nil)
             Button { talk.open.toggle(); room.letGo() } label: { Label("Change", systemImage: "slider.horizontal.3") }.buttonStyle(Soft(strong: talk.open)).help("Ideas, looks, sliders, and a place to say what should be different")
         }.padding(.horizontal, 16).frame(height: 52).background(Color.panel)
     }

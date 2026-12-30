@@ -29,7 +29,7 @@ extension Room {
         for k in Turn.Kind.allCases { out.append(Order(title: "Transition: \(k.name)", note: "where the chosen clip begins", symbol: k.symbol, on: some) { self.turn(k) }) }
         if let v = picked, v.turn != nil { out.append(Order(title: "Transition: none", symbol: "rectangle.slash") { self.turn(nil) }) }
         for (m, k) in zip(Mode.allCases, ["⌘1", "⌘2", "⌘3"]) { out.append(Order(title: "Look at the \(m.name.lowercased())", symbol: m == .frames ? "square.grid.3x3" : m == .channels ? "square.3.layers.3d" : "play.rectangle", keys: k) { self.mode = m }) }
-        out.append(Order(title: "Statistics", note: "time, triangles, lines of code and tokens of every scene", symbol: "chart.bar", keys: "⇧⌘I") { self.counting = true })
+        out.append(Order(title: "Statistics", note: "time, triangles, lines of code and tokens of the finished film", symbol: "chart.bar", keys: "⇧⌘I") { self.counting = true })
         out.append(Order(title: "Settings", note: "name, appearance, updates, helpers, GitHub", symbol: "gearshape", keys: "⌘,") { Hand.settings() })
         out.append(Order(title: "Beginner mode", note: "only the picture and a chat", symbol: "bubble.left.and.text.bubble.right") { self.level = .beginner })
         for s in Shade.allCases { out.append(Order(title: "Appearance: \(s.name)", symbol: s == .light ? "sun.max" : s == .dark ? "moon" : "circle.lefthalf.filled") { Shade.set(s) }) }

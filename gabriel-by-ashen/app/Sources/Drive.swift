@@ -53,6 +53,8 @@ import SwiftUI
         case "pieces": print("pieces \(r.pieces.map { "\($0.name) \($0.start)-\($0.end)" })")
         case "drop": if let p = r.pieces.first(where: { $0.name.hasPrefix(rest) }) { r.drop(p) }
         case "wait": try? await Task.sleep(for: .seconds(Double(rest) ?? 1))
+        case "only": if let s = e.scenes.first(where: { $0.id == rest }) { r.quick(s); await until(900) { !r.film.isEmpty }; try? await Task.sleep(for: .milliseconds(300)); for j in e.jobs { e.stop(j) }; print("film \(r.film.length)") } else { print("no scene \(rest)") }
+        case "calm": for _ in 0..<12 { for j in e.jobs { e.stop(j) }; try? await Task.sleep(for: .milliseconds(150)) }
         case "quick": if let s = e.scenes.first(where: { $0.id == rest }) { r.quick(s); await until { e.jobs.isEmpty } } else { print("no scene \(rest)") }
         case "draw": let p = rest.split(separator: " ").map(String.init); if let s = e.scenes.first(where: { $0.id == p[0] }) { r.draw(s, Array(p.dropFirst())); await until { e.jobs.isEmpty || e.jobs.allSatisfy { if case .failed = $0.state { true } else { false } } } }
         case "idle": await until { e.jobs.isEmpty }
@@ -109,7 +111,17 @@ import SwiftUI
         case "questions": let o = Question.open(in: rest); print("helps \(Question.helps(rest)), open: \(o.map(\.id))"); let t = Date(); let s = await Question.special(rest); print(String(format: "%.1f s ", Date().timeIntervalSince(t))+s.map { "\($0.title): \($0.answers.map(\.name).joined(separator: "/"))" }.joined(separator: " | "))
         case "details": Drive.detail = rest
         case "count": r.counting = rest != "off"
-        case "page": let w = Home.work, all: [SceneRow] = (try? await e.ask(["scenes"], work: w)) ?? []; try? StatisticsPage.picture(Tally.read(w, all), r.projects.now?.name ?? "Without a project", Shade.now == .light ? .light : .dark)?.write(to: URL(fileURLWithPath: rest))
+        case "page": let f = Finished(r.film, StatisticsPage.name(r)), w = Tally.read(r.film); print("statistics \(f.name) \(f.seconds) s: "+w.map { "\($0.title) writing \($0.writing ?? -1) render \($0.render ?? -1) \($0.finished) \($0.height)" }.joined(separator: " | ")); try? StatisticsPage.picture(w, f, Shade.now == .light ? .light : .dark)?.write(to: URL(fileURLWithPath: rest)); try? StatisticsPage.table(w).write(toFile: rest+".csv", atomically: true, encoding: .utf8)
+        case "act":                                   // as a click on one of the buttons: hour night, fall rain, mist, wind, move around, off for none
+            let p = rest.split(separator: " ").map(String.init), x = p.count > 1 ? p[1] : "", t = Date()
+            let a: Act = p[0] == "hour" ? .hour(Hour(rawValue: x)) : p[0] == "fall" ? .fall(x == "off" ? nil : x, x == "off" ? 0 : 2.2) : p[0] == "mist" ? .mist(x == "off" ? nil : 0.35) : p[0] == "wind" ? .wind(x == "off" ? nil : 9) : .move(Move(rawValue: x))
+            r.quickly([a]); try? await Task.sleep(for: .milliseconds(20)); await until(60) { r.change.busy == nil }
+            print("act \(rest) \(String(format: "%.2f", Date().timeIntervalSince(t))) s, dress \(r.change.dress.map { "\($0.hourOf?.rawValue ?? "-") \($0.weather.kind) fog \($0.fog ?? -1) wind \($0.wind.map { "\($0)" } ?? "-") move \($0.move ?? "-") keys \($0.camera.count)" } ?? "none"), last \(r.talk.lines.last?.text ?? "-")")
+        case "reads":                                 // a file with a wish on each line, and before it whole, thing NAME or person NAME
+            for l in ((try? String(contentsOfFile: rest, encoding: .utf8)) ?? "").split(separator: "\n") { let p = l.split(separator: "|", maxSplits: 1).map(String.init), a = p[0].split(separator: " ", maxSplits: 1).map(String.init); let s: Subject = a[0] == "thing" ? .thing(a[1]) : a[0] == "person" ? .person(a[1]) : .whole; print("READ \(p[1]) => \(Instant.read(p[1], about: s, names: ["paper boat", "lantern", "lantern lid", "water", "far hills", "robot", "red ball", "snow"]).map { "\($0.acts)" } ?? "nobody")") }
+        case "wear": if let f = r.change.clothes { r.nudge(f, Wardrobe.with(rest, Wardrobe.now(r.change.now(f)))); try? await Task.sleep(for: .milliseconds(400)); await until(60) { r.settled }; print("wears \(Wardrobe.now(r.change.now(f)))") } else { print("nobody was clicked") }
+        case "paint": let p = rest.split(separator: " ").map(String.init); if let f = r.change.fields.first(where: { $0.thing == r.change.spot?.name && $0.path == p[0] }) { r.nudge(f, f.type == "color" ? f.written(NSColor(hex: p[1])) : p[1] as Any); await until(60) { r.settled } }
+        case "showing": await until(30) { !r.change.isShowing }; print("shown")
         case "books": print("books \(Books.read(Home.work).scenes.map { k, e in "\(k): result \(Int(e.result ?? -1)) writing \(Int(e.writing ?? -1)) changes \(e.changes) \(Int(e.changing)) s tokens \(e.tokens.mapValues(\.all)) triangles \(e.triangles ?? -1) lines \(e.lines ?? -1)" })")
         case "new!": let i = Inventor.shared; i.idea = rest; i.name = ""; i.go(r)
         case "quota": Quotas.shared.look(after: 0); await until(30) { Brain.agents.allSatisfy { Quotas.shared.all[$0] != nil } }; print("quota \(Quotas.shared.all.map { "\($0.key.name): \($0.value.map { "\($0.name) \($0.left) % left, \($0.again) \($0.model)" })" })")

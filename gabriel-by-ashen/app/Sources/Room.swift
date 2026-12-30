@@ -43,7 +43,7 @@ import UniformTypeIdentifiers
     var desk: Desk { Desk(session: session, url: url) }
     private var painting: Task<Void, Never>?
     /// Waits until somebody lets go of a slider, and then draws what was changed into the film.
-    var nudging: Task<Void, Never>?
+    var nudging: Task<Void, Never>? { didSet { if (nudging == nil) != (oldValue == nil) { objectWillChange.send() } } }
     var settled: Bool { nudging == nil }
     private var past: [Film] = [], future: [Film] = [], last: (key: String, at: Date)?, sharpening: Task<Void, Never>?, saving: Task<Void, Never>?
 
@@ -102,7 +102,7 @@ import UniformTypeIdentifiers
         e.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         return try e.encode(f)
     }
-    private static func read(_ d: Data) throws -> Film {
+    nonisolated static func read(_ d: Data) throws -> Film {
         var f = try JSONDecoder().decode(Film.self, from: d)
         for c in f.channels.indices { for k in f.channels[c].clips.indices {
             f.channels[c].clips[k].file = f.channels[c].clips[k].file.map(Home.long)
