@@ -1,7 +1,6 @@
 """New films and changes go into the person's own repository. It works in a clone of its own, so nothing else on this Mac is touched.
 
   gabriel/films/NAME/       a film for the path tracer
-  gabriel/forge/NAME/       a film of CineForge
   gabriel/scenes/NAME.*     a studio scene
   gabriel/cuts/NAME.gabriel a cut film, with NAME.jpg beside it
   gabriel/projects/PROJECT/ the same four again, for each project that is not kept off GitHub
@@ -77,7 +76,6 @@ def wares(work):
         for f in sorted((folder/"Scenes").glob("*")):
             if f.name.startswith("."): continue
             if (f/"film.cpp").is_file(): out[f"{into}films/{f.name}"] = f
-            elif (f/"film.js").is_file(): out[f"{into}forge/{f.name}"] = f
             elif f.suffix in (".json", ".py"): out[f"{into}scenes/{f.name}"] = f
         for f in sorted((folder/"Films").glob("*.gabriel")): out[f"{into}cuts/{f.name}"] = f
     return out
@@ -109,7 +107,7 @@ def push(work, state, title=None):
         shutil.rmtree(clone, ignore_errors=True)
         state.mkdir(parents=True, exist_ok=True)
         git(state, "clone", "--filter=blob:none", "--no-checkout", "--depth", "1", told["url"], clone)
-    git(clone, "sparse-checkout", "set", "--no-cone", *(f"/{told['folder']}/{part}/" for part in ("films", "forge", "scenes", "cuts", "projects")))
+    git(clone, "sparse-checkout", "set", "--no-cone", *(f"/{told['folder']}/{part}/" for part in ("films", "scenes", "cuts", "projects")))
     branch = git(clone, "symbolic-ref", "--short", "refs/remotes/origin/HEAD").removeprefix("origin/")
     # Always from what is there now, so nothing of somebody else's is ever undone
     git(clone, "fetch", "--depth", "1", "origin", branch)

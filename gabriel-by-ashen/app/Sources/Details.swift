@@ -89,7 +89,8 @@ struct Question: Identifiable, Equatable {
         "title" names the question in two to four words, for example "Colour of the train". "answers" are four to six short, clearly different answers of one to four words. Use the language of the person. "name" is a title for the film in two to four words.
         """
         let schema: Row = ["type": "object", "required": ["name", "questions"], "properties": ["name": ["type": "string"], "questions": ["type": "array", "minItems": 2, "maxItems": 5, "items": ["type": "object", "required": ["title", "answers"], "properties": ["title": ["type": "string"], "answers": ["type": "array", "minItems": 3, "maxItems": 6, "items": ["type": "string"]]] as Row] as Row] as Row] as Row]
-        var out = try? await Plan.small(rules+" Answer with nothing but JSON: {\"name\":\"\",\"questions\":[{\"title\":\"\",\"answers\":[\"\"]}]}", "The idea: \(idea)")
+        // Whoever chose ChatGPT does not want his Claude plan used. Then the model on this Mac thinks of them
+        var out = Brain.shared.who == .gpt ? nil : try? await Plan.small(rules+" Answer with nothing but JSON: {\"name\":\"\",\"questions\":[{\"title\":\"\",\"answers\":[\"\"]}]}", "The idea: \(idea)")
         if out == nil, !Task.isCancelled, await Ollama.model() != nil { out = try? await Ollama.ask(rules, "The idea: \(idea)", schema) }
         if let n = (out?["name"] as? String)?.trimmingCharacters(in: CharacterSet(charactersIn: " .\"")), (2...40).contains(n.count) { names[idea] = n }
         var seen: Set<String> = []
@@ -147,7 +148,7 @@ struct DetailSheet: View {
                 Spacer()
                 Button("Cancel", action: cancel).buttonStyle(Soft()).keyboardShortcut(.cancelAction)
                 Button("Skip") { make("") }.buttonStyle(Soft()).help("Makes it from the description alone")
-                Button { make(text) } label: { Label("Make it", systemImage: "sparkles") }.buttonStyle(Soft(strong: true)).keyboardShortcut(.defaultAction)
+                Button { make(text) } label: { Label("Make it", systemImage: "sparkles") }.buttonStyle(Soft(strong: true)).keyboardShortcut(.return, modifiers: .command)
             }
             Toggle("Ask me this when an idea is short", isOn: $wanted).toggleStyle(.checkbox).font(.system(size: 11)).foregroundStyle(Color.dim)
         }.padding(20).frame(width: 790).background(Color.panel)

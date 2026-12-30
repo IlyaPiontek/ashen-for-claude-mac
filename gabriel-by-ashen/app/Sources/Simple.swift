@@ -46,7 +46,7 @@ extension Room {
             }
             store()
         }
-        i.idea = idea; i.details = details; i.name = ""; i.kind = "studio"; i.pictures = []
+        i.idea = idea; i.details = details; i.name = ""; i.pictures = []
         i.go(self)
     }
 
@@ -187,14 +187,17 @@ struct Wish: View {
             }
             Text(next ? "What happens next?" : "What do you want to see?").font(.system(size: 28, weight: .semibold)).foregroundStyle(Color.egg)
             VStack(alignment: .leading, spacing: 10) {
-                TextField("Describe it in your own words", text: $words, axis: .vertical).lineLimit(2...6).textFieldStyle(.plain).font(.system(size: 16)).foregroundStyle(Color.egg).focused($typing).onSubmit(go)
+                TextField("Describe it in your own words", text: $words, axis: .vertical).lineLimit(2...6).textFieldStyle(.plain).font(.system(size: 16)).foregroundStyle(Color.egg).focused($typing).lines(send: go)
                 HStack {
                     if !next { Choice(items: Self.shapes.indices.map { ($0, Self.shapes[$0].0) }, now: $shape).fixedSize() }
+                    BrainButton()
                     Spacer()
+                    SendHint()
                     if next { Button("Cancel", action: done).buttonStyle(Soft()).keyboardShortcut(.cancelAction) }
                     Button(action: go) { Label("Make it", systemImage: "sparkles").padding(.horizontal, 4) }.buttonStyle(Soft(strong: true)).disabled(words.trimmingCharacters(in: .whitespaces).isEmpty || inventor.busy != nil)
                 }
             }.padding(14).background(Color.panel, in: RoundedRectangle(cornerRadius: 14)).overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(typing ? Color.gold.opacity(0.7) : .line, lineWidth: 1.5)).frame(maxWidth: 620)
+            QuotaHint().frame(maxWidth: 620)
             if let t = inventor.trouble { Text(t).font(.system(size: 12)).foregroundStyle(Color.alarm).multilineTextAlignment(.center).frame(maxWidth: 560).textSelection(.enabled) }
             if missing { Text("New scenes are written by Claude or ChatGPT with the plan you have. Install Claude Code or the ChatGPT app and sign in there once. The scenes below work without that.").font(.system(size: 12)).foregroundStyle(Color.alarm).multilineTextAlignment(.center).frame(maxWidth: 560) }
             Flow { ForEach(0..<3, id: \.self) { k in let s = Self.ideas[(number+k*5) % Self.ideas.count]; Button(s) { words = s; typing = true }.buttonStyle(Soft(small: true)) } }.frame(maxWidth: 620)
@@ -210,12 +213,12 @@ struct Wish: View {
     /// The person's own first, then some that are quick to draw.
     private var ready: [SceneRow] {
         let all = engine.scenes.filter { $0.thumb != nil }, mine = all.filter(\.own)
-        return Array((mine+all.filter { !$0.own && $0.isForge && !$0.id.contains("lab") }+all.filter { !$0.own && $0.isStudio }).prefix(14))
+        return Array((mine+all.filter { !$0.own && $0.isStudio }).prefix(14))
     }
     private func go() {
         guard !words.trimmingCharacters(in: .whitespaces).isEmpty else { return }
         if missing { return }
-        if inventor.who.tool == nil { inventor.who = Who.larger }
+        if Brain.shared.who.tool == nil { Brain.shared.who = Who.larger }
         if Question.helps(words) { asking = Detailing(idea: words) } else { make("") }
     }
     private func make(_ details: String) { let s = Self.shapes[shape]; room.wish(words, next ? nil : (s.1, s.2), details: details); done() }
@@ -236,6 +239,7 @@ struct Making: View {
                 VStack(spacing: 6) {
                     Text(playful ? Playful.remark(inventor.busy != nil ? Playful.thinking : Playful.general, since: since, now: t.date) : "Working").font(.system(size: 20, weight: .semibold)).foregroundStyle(Color.egg)
                     Text(inventor.busy ?? (inventor.picture == nil ? "Drawing the scene" : "This is how it looks. The film is being drawn.")).font(.system(size: 12)).foregroundStyle(Color.dim).lineLimit(2).multilineTextAlignment(.center).frame(maxWidth: 520)
+                    if !inventor.idea.isEmpty { Text("“\(inventor.idea)”").font(.system(size: 12)).foregroundStyle(Color.egg).lineLimit(5).multilineTextAlignment(.center).frame(maxWidth: 560).padding(.top, 8).textSelection(.enabled) }
                     Text(verbatim: "\(Int(t.date.timeIntervalSince(since))) s").font(.system(size: 11).monospacedDigit()).foregroundStyle(Color.faint)
                 }
             }
@@ -309,6 +313,7 @@ struct Chat: View {
                 Image(systemName: change.spot == nil || change.spot?.name == "world" ? "film" : "scope").font(.system(size: 14, weight: .medium)).foregroundStyle(Color.gold).frame(width: 30, height: 30).background(Color.gold.opacity(0.14), in: Circle())
                 VStack(alignment: .leading, spacing: 1) { Text(title).font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.egg).lineLimit(1); Text(change.spot == nil ? "Or click something in the picture" : "What should be different?").font(.system(size: 11)).foregroundStyle(Color.dim) }
                 Spacer(minLength: 0)
+                PromptButton(room: room, prompt: Books.prompt((change.spot?.take ?? room.shown)?.source))
                 Button { talk.open = false; if change.busy == nil { change.clear() } } label: { Image(systemName: "xmark") }.buttonStyle(Icon(size: 24)).help("Close").accessibilityLabel("Close the chat")
             }.padding(12).overlay(alignment: .bottom) { Rectangle().fill(Color.line).frame(height: 1) }
             ScrollViewReader { s in
@@ -324,10 +329,12 @@ struct Chat: View {
             VStack(alignment: .leading, spacing: 9) {
                 if change.busy == nil { Flow { ForEach(chips, id: \.self) { c in Button(c) { room.tell(c) }.buttonStyle(Soft(small: true)).disabled(looking) } } }
                 HStack(alignment: .bottom, spacing: 8) {
-                    TextField("Say what you want changed", text: $talk.words, axis: .vertical).lineLimit(1...6).textFieldStyle(.plain).font(.system(size: 13)).focused($typing).onSubmit(send).padding(.vertical, 8)
+                    TextField("Say what you want changed", text: $talk.words, axis: .vertical).lineLimit(1...6).textFieldStyle(.plain).font(.system(size: 13)).focused($typing).lines(send: send).padding(.vertical, 8)
                     if change.busy != nil { Button { change.stop() } label: { Image(systemName: "stop.fill") }.buttonStyle(Icon(active: true, size: 30)).help("Stop").accessibilityLabel("Stop") }
-                    else { Button(action: send) { Image(systemName: "arrow.up").font(.system(size: 14, weight: .bold)).foregroundStyle(Color.on).frame(width: 30, height: 30).background(Color.gold, in: Circle()) }.buttonStyle(.plain).opacity(empty ? 0.4 : 1).disabled(empty || looking).help("Send (Return)").accessibilityLabel("Send") }
+                    else { Button(action: send) { Image(systemName: "arrow.up").font(.system(size: 14, weight: .bold)).foregroundStyle(Color.on).frame(width: 30, height: 30).background(Color.gold, in: Circle()) }.buttonStyle(.plain).opacity(empty ? 0.4 : 1).disabled(empty || looking).help("Send (⌘ Return)").accessibilityLabel("Send") }
                 }.padding(.leading, 12).padding(.trailing, 5).padding(.vertical, 3).background(Color.ink, in: RoundedRectangle(cornerRadius: 18)).overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(typing ? Color.gold.opacity(0.7) : .line, lineWidth: 1))
+                HStack { BrainButton(local: true); Spacer(); SendHint() }
+                QuotaHint()
             }.padding(12)
         }.frame(maxHeight: .infinity).background(Color.panel).onAppear { typing = true }.onChange(of: change.spot?.title) { typing = true }
     }

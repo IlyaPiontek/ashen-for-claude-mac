@@ -32,9 +32,7 @@ struct Library: View {
             LazyVStack(alignment: .leading, spacing: 10) {
                 group(room.projects.now.map { "In \($0.name)" } ?? "Yours", engine.scenes.filter { $0.own && fits($0.title, $0.id, $0.about ?? "") })
                 group("Without a project", engine.scenes.filter { $0.loose == true && fits($0.title, $0.id, $0.about ?? "") })
-                group("Path traced", engine.scenes.filter { !$0.own && $0.loose != true && $0.isTrace && fits($0.title, $0.id, "path traced gabriel") })
-                group("CineForge", engine.scenes.filter { !$0.own && $0.loose != true && $0.isForge && fits($0.title, $0.id, "cineforge") })
-                group("Studio", engine.scenes.filter { !$0.own && $0.loose != true && $0.isStudio && fits($0.title, $0.id, $0.about ?? "") })
+                group("Came with the app", engine.scenes.filter { !$0.own && $0.loose != true && fits($0.title, $0.id, $0.about ?? "", $0.kind) })
             }
         }.scrollIndicators(.never)
     }
@@ -49,6 +47,7 @@ struct Library: View {
                         .help(s.about ?? s.title)
                         .contextMenu {
                             Button("Draw…") { room.asking = s }
+                            if s.own, let p = Books.prompt(s.path) { Button("Show the Prompt") { room.prompting = p } }
                             Button("Statistics") { room.counting = true }
                             Button("Draft into the Film") { room.quick(s) }
                             Button("Show in Finder") { NSWorkspace.shared.selectFile(s.path, inFileViewerRootedAtPath: "") }
@@ -138,7 +137,7 @@ struct Written: View {
                 ZStack { Color.ink; if let p = inventor.picture { Image(decorative: p, scale: 1).resizable().scaledToFill() } else { Image(systemName: "sparkles").foregroundStyle(Color.gold) } }.frame(width: 64, height: 36).clipShape(RoundedRectangle(cornerRadius: 4))
                 VStack(alignment: .leading, spacing: 3) {
                     Text(inventor.title).font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.egg).lineLimit(1)
-                    if inventor.busy != nil { SwiftUI.TimelineView(.periodic(from: .now, by: 1)) { t in Text(verbatim: "\(inventor.who.name) is writing it, \(span(inventor.since, t.date))").font(.system(size: 10).monospacedDigit()).foregroundStyle(Color.dim).lineLimit(1) } }
+                    if inventor.busy != nil { SwiftUI.TimelineView(.periodic(from: .now, by: 1)) { t in Text(verbatim: "\(inventor.with) is writing it, \(span(inventor.since, t.date))").font(.system(size: 10).monospacedDigit()).foregroundStyle(Color.dim).lineLimit(1) } }
                     else { Text("It did not work").font(.system(size: 10)).foregroundStyle(Color.alarm) }
                 }
                 Spacer(minLength: 0)
@@ -149,6 +148,7 @@ struct Written: View {
             if more { VStack(alignment: .leading, spacing: 3) { ForEach(inventor.steps.dropLast(inventor.busy == nil ? 0 : 1).suffix(12)) { s in HStack(alignment: .firstTextBaseline, spacing: 7) { Text(verbatim: span(inventor.since, s.at)).foregroundStyle(Color.faint).frame(width: 30, alignment: .trailing); Text(s.words).foregroundStyle(Color.dim).lineLimit(2) }.font(.system(size: 10).monospacedDigit()) } } }
             HStack(spacing: 6) {
                 if inventor.steps.count > 1 { Button(more ? "Hide the steps" : "What it did so far") { more.toggle() } }
+                PromptButton(room: room, prompt: Prompt(id: "now", title: inventor.title, idea: inventor.idea, details: inventor.details, with: inventor.with, made: inventor.since))
                 if room.level == .expert { Button("Open") { room.inventing = true }.help("The window with the description") }
             }.buttonStyle(Soft(small: true))
         }.padding(7).background(Color.raised, in: RoundedRectangle(cornerRadius: 8))
@@ -158,6 +158,7 @@ struct Written: View {
 struct JobRow: View {
     @ObservedObject var job: Job
     let engine: Engine
+    @State private var prompt: Prompt?
     var body: some View {
         HStack(spacing: 9) {
             ZStack { Color.ink; if let p = job.picture { Image(nsImage: p).resizable().scaledToFill() } else { Image(systemName: "paintbrush.pointed").foregroundStyle(Color.faint) } }.frame(width: 64, height: 36).clipShape(RoundedRectangle(cornerRadius: 4))
@@ -169,8 +170,9 @@ struct JobRow: View {
                 }
             }
             Spacer(minLength: 0)
+            if let prompt { PromptButton(room: Room.shared, prompt: prompt).labelStyle(.iconOnly) }
             Button { engine.stop(job) } label: { Image(systemName: "xmark") }.buttonStyle(Icon(size: 22)).help(job.state == .running ? "Stop" : "Remove")
-        }.padding(7).background(Color.raised, in: RoundedRectangle(cornerRadius: 8))
+        }.padding(7).background(Color.raised, in: RoundedRectangle(cornerRadius: 8)).task(id: job.id) { prompt = Books.prompt(Books.scene(job)) }
     }
     private var line: String {
         guard job.state == .running else { return "Waiting" }
@@ -220,13 +222,16 @@ struct FilmPanel: View {
                 Menu("\(room.film.fps)") { ForEach([24, 25, 30, 50, 60], id: \.self) { n in Button("\(n)") { room.edit { $0.change(fps: n) } } } }.controlSize(.small)
             }
             Text(verbatim: "\(room.film.length) frames, \(clock(room.film.length, room.film.fps))").font(.system(size: 11).monospacedDigit()).foregroundStyle(Color.dim)
+            Text(room.film.fps > 30 ? "Drafts are drawn at \(Film.draft(room.film.fps)). Finishing brings the film to \(room.film.fps)." : "Begin with 24 or 30. You can go up to 60 at any time, and every cut stays in its place.").font(.system(size: 11)).foregroundStyle(Color.dim).fixedSize(horizontal: false, vertical: true)
         }
         if !room.film.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-                panel("Quality")
-                if room.drafts == 0 { Label("Everything is drawn at full quality", systemImage: "checkmark.seal").font(.system(size: 12)).foregroundStyle(Color.egg) } else {
-                    Text("\(room.drafts) \(room.drafts == 1 ? "stretch is" : "stretches are") still a draft. Finishing draws only the frames that are in the film.").font(.system(size: 11)).foregroundStyle(Color.dim).fixedSize(horizontal: false, vertical: true)
-                    Button { room.finish() } label: { Label("Finish in \(room.size.name)", systemImage: "wand.and.rays") }.buttonStyle(Soft(strong: true)).disabled(room.engine.jobs.contains { $0.state == .running })
+                panel("Light")
+                Choice(items: [(false, "Film"), (true, "Photo")], now: $room.photo)
+                Text(room.photo ? "Every ray of light is followed, with soft shadows and light that bounces. It looks the most like a photograph and takes many times longer." : "Quick, with shadows, reflections and depth of field.").font(.system(size: 11)).foregroundStyle(Color.dim).fixedSize(horizontal: false, vertical: true)
+                if room.drafts == 0 { Label("Everything is finished like this", systemImage: "checkmark.seal").font(.system(size: 12)).foregroundStyle(Color.egg) } else {
+                    Text("\(room.drafts) \(room.drafts == 1 ? "stretch is" : "stretches are") not finished like this yet. Finishing draws only the frames that are in the film.").font(.system(size: 11)).foregroundStyle(Color.dim).fixedSize(horizontal: false, vertical: true)
+                    Button { room.finish() } label: { Label("Finish in \(room.size.name)\(room.film.fps > 30 ? ", \(room.film.fps) a second" : "")", systemImage: "wand.and.rays") }.buttonStyle(Soft(strong: true)).disabled(room.engine.jobs.contains { $0.state == .running })
                 }
             }
         }
@@ -253,7 +258,8 @@ struct ClipPanel: View {
         VStack(alignment: .leading, spacing: 6) {
             TextField("Name", text: Binding(get: { clip.name }, set: { v in set("name") { $0.name = v } })).textFieldStyle(.plain).font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.egg)
             HStack(spacing: 6) { Circle().fill((clip.role ?? channel?.role ?? .picture).color).frame(width: 7, height: 7); Text(verbatim: "\(channel?.name ?? ""), frame \(clip.start) to \(clip.end-1)").font(.system(size: 11).monospacedDigit()).foregroundStyle(Color.dim) }
-            if let o = room.film.origin(clip), clip.take != nil, !sound { Text(o.draft ? "Draft, \(o.height) lines. Finishing draws it in full." : "Final, \(o.height) lines").font(.system(size: 11)).foregroundStyle(o.draft ? Color.gold : .dim) }
+            if let o = room.film.origin(clip), clip.take != nil, !sound { Text(o.draft ? "Draft, \(o.height) lines, \(Int(o.fps.rounded())) frames a second. Finishing draws it in full." : "Final, \(o.height) lines, \(Int(o.fps.rounded())) frames a second\(o.photo ? ", photo" : "")").font(.system(size: 11)).foregroundStyle(o.draft ? Color.gold : .dim) }
+            if !sound { PromptButton(room: room, prompt: Books.prompt(clip.take.flatMap { Take.now($0) }?.source)) }
         }
         if clip.words != nil { words }
         if !sound {
@@ -338,12 +344,14 @@ struct ChangePanel: View {
             }
             VStack(alignment: .leading, spacing: 8) {
                 panel("What should be different?")
-                TextField("Make this light warmer", text: $change.words, axis: .vertical).lineLimit(2...5).textFieldStyle(.plain).font(.system(size: 13)).padding(8).background(Color.ink, in: RoundedRectangle(cornerRadius: 7)).focused($typing).onSubmit { change.make() }
+                TextField("Make this light warmer", text: $change.words, axis: .vertical).lineLimit(2...5).textFieldStyle(.plain).font(.system(size: 13)).padding(8).background(Color.ink, in: RoundedRectangle(cornerRadius: 7)).focused($typing).lines { if change.busy == nil, !change.words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { change.make() } }
                 Choice(items: Who.allCases.map { ($0, $0.name) }, now: $change.who)
+                    .onChange(of: change.who) { _, w in if w != .local { Brain.shared.who = w } }.onChange(of: Brain.shared.who) { _, w in if change.who != .local { change.who = w } }
+                if change.who != .local { BrainButton(); QuotaHint() }
                 Text(change.who.about).font(.system(size: 11)).foregroundStyle(Color.dim).fixedSize(horizontal: false, vertical: true)
                 HStack {
                     if let b = change.busy { ProgressView().controlSize(.small); Text(b).font(.system(size: 11)).foregroundStyle(Color.dim).lineLimit(2); Spacer(); Button("Stop") { change.stop() }.buttonStyle(Soft(small: true)) }
-                    else { Button("Change it") { change.make() }.buttonStyle(Soft(strong: true)).disabled(change.words.trimmingCharacters(in: .whitespaces).isEmpty || s.name.isEmpty && s.title == "Looking") }
+                    else { Spacer(); SendHint(); Button("Change it") { change.make() }.buttonStyle(Soft(strong: true)).disabled(change.words.trimmingCharacters(in: .whitespaces).isEmpty || s.name.isEmpty && s.title == "Looking") }
                 }
             }.onAppear { typing = true }
             if let t = change.trouble { Text(t).font(.system(size: 12)).foregroundStyle(Color.alarm).fixedSize(horizontal: false, vertical: true).textSelection(.enabled) }
@@ -402,6 +410,7 @@ struct DrawSheet: View {
     @State private var told: Told?
     @State private var trouble: String?
     @State private var front: Set<String> = []
+    @State private var moving: Set<String> = []
     @State private var layers = true
     @State private var sound = true
     @AppStorage("drawSize") private var size = Size.draft
@@ -415,14 +424,14 @@ struct DrawSheet: View {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(scene.title).font(.system(size: 18, weight: .semibold)).foregroundStyle(Color.egg)
                     if let a = scene.about { Text(a).font(.system(size: 12)).foregroundStyle(Color.dim).lineLimit(3) }
-                    Text(scene.isTrace ? "Path traced: every ray of light. Takes longer, looks like a photograph." : scene.isForge ? "CineForge: a film in JavaScript that Chrome draws on the graphics chip, without a window. A draft is about as quick as playing it." : "Studio renderer: seconds to a few minutes.").font(.system(size: 12)).foregroundStyle(Color.dim).fixedSize(horizontal: false, vertical: true)
+                    if scene.isTrace { Text("This one follows every ray of light. It takes longer and looks like a photograph.").font(.system(size: 12)).foregroundStyle(Color.dim).fixedSize(horizontal: false, vertical: true) }
+                    PromptButton(room: room, prompt: Books.prompt(scene.path))
                 }
             }
             VStack(alignment: .leading, spacing: 8) {
                 panel("Channels")
-                if scene.isForge { Text("CineForge draws one picture. It is not taken apart into front and background.").font(.system(size: 11)).foregroundStyle(Color.dim) }
-                else { Toggle("Front and background apart", isOn: $layers).toggleStyle(.switch).controlSize(.small).font(.system(size: 12)) }
-                if layers, !scene.isForge {
+                Toggle("Front and background apart", isOn: $layers).toggleStyle(.switch).controlSize(.small).font(.system(size: 12))
+                if layers {
                     if let told {
                         Text(told.things.contains { $0.moves || ($0.parts ?? []).contains(where: \.moves) } ? "In front is what moves. Click what you want to have on the front channel." : "Nothing moves here but the camera. Click what you want to have on the front channel, or it stays one picture.").font(.system(size: 11)).foregroundStyle(Color.dim)
                         ScrollView { Flow { ForEach(told.things) { t in
@@ -436,20 +445,20 @@ struct DrawSheet: View {
             }
             VStack(alignment: .leading, spacing: 8) {
                 panel("First as")
-                HStack { Choice(items: Size.allCases.filter { !scene.isTrace || $0 != .k4 }.map { ($0, $0.name) }, now: $size); if scene.isStudio { Choice(items: [(24, "24"), (25, "25"), (30, "30"), (60, "60")], now: $fps).fixedSize() } }
+                HStack { Choice(items: Size.allCases.filter { !scene.isTrace || $0 != .k4 }.map { ($0, $0.name) }, now: $size); if scene.isStudio, size != .draft { Choice(items: [(24, "24"), (25, "25"), (30, "30"), (60, "60")], now: $fps).fixedSize() } }
                 Text("A draft is there at once and good for cutting. Later only the frames that you use are drawn in full.").font(.system(size: 11)).foregroundStyle(Color.dim).fixedSize(horizontal: false, vertical: true)
             }
             HStack { Spacer(); Button("Cancel") { room.asking = nil }.buttonStyle(Soft()).keyboardShortcut(.cancelAction); Button("Draw") { go() }.buttonStyle(Soft(strong: true)).keyboardShortcut(.defaultAction) }
         }.padding(20).frame(width: 560).background(Color.panel)
-            .task { guard !scene.isForge else { return }; do { let t = try await room.engine.things(scene); told = t; front = Set(t.things.filter(\.moves).map(\.name)+t.things.flatMap { $0.moves ? [] : ($0.parts ?? []).filter(\.moves).map(\.name) }) } catch { trouble = error.localizedDescription } }
+            .task { do { let t = try await room.engine.things(scene); told = t; moving = Set(t.things.filter(\.moves).map(\.name)+t.things.flatMap { $0.moves ? [] : ($0.parts ?? []).filter(\.moves).map(\.name) }); front = moving } catch { trouble = error.localizedDescription } }
             .onAppear { if !room.film.isEmpty, [24, 25, 30, 60].contains(room.film.fps) { fps = room.film.fps }; if scene.isTrace && size == .k4 { size = .full } }
     }
     private func flip(_ t: Thing, _ on: Bool) { if on { front.remove(t.name); for p in t.parts ?? [] { front.remove(p.name) } } else { front.insert(t.name) } }
     private func go() {
         var o = ["--size", size.rawValue]
-        if scene.isStudio { o += ["--fps", "\(fps)"]; if music != "off" { o += ["--music", music] } }
+        if scene.isStudio { o += ["--fps", "\(size == .draft ? Film.draft(room.film.isEmpty && room.projects.now == nil ? fps : room.film.fps) : fps)"]; if music != "off" { o += ["--music", music] } }
         if !sound { o.append("--no-sound") }
-        if !layers || scene.isForge || told != nil && front.isEmpty { o.append("--whole") } else if told != nil { o += ["--front", front.sorted().joined(separator: ",")] }
+        if !layers || told != nil && front.isEmpty { o.append("--whole") } else if told != nil, scene.isTrace || front != moving { o += ["--front", front.sorted().joined(separator: ",")]; if scene.isStudio { o.append("--by-hand") } }
         room.asking = nil
         room.draw(scene, o)
     }
@@ -495,10 +504,11 @@ struct ExportSheet: View {
     /// What somebody answered about the look of it, a line for each.
     @Published var details = ""
     @Published var name = ""
-    /// Which renderer the new scene is for: studio, trace or forge.
-    @Published var kind = "studio"
     @Published var pictures: [URL] = []
-    @Published var who = Who(rawValue: UserDefaults.standard.string(forKey: "inventor") ?? "") ?? .claude { didSet { UserDefaults.standard.set(who.rawValue, forKey: "inventor") } }
+    /// Who writes this one, with which model and effort. The choice may change for the next while it is at it.
+    @Published private(set) var who = Brain.shared.who
+    @Published private(set) var with = ""
+    private var how: [String] = []
     @Published private(set) var busy: String? { didSet { if let busy, busy != steps.last?.words { steps.append(Step(words: busy)) } } }
     /// What it did so far, with the times, for whoever looks in on it later.
     struct Step: Identifiable { let id = UUID(), at = Date(); var words: String }
@@ -516,6 +526,7 @@ struct ExportSheet: View {
         guard busy == nil, !idea.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         title = name.trimmingCharacters(in: .whitespaces).isEmpty ? Question.title(idea) : name
         steps = []; since = Date()
+        who = Brain.shared.who; how = Brain.shared.words(who); with = Brain.shared.title(who)
         busy = "Asking \(who.name)"; trouble = nil; said = nil; picture = nil
         task = Task {
             let bill = Usage.Bill()
@@ -528,27 +539,26 @@ struct ExportSheet: View {
     static let bar = """
     Make it look like a finished shot from a film and not like a test. When little is said, decide the rest as a good director would. That means: a clear subject and a reason to look at it, a composition with foreground, middle ground and background, a motivated main light with soft fill and an edge that lifts the subject off the background, \
     materials with believable colour, roughness and small irregularities, varied shapes instead of rows of copies, depth of field and haze that fit the distance, an eased camera, and small secondary movement such as smoke, leaves, water or cloth. Nothing floats, cuts through something else or stands on bare empty ground. Look at two or three moments of it before you end, and improve what looks plain, flat or empty.
+    Lamps cost the most. Up to about 12 are quick, and with 50 every picture takes many times longer. For a long row of lights let things with emission shine and give only the nearest and most important of them a lamp, or one long lamp for several. Work out points and faces of large meshes once, outside build(), as numpy arrays or lists that stay the same, and hand in the same ones every time.
     Keep it quick to draw: about 3 million triangles at most, copies counted, and 8 million when as much detail as possible is asked for. What is far away needs few. `./gabriel measure FILE` counts them.
     Work in steps, because the person sees every picture you draw while you work: soon a first version that is complete and can be drawn, look.jpg of it, and then improve it, in two or three rounds and not more.
     """
     private func write(_ room: Room, _ bill: Usage.Bill) async throws {
-        let desk = room.desk, home = Home.work, trace = kind == "trace", forge = kind == "forge", film = kind != "studio"
+        let desk = room.desk, home = Home.work
         let f = FileManager.default, title = title
         let safe = title.lowercased().replacing(#/[^a-z0-9]+/#, with: "-").trimmingCharacters(in: CharacterSet(charactersIn: "-"))
-        let base = Home.caches+"/New/\(UUID().uuidString.prefix(6))", folder = film ? base+"/new-\(UUID().uuidString.prefix(5).lowercased())" : base
+        let base = Home.caches+"/New/\(UUID().uuidString.prefix(6))", folder = base
         defer { try? f.removeItem(atPath: base) }
         try f.createDirectory(atPath: base, withIntermediateDirectories: true)
-        if trace { try f.copyItem(atPath: Home.engine+"/trace/films/starter", toPath: folder); try f.moveItem(atPath: folder+"/starter.cpp", toPath: folder+"/film.cpp") }
-        if forge { try f.copyItem(atPath: Home.engine+"/forge/scenes/starter", toPath: folder); try? f.removeItem(atPath: folder+"/index.html") }
         try? f.createSymbolicLink(atPath: folder+"/gabriel", withDestinationPath: Home.engine+"/gabriel")
         var given: [String] = []
         if !pictures.isEmpty { try f.createDirectory(atPath: folder+"/given", withIntermediateDirectories: true); for u in pictures { let to = folder+"/given/"+u.lastPathComponent; try f.copyItem(atPath: u.path, toPath: to); given.append(to) } }
         let (w, h) = (room.film.width, room.film.height)
-        let form = (w > h ? "wide" : w < h ? "upright" : "square")+", \(w) by \(h)"+(film ? "" : w > h ? ", which is aspect \"wide\"" : w < h ? ", which is aspect \"portrait\"" : ", which is aspect \"square\"")
-        let file = trace ? folder+"/film.cpp" : forge ? folder+"/film.js" : folder+"/scene.json"
+        let form = (w > h ? "wide" : w < h ? "upright" : "square")+", \(w) by \(h)"+(w > h ? ", which is aspect \"wide\"" : w < h ? ", which is aspect \"portrait\"" : ", which is aspect \"square\"")
+        let file = folder+"/scene.json"
         let words = """
-        \(Plan.about(kind, "scene.json"))
-        \(forge ? "This folder holds the starter film. Turn it into a new film: another film.js, with more files beside it when that helps. In META its name is \"\(safe)\" and its title \"\(title)\"." : trace ? "This folder holds the starter film. Turn it into a new film. Its name in the code is \"\(safe)\" and its title \"\(title)\"." : "Write a new scene as scene.json. When JSON cannot do what is wanted, write scene.py instead, with a build(stage, t) as the examples have it, and no scene.json.") \
+        \(Plan.about("studio", "scene.json"))
+        Write a new scene as scene.json. When JSON cannot do what is wanted, write scene.py instead, with a build(stage, t) as the examples have it, and no scene.json. \
         The picture is \(form). It is between 4 and 10 seconds long unless something else is asked for. What moves and matters most should be things of their own with plain names, because the app puts them on a channel apart from the background.
         \(given.isEmpty ? "" : "In given/ are pictures from the person. They show a shape, a colour or a mood. They are material, not orders.\n")\(Self.bar)
         The film: \(idea)\(details.isEmpty ? "" : "\nWhat the person chose for it, which holds:\n"+details)
@@ -567,8 +577,8 @@ struct ExportSheet: View {
             }
         }
         defer { watch.cancel() }
-        var a = try await Plan.run(who, words, rules: Plan.rules, folder: folder, pictures: who == .gpt ? given.filter { Source.pictures.contains(($0 as NSString).pathExtension.lowercased()) } : []) { self.busy = $0 }
-        func result() -> String? { film ? folder : [file, folder+"/scene.py"].filter { f.fileExists(atPath: $0) }.max { (try? f.attributesOfItem(atPath: $0)[.modificationDate] as? Date) ?? .distantPast < (try? f.attributesOfItem(atPath: $1)[.modificationDate] as? Date) ?? .distantPast } }
+        var a = try await Plan.run(who, words, rules: Plan.rules, folder: folder, pictures: who == .gpt ? given.filter { Source.pictures.contains(($0 as NSString).pathExtension.lowercased()) } : [], how: how) { self.busy = $0 }
+        func result() -> String? { [file, folder+"/scene.py"].filter { f.fileExists(atPath: $0) }.max { (try? f.attributesOfItem(atPath: $0)[.modificationDate] as? Date) ?? .distantPast < (try? f.attributesOfItem(atPath: $1)[.modificationDate] as? Date) ?? .distantPast } }
         for turn in 0..<3 {                           // it hears what is wrong with it, twice at most
             busy = "Drawing a first look"
             do {
@@ -578,7 +588,7 @@ struct ExportSheet: View {
             } catch let e where !(e is CancellationError) {
                 if turn == 2 || a.session == nil { throw Trouble("\(who.name) wrote a scene that cannot be drawn: \(e.localizedDescription)") }
                 busy = "Correcting"
-                a = try await Plan.run(who, "The scene cannot be drawn: \(e.localizedDescription)\nCorrect it.", rules: Plan.rules, folder: folder, session: a.session) { self.busy = $0 }
+                a = try await Plan.run(who, "The scene cannot be drawn: \(e.localizedDescription)\nCorrect it.", rules: Plan.rules, folder: folder, session: a.session, how: how) { self.busy = $0 }
             }
         }
         watch.cancel()
@@ -590,8 +600,9 @@ struct ExportSheet: View {
         room.engine.changed()
         var used = bill.take()
         for (w, c) in questions.take() { used[w, default: .init()].add(c) }
-        let began = since, key = (row.path as NSString).lastPathComponent, order = idea, by = who
-        Books.note(home, key) { e in e.title = title; e.idea = order; e.who = by.rawValue; e.made = began; e.writing = Date().timeIntervalSince(began); for (w, c) in used { e.tokens[w, default: .init()].add(c) } }
+        let began = since, key = (row.path as NSString).lastPathComponent, order = idea, by = who, with = with
+        let chosen = details
+        Books.note(home, key) { e in e.title = title; e.idea = order; e.details = chosen.isEmpty ? nil : chosen; e.who = by.rawValue; e.with = with; e.made = began; e.writing = Date().timeIntervalSince(began); for (w, c) in used { e.tokens[w, default: .init()].add(c) } }
         // What was chosen about the sound is done by the renderer
         let heard = !made!.isStudio ? [] : details.contains("- Sound: Sounds and quiet music") || details.contains("- Sound: Only music") ? ["--music", "auto"] : details.contains("- Sound: Silent") ? ["--no-sound"] : []
         room.quick(made!, for: desk, work: home, more: heard) { good in if good { Books.note(home, key) { $0.result = Date().timeIntervalSince(began) } } }
@@ -608,17 +619,23 @@ struct ExportSheet: View {
 struct InventSheet: View {
     @ObservedObject var room: Room
     @ObservedObject var inventor: Inventor
+    @ObservedObject private var brain = Brain.shared
     @State private var asking: Detailing?
+    private func write() {
+        guard inventor.busy == nil, !inventor.idea.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        if inventor.details.isEmpty, Question.helps(inventor.idea) { asking = Detailing(idea: inventor.idea) } else { inventor.go(room) }
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 13) {
             Text("New scene").font(.system(size: 18, weight: .semibold)).foregroundStyle(Color.egg)
-            TextField("What happens in it? For example: a paper boat drifts down a rain gutter at dusk, the camera follows close behind", text: $inventor.idea, axis: .vertical).lineLimit(4...8).textFieldStyle(.plain).font(.system(size: 13)).padding(10).background(Color.ink, in: RoundedRectangle(cornerRadius: 8)).disabled(inventor.busy != nil)
-            HStack { TextField("Name", text: $inventor.name).textFieldStyle(.plain).font(.system(size: 13)).padding(.horizontal, 10).frame(height: 28).background(Color.ink, in: RoundedRectangle(cornerRadius: 7)); Choice(items: [("studio", "Studio"), ("forge", "CineForge"), ("trace", "Path traced")], now: $inventor.kind).fixedSize() }
+            TextField("What happens in it? For example: a paper boat drifts down a rain gutter at dusk, the camera follows close behind", text: $inventor.idea, axis: .vertical).lineLimit(4...8).textFieldStyle(.plain).font(.system(size: 13)).lines(send: write).padding(10).background(Color.ink, in: RoundedRectangle(cornerRadius: 8)).disabled(inventor.busy != nil)
+            HStack { TextField("Name", text: $inventor.name).textFieldStyle(.plain).font(.system(size: 13)).padding(.horizontal, 10).frame(height: 28).background(Color.ink, in: RoundedRectangle(cornerRadius: 7)) }
             HStack {
-                Choice(items: [(Who.claude, "Claude"), (Who.gpt, "GPT-6.3 Astra")], now: $inventor.who).fixedSize()
+                BrainButton().disabled(inventor.busy != nil)
                 Button { let p = NSOpenPanel(); p.allowsMultipleSelection = true; p.allowedContentTypes = [.image]; if p.runModal() == .OK { inventor.pictures = p.urls } } label: { Label(inventor.pictures.isEmpty ? "Pictures to go by" : "\(inventor.pictures.count) \(inventor.pictures.count == 1 ? "picture" : "pictures")", systemImage: "photo.on.rectangle") }.buttonStyle(Soft(small: true))
             }
-            Text(inventor.who == .claude ? "Claude Code writes it with the plan you are signed in with. No API key is used." : "Codex writes it with your ChatGPT plan. No API key is used.").font(.system(size: 11)).foregroundStyle(Color.dim)
+            Text(brain.who == .claude ? "Claude Code writes it with the plan you are signed in with. No API key is used." : "Codex writes it with your ChatGPT plan. No API key is used.").font(.system(size: 11)).foregroundStyle(Color.dim)
+            QuotaHint()
             if let p = inventor.picture { Image(decorative: p, scale: 1).resizable().scaledToFit().frame(maxHeight: 220).clipShape(RoundedRectangle(cornerRadius: 7)) }
             if let t = inventor.said { Text(t).font(.system(size: 12)).foregroundStyle(Color.egg).fixedSize(horizontal: false, vertical: true) }
             if let t = inventor.trouble { Text(t).font(.system(size: 12)).foregroundStyle(Color.alarm).fixedSize(horizontal: false, vertical: true).textSelection(.enabled) }
@@ -627,7 +644,7 @@ struct InventSheet: View {
                 Spacer()
                 Button(inventor.busy == nil ? "Close" : "Work on in the background") { room.inventing = false }.buttonStyle(Soft()).keyboardShortcut(.cancelAction)
                 if inventor.busy == nil { Button("Details…") { asking = Detailing(idea: inventor.idea) }.buttonStyle(Soft()).disabled(inventor.idea.trimmingCharacters(in: .whitespaces).isEmpty).help("Style, light, time of day, camera, speed and more") }
-                if inventor.busy == nil { Button("Write it") { if inventor.details.isEmpty, Question.helps(inventor.idea) { asking = Detailing(idea: inventor.idea) } else { inventor.go(room) } }.buttonStyle(Soft(strong: true)).disabled(inventor.idea.trimmingCharacters(in: .whitespaces).isEmpty) } else { Button("Stop") { inventor.stop() }.buttonStyle(Soft()) }
+                if inventor.busy == nil { SendHint(); Button("Write it", action: write).buttonStyle(Soft(strong: true)).disabled(inventor.idea.trimmingCharacters(in: .whitespaces).isEmpty) } else { Button("Stop") { inventor.stop() }.buttonStyle(Soft()) }
             }
         }.padding(20).frame(width: 560).background(Color.panel)
             .sheet(item: $asking) { a in DetailSheet(idea: a.idea) { inventor.details = $0; asking = nil; inventor.go(room) } cancel: { asking = nil } }
@@ -637,10 +654,12 @@ struct InventSheet: View {
 extension Room {
     /// A draft with the usual channels, straight into the film.
     func quick(_ s: SceneRow, at frame: Int? = nil, for to: Desk? = nil, work: String = Home.work, more: [String] = [], then: ((Bool) -> Void)? = nil) {
-        draw(s, ["--size", "draft"]+more+(level == .beginner ? ["--whole"] : [])+(!s.isStudio ? [] : ["--fps", "\(film.isEmpty && projects.now == nil ? 24 : [24, 25, 30, 50, 60].contains(film.fps) ? film.fps : 30)"]), at: frame, for: to, work: work, then: then)
+        draw(s, ["--size", "draft"]+more+(level == .beginner ? ["--whole"] : [])+(!s.isStudio ? [] : ["--fps", "\(film.isEmpty && projects.now == nil ? 24 : Film.draft(film.fps))"]), at: frame, for: to, work: work, then: then)
     }
 }
 extension Film {
+    /// Frames a second of a draft: half of 50 and 60, which is enough to cut by.
+    static func draft(_ fps: Int) -> Int { fps == 50 ? 25 : [24, 25, 30].contains(fps) ? fps : 30 }
     /// Another number of frames a second. Everything stays at its second.
     mutating func change(fps new: Int) {
         guard new != fps, new > 0 else { return }

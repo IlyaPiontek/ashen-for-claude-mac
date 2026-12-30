@@ -5,7 +5,7 @@ Licensed under the Apache License, Version 2.0 (the "License"). You may not use 
 You may obtain a copy of the License at http://www.apache.org/licenses/LICENSE-2.0
 
 
-This application brings together three engines that remain separate works.
+This application brings together two engines that remain separate works.
 
 GABRIEL, the path tracer (engine/trace)
 Copyright 2026 Ilya Piontek. Apache License 2.0. Its own notice is engine/trace/NOTICE.
@@ -23,15 +23,6 @@ NSF EIA-0196217, surface measurements from ambientCG (CC0 1.0), shapes from Make
 ICT-FaceKit, Copyright (c) 2020 USC Institute for Creative Technologies (MIT License).
 
 The makers of Ashen Engine have not made, checked or endorsed this application.
-
-CINEFORGE, "Ashen for Claude" (engine/forge)
-Copyright 2026 Ilya Piontek. Apache License 2.0. Its own notice is engine/forge/NOTICE. Names, logos and product icons of Siyaya
-Digital in its films are not covered by the licence. Google Chrome draws these films. It is not included and has to be on the Mac.
-In engine/forge/lib lie, each with its licence beside it:
-three.js, Copyright 2010-2024 three.js authors (MIT License)
-three-mesh-bvh, Copyright (c) 2018 Garrett Johnson (MIT License)
-three-gpu-pathtracer, Copyright (c) 2021 Garrett Johnson (MIT License)
-mp4-muxer, Copyright (c) 2023 Vanilagy (MIT License)
 
 EDITBAY by Zaza Gejadze, https://github.com/ZazaGdev/editbay, Copyright (c) 2026 Zaza Gejadze (MIT License)
 The margins of the guides for TikTok, Reels and Shorts are taken from it. It also gave the idea for the search for actions,

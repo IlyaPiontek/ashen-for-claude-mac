@@ -106,7 +106,7 @@ enum Who: String, CaseIterable, Identifiable {
         switch self {
         case .local: "Ollama on this Mac. Quick, for lights, colours and sizes. Nothing leaves the Mac."
         case .claude: "Claude Code with the plan you are signed in with. For anything larger."
-        case .gpt: "Codex with your ChatGPT plan and GPT-6.3 Astra. For anything larger."
+        case .gpt: "Codex with your ChatGPT plan. For anything larger."
         }
     }
     static let astra = "gpt-6.3-astra"
@@ -168,7 +168,7 @@ enum Ollama {
 enum Plan {
     struct Answer { var words: String, session: String? }
 
-    private static func environment() -> [String: String] {
+    static func environment() -> [String: String] {
         // no key, so it is the plan and never an API, and nothing of a tool that this app may have been opened from
         var e = ProcessInfo.processInfo.environment.filter { k in !["CLAUDE", "ANTHROPIC", "OPENAI", "CODEX", "GABRIEL_", "DYLD_"].contains { k.key.hasPrefix($0) } }
         e["PATH"] = NSHomeDirectory()+"/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
@@ -200,17 +200,17 @@ enum Plan {
         return out
     }
 
-    @MainActor static func run(_ who: Who, _ words: String, rules: String, folder: String, pictures: [String] = [], session: String? = nil, doing: @escaping @MainActor (String) -> Void) async throws -> Answer {
+    @MainActor static func run(_ who: Who, _ words: String, rules: String, folder: String, pictures: [String] = [], session: String? = nil, how: [String]? = nil, doing: @escaping @MainActor (String) -> Void) async throws -> Answer {
         guard let tool = who.tool else { throw Trouble(who == .claude ? "Claude Code is not on this Mac. Install it, open it once and sign in." : "Codex is not on this Mac. Install the ChatGPT app and sign in.") }
         var args: [String], input = words
-        let engine = Home.engine
+        let engine = Home.engine, how = how ?? Brain.shared.words(who)
         if who == .claude {
             args = ["-p", "--output-format", "stream-json", "--verbose", "--setting-sources", "project", "--strict-mcp-config", "--permission-mode", "acceptEdits", "--tools", "Bash,Read,Edit,Write,Glob,Grep",
-                    "--allowedTools", "Bash(./gabriel still *)", "Bash(./gabriel things *)", "Bash(./gabriel measure *)", "Read(/\(engine)/**)", "Glob(/\(engine)/**)", "Grep(/\(engine)/**)", "--append-system-prompt", rules]
+                    "--allowedTools", "Bash(./gabriel still *)", "Bash(./gabriel things *)", "Bash(./gabriel measure *)", "Read(/\(engine)/**)", "Glob(/\(engine)/**)", "Grep(/\(engine)/**)", "--append-system-prompt", rules]+how
             if let session { args += ["--resume", session] }
         } else {
             input = rules+"\n\n"+words
-            args = ["exec"]+(session.map { ["resume", $0] } ?? [])+["--json", "--skip-git-repo-check", "-m", Who.astra]
+            args = ["exec"]+(session.map { ["resume", $0] } ?? [])+["--json", "--skip-git-repo-check"]+how
             if session == nil { args += ["-s", "workspace-write", "-C", folder] }
             for p in pictures { args += ["-i", p] }
             args.append("-")
@@ -224,7 +224,7 @@ enum Plan {
                 } catch { c.resume(throwing: error) }
             }
         } onCancel: { p.stop() }
-        Usage.shared.add(who, heard.used)
+        Usage.shared.add(who, heard.used); Quotas.shared.look(who, after: 5)
         try Task.checkCancellation()
         let (said, id, wrong) = heard.all()
         if let wrong { throw Trouble("\(who.name): \(wrong)") }
@@ -288,11 +288,7 @@ enum Plan {
     """
     static func about(_ kind: String, _ file: String) -> String {
         let e = Home.engine
-        return kind == "forge" ? """
-        The film is JavaScript for CineForge, a three.js engine that Chrome draws, in this folder: film.js exports META and buildFilm. How the engine works is in \(e)/forge/docs/ENGINE.md and \(e)/forge/CLAUDE.md, its parts are in \(e)/forge/engine, known mistakes are in \(e)/forge/FAILURE_MODES.md, and other films are in \(e)/forge/scenes. \
-        Imports stay as they are, such as ../../engine/core.js. Everything is a pure function of time. Lengths are metres and Y is up. When set.json is there, the person put a camera, lamps or weather on the set by hand. It goes before what the film does itself. \
-        `./gabriel still . --at SECONDS --size hd --out look.jpg` draws one moment in a few seconds. Look at that picture and correct what is wrong before you end. When this command is not allowed here, check the files with care instead.
-        """ : kind == "trace" ? """
+        return kind == "trace" ? """
         The film is C++ for Gabriel's path tracer, in this folder. How the engine works is in \(e)/trace/README.md and \(e)/trace/engine/gabriel.h, and other films are in \(e)/trace/films. \
         When set.json is there, the person put a camera, lamps or weather on the set by hand. It goes before what the film does itself. \
         `./gabriel still . --at SECONDS --size hd --out look.jpg` builds it and draws one moment. Look at that picture and correct what is wrong before you end.
@@ -325,20 +321,20 @@ enum Plan {
     private var kept: String?
     /// What the changes used that are not in the books yet.
     private let bill = Usage.Bill()
-    private var spent = 0.0, orders = 0
+    private var spent = 0.0, orders = 0, asked: [String] = []
     var changed: Bool { copy != nil || !hand.isEmpty }
     var scene: String { copy ?? spot?.take.drawnFrom ?? "" }
-    /// A film in a folder: written in C++ or JavaScript, and changed as a whole.
+    /// A film in a folder: written in C++, and changed as a whole.
     var isFolder: Bool { spot.map { $0.take.renderer != "studio" } ?? false }
-    private var main: String { spot?.take.renderer == "forge" ? "film.js" : "film.cpp" }
+    private var main: String { "film.cpp" }
 
     func clear() { settle(kept ?? spot?.take.source); task?.cancel(); task = nil; spot = nil; fields = []; hand = [:]; before = nil; after = nil; copy = nil; kept = nil; session = nil; busy = nil; trouble = nil; said = nil; showBefore = false; Self.sweep() }
     /// Writes down what the changes to a scene took. What was tried and not kept counts too.
     private func settle(_ scene: String?) {
-        let used = bill.take(), seconds = spent, n = orders
-        spent = 0; orders = 0
+        let used = bill.take(), seconds = spent, n = orders, asked = asked
+        spent = 0; orders = 0; self.asked = []
         guard n > 0, let scene, scene.contains("/Scenes/") else { return }
-        Books.note(((scene as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent, (scene as NSString).lastPathComponent) { e in e.changes += n; e.changing += seconds; for (w, c) in used { e.tokens[w, default: .init()].add(c) } }
+        Books.note(((scene as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent, (scene as NSString).lastPathComponent) { e in e.changes += n; e.changing += seconds; e.orders = (e.orders ?? [])+asked; for (w, c) in used { e.tokens[w, default: .init()].add(c) } }
     }
     private static var place: String { Home.caches+"/Changes" }
     private static func sweep() { try? FileManager.default.removeItem(atPath: place) }
@@ -437,7 +433,7 @@ enum Plan {
         task = Task {
             do {
                 try await Usage.$bill.withValue(bill) { if who == .local { if isFolder { try await lines(order, spot) } else { try await numbers(order, spot) } } else { try await plan(order, spot, by: who) } }
-                orders += 1; spent += Date().timeIntervalSince(began)
+                orders += 1; asked.append(order); spent += Date().timeIntervalSince(began)
                 words = ""
             } catch is CancellationError {} catch { trouble = error.localizedDescription }
             busy = nil
@@ -458,7 +454,7 @@ enum Plan {
                 before = after ?? before; trouble = nil
                 var by = only ?? .local, done = false
                 let bigger = order.contains(#/(?i)\b(add|remove|delete|replace|put|insert|instead|into|another|swap|walk|run|fly|jump|camera|slower|faster|rain|snow|night|day|füge|hinzu|entfern\w*|ersetz\w*|statt|dodaj|usuń)\b/#)
-                if by == .local, !isFolder, only != nil || !bigger, await Ollama.model() != nil {
+                if by == .local, !isFolder, only != nil || !bigger && Brain.shared.macFirst, await Ollama.model() != nil {
                     busy = "Trying it on this Mac"
                     let was = hand
                     do { try await Usage.$bill.withValue(bill) { try await numbers(order, spot, all: only == nil) }; done = true } catch let e { if e is CancellationError || only != nil { throw e }; hand = was; said = nil; trouble = nil }
@@ -469,7 +465,7 @@ enum Plan {
                     busy = "Asking \(by.name)"
                     try await Usage.$bill.withValue(bill) { [by] in try await plan(order, spot, by: by, earlier: earlier) }
                 }
-                orders += 1; spent += Date().timeIntervalSince(began)
+                orders += 1; asked.append(order); spent += Date().timeIntervalSince(began)
                 out = .success(by)
             } catch { out = .failure(Task.isCancelled ? CancellationError() : error) }
             busy = nil

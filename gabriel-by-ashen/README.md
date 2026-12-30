@@ -17,14 +17,15 @@ Disk images are published under **[Releases](https://github.com/IlyaPiontek/ashe
 ## What it does
 
 - **Projects.** Films, scenes, takes, files and exports that belong together lie in one folder. A project can be kept off GitHub.
-- **Three renderers in one window.** Ashen's studio renderer draws scenes in seconds to minutes. CineForge draws films written in JavaScript with three.js, on the graphics chip through Google Chrome. Gabriel's path tracer follows every ray of light and takes longer.
+- **One engine, two kinds of light.** There is one kind of scene and nothing to switch. It is drafted in seconds. For the finished film you choose Film, which is quick, or Photo, which follows every ray of light and takes many times longer. Films that were written for Gabriel's own path tracer open and draw as well.
 - **Channels.** What moves lies on the Front channel, with its own shadows and reflections. The place behind it lies on Background. Sounds and music have channels of their own. Hide, solo, lock, fade and blend each of them, and let music step back when there is other sound.
 - **Transitions.** Dissolve, black, white, flash, push, rise, wipe, zoom, blur and iris.
 - **Frames.** Zoom into the timeline until every frame has a cell and a number, or open the Frames view and look at all of them.
-- **Fast by drawing less.** A scene comes in as a draft. Later only the frames that are really in the film are drawn in full. A background that nobody changed is not drawn again.
-- **Camera, light and weather by hand.** Go round the scene with the mouse, turn and lean the camera, change its lens, and set keys at different seconds for a movement. Put lights where a set has them (key, fill, rim, side, above, low) or where you click, and drag them in the picture. Let it rain or snow, turn the wind, add fog, smoke or steam. It works with all three renderers.
+- **Fast by drawing less.** A scene comes in as a draft. Later only the frames that are really in the film are drawn in full. A background that nobody changed is not drawn again. In a place with many lamps rays go to those that matter, and what stands still is worked out once.
+- **Frames a second when you want them.** Begin with 24 or 30 and go up to 60 later. Every cut stays in its place, and finishing draws the film at its new rate.
+- **Camera, light and weather by hand.** Go round the scene with the mouse, turn and lean the camera, change its lens, and set keys at different seconds for a movement. Put lights where a set has them (key, fill, rim, side, above, low) or where you click, and drag them in the picture. Let it rain or snow, turn the wind, add fog, smoke or steam.
 - **Point and change.** Click something in the picture and turn its dials, or say what should be different. A model on your Mac (Ollama) does lights, colours and sizes. Claude or ChatGPT do the larger things with the plan you are signed in with. There is no API key.
-- **New scenes from words.** Describe one, and Claude Code or Codex with GPT-6.3 Astra writes it. "At work" shows what is being written and drawn while you go on.
+- **New scenes from words.** Describe one, and Claude or ChatGPT writes it. A button beside every prompt chooses the agent, its model and its effort. It shows how much of each plan is left for these hours and for the week, and offers the other agent when one comes to its end. "At work" shows what is being written and drawn while you go on. The prompt stays with its scene, to read, copy and use again.
 - **Statistics.** For every project and scene: time from prompt to result, time to render, triangles, lines of code, and tokens split into this Mac, Claude and ChatGPT. Save the page as an image or as a table.
 - **What your Mac is doing.** The bar at the bottom shows processor, graphics chip, memory, free space and the tokens used today. Say how much of the graphics chip drawing may take. It works at once.
 - **Updates.** The app looks for a new version of itself and for a new release of [ashen-engine](https://github.com/embwl0x/ashen-engine). Both must be signed by their makers. An Ashen also has to draw a test scene before it goes in.
@@ -42,6 +43,7 @@ Disk images are published under **[Releases](https://github.com/IlyaPiontek/ashe
 | Key | |
 |---|---|
 | Command K | find anything the app can do |
+| Return, Command Return | in a prompt: a new line, and send |
 | Space, J K L | play and stop |
 | Left, Right | one frame, with Shift ten |
 | Up, Down | to the next cut |
@@ -58,10 +60,10 @@ With the camera in hand: drag goes round, with Option it turns where it stands, 
 ## Building it
 
 ```
-tools/setup.sh          # brings in the path tracer from ../gabriel, CineForge from ../cineforge and the signed release of Ashen
+tools/setup.sh          # brings in the path tracer from ../gabriel and the signed release of Ashen
 app/build.sh            # the app, for trying. Start it with GABRIEL_ENGINE=$PWD/engine
 ./package.sh            # the signed disk image. With `notarise` Apple checks it too
-./release.sh 1.1        # all of that, and a release on GitHub
+./release.sh 1.2        # all of that, and a release on GitHub
 ```
 
 The engine also works alone: `engine/gabriel help`.
@@ -69,14 +71,13 @@ The engine also works alone: `engine/gabriel help`.
 ## Where things lie
 
 - `app` the Mac app, in Swift. `app/icon` draws its icon with the path tracer
-- `engine/core` one command for all renderers, the layers, the bench, projects, updates and the repository
+- `engine/core` the one command for everything that is drawn, the layers, the bench, projects, updates and the repository
 - `engine/media` turns frames into movies with a transparent front layer
 - `engine/core/stage.py` camera, lamps, weather and smoke that were put on a set by hand, for all kinds of scenes. A film in a folder keeps them in `set.json`
 - `tools/trace` what is changed in the path tracer so that it can draw in layers and knows about the set
-- `tools/forge` the page that Chrome opens to draw CineForge films, with three.js and what else it needs
 
 Your projects, scenes, takes and films are in `Movies/Gabriel by Ashen`.
 
 ## Licence
 
-Apache License 2.0, see [LICENSE](LICENSE) and [NOTICES.txt](NOTICES.txt). Ashen Engine for Mac and Linux is by embw_l0x, an adaptation of Ashen Engine by Nick. It is included unchanged and has notices of its own. Its makers have not made or checked this app.
+Apache License 2.0, see [LICENSE](LICENSE) and [NOTICES.txt](NOTICES.txt). Ashen Engine for Mac and Linux is by embw_l0x, an adaptation of Ashen Engine by Nick. Its files are included unchanged and have notices of their own. The app changes a few lines of its shader in memory: the mask of the front layer, and fewer rays to faint lamps. Its makers have not made or checked this app.

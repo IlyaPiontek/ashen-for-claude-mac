@@ -204,7 +204,7 @@ enum Playful {
     /// Called once a second by the bar at the bottom.
     func look(_ room: Room, _ inventor: Inventor) -> Now? {
         let now: Now? = if let job = room.engine.jobs.first(where: { $0.state == .running }) { Now(list: Playful.list(for: job.stage), plain: "Drawing \(job.title)", share: job.total > 0 ? job.share : nil, left: job.left) }
-            else if inventor.busy != nil || room.change.busy != nil { Now(list: Playful.thinking, plain: inventor.busy != nil ? "\(inventor.who.name) writes \"\(inventor.title)\"" : room.change.busy ?? "", share: nil, left: nil) }
+            else if inventor.busy != nil || room.change.busy != nil { Now(list: Playful.thinking, plain: inventor.busy != nil ? "\(inventor.with) writes \"\(inventor.title)\"" : room.change.busy ?? "", share: nil, left: nil) }
             else if room.exporter.running { Now(list: Playful.packing, plain: room.exporter.what, share: room.exporter.done, left: nil) }
             else if room.engine.updating != nil || Updater.shared.busy { Now(list: Playful.building, plain: room.engine.updating ?? "Getting the new version", share: nil, left: nil) }
             else { nil }
