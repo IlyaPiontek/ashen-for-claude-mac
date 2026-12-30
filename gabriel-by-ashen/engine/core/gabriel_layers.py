@@ -395,6 +395,9 @@ class Layer(render.Drawing):
 
     def exposure(self, t):
         self.opened, self.steps = t, None
+        # Poses of large scenes take a hundred megabytes and more. Only those that this frame and the next one share are kept
+        near = 1.2/max(1, self.plan["fps"])
+        for k in [k for k in self.known if abs(k-t) > near]: del self.known[k]
         return super().exposure(t)
 
     def step(self, time):
@@ -422,7 +425,7 @@ class Layer(render.Drawing):
                 scene = copy(scene)
                 scene.in_front = self.told_apart(scene)
             self.known[time] = scene, camera
-            while len(self.known) > 24: self.known.popitem(last=False)
+            while len(self.known) > 40: self.known.popitem(last=False)
         return self.known[time]
 
     def pose_at(self, time):
