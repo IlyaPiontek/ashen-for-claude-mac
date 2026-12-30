@@ -45,50 +45,82 @@ struct Built {
         let anySolo = film.pictures.contains { film.channels[$0].solo }, soloSound = film.sounds.contains { film.channels[$0].solo }
         var tracks: [UUID: (CMPersistentTrackID, CGAffineTransform)] = [:], levels: [AVMutableAudioMixInputParameters] = []
 
-        func lay(_ clip: Clip, _ begin: Double, _ track: AVAssetTrack, _ to: AVMutableCompositionTrack, _ seconds: Double) throws {
-            let from = max(0, begin)/Double(film.fps), span = min(Double(clip.length)*clip.speed/Double(film.fps), max(0, seconds-from))
+        /// A clip and what is seen of it beyond its ends. Where the file has nothing more, its first or last frame stays.
+        func lay(_ clip: Clip, _ r: (front: Int, back: Int), _ begin: Double, _ track: AVAssetTrack, _ to: AVMutableCompositionTrack, _ seconds: Double, picture: Bool) throws {
+            let fps = Double(film.fps), fine: CMTimeScale = 60000, want = begin-Double(r.front)*clip.speed
+            let missing = min(r.front, Int((max(0, -want)/clip.speed).rounded(.up))), a = clip.start-r.front+missing, b = clip.end+r.back
+            let from = max(0, want+Double(missing)*clip.speed)/fps, span = min(Double(b-a)*clip.speed/fps, max(0, seconds-from))
             guard span > 0 else { return }
-            let fine: CMTimeScale = 60000
+            func stay(_ second: Double, _ at: CMTime, _ frames: Int) throws {
+                let one = CMTimeRange(start: CMTime(seconds: max(0, second), preferredTimescale: fine), duration: CMTime(seconds: min(span, 1/fps), preferredTimescale: fine))
+                try to.insertTimeRange(one, of: track, at: at)
+                to.scaleTimeRange(CMTimeRange(start: at, duration: one.duration), toDuration: time(frames))
+            }
+            if picture, missing > 0 { try stay(from, time(a-missing), missing) }
             let range = CMTimeRange(start: CMTime(seconds: from, preferredTimescale: fine), duration: CMTime(seconds: span, preferredTimescale: fine))
-            try to.insertTimeRange(range, of: track, at: time(clip.start))
+            try to.insertTimeRange(range, of: track, at: time(a))
             let wanted = clip.speed == 1 ? CMTime(seconds: span, preferredTimescale: rate) : CMTime(seconds: span/clip.speed, preferredTimescale: rate)
-            if clip.speed != 1 { to.scaleTimeRange(CMTimeRange(start: time(clip.start), duration: range.duration), toDuration: wanted) }
+            if clip.speed != 1 { to.scaleTimeRange(CMTimeRange(start: time(a), duration: range.duration), toDuration: wanted) }
+            let rest = b-a-Int((span/clip.speed*fps+0.01).rounded(.down))
+            if picture, r.back > 0, rest > 0 { try stay(from+span-1/fps, time(b-rest), rest) }
         }
+        /// Clips that overlap while one takes over from the other lie on different tracks.
+        func free(_ lanes: inout [(track: AVMutableCompositionTrack, end: Int)], _ type: AVMediaType, _ range: Range<Int>) -> Int? {
+            if let k = lanes.firstIndex(where: { $0.end <= range.lowerBound }) { lanes[k].end = range.upperBound; return k }
+            guard let t = c.addMutableTrack(withMediaType: type, preferredTrackID: kCMPersistentTrackID_Invalid) else { return nil }
+            lanes.append((t, range.upperBound))
+            return lanes.count-1
+        }
+        let duck = Duck(film)
         for k in film.channels.indices {
             let channel = film.channels[k]
             if let only, only != channel.id { continue }
             if channel.kind == .picture, !channel.hidden || only != nil, !anySolo || channel.solo || only != nil {
-                var track: AVMutableCompositionTrack?
+                var lanes: [(track: AVMutableCompositionTrack, end: Int)] = []
                 for clip in channel.clips {
                     guard clip.words == nil, !clip.still, let origin = film.origin(clip), let source = await Source.open(origin.file), let video = source.video else { continue }
-                    if track == nil { track = c.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) }
-                    guard let track else { continue }
-                    try lay(clip, origin.from, video, track, source.seconds)
-                    tracks[clip.id] = (track.trackID, source.turn)
+                    let r = film.reach(clip, k)
+                    guard let n = free(&lanes, .video, clip.start-r.front..<clip.end+r.back) else { continue }
+                    try lay(clip, r, origin.from, video, lanes[n].track, source.seconds, picture: true)
+                    tracks[clip.id] = (lanes[n].track.trackID, source.turn)
                 }
             }
             let heard = !channel.hidden && (channel.kind == .picture || !soloSound || channel.solo) && !(channel.kind == .picture && soloSound)
             guard heard || only != nil else { continue }
-            var track: AVMutableCompositionTrack?, level: AVMutableAudioMixInputParameters?
+            var lanes: [(track: AVMutableCompositionTrack, end: Int)] = [], mixed: [AVMutableAudioMixInputParameters] = []
             for clip in channel.clips where !clip.quiet && (channel.kind == .sound || clip.sounds) {
                 guard let file = clip.file, let source = await Source.open(file), let audio = source.audio else { continue }
-                if track == nil { track = c.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid); level = track.map { AVMutableAudioMixInputParameters(track: $0) }; level?.audioTimePitchAlgorithm = .spectral }
-                guard let track, let level else { continue }
-                try lay(clip, clip.from, audio, track, source.seconds)
-                let loud = Float(clip.gain*(channel.kind == .sound ? channel.level : 1))
-                if clip.fadeIn > 0 { level.setVolumeRamp(fromStartVolume: 0, toEndVolume: loud, timeRange: CMTimeRange(start: time(clip.start), end: time(clip.start+clip.fadeIn))) } else { level.setVolume(loud, at: time(clip.start)) }
-                if clip.fadeOut > 0 { level.setVolumeRamp(fromStartVolume: loud, toEndVolume: 0, timeRange: CMTimeRange(start: time(max(clip.start+clip.fadeIn, clip.end-clip.fadeOut)), end: time(clip.end))) }
+                let r = film.reach(clip, k), a = clip.start-r.front, b = clip.end+r.back
+                guard let n = free(&lanes, .audio, a..<b) else { continue }
+                if n == mixed.count { let m = AVMutableAudioMixInputParameters(track: lanes[n].track); m.audioTimePitchAlgorithm = .spectral; mixed.append(m) }
+                try lay(clip, r, clip.from, audio, lanes[n].track, source.seconds, picture: false)
+                // the loudness from point to point: fades, taking over, and going down under a voice, all at once
+                let base = clip.gain*(channel.kind == .sound ? channel.level : 1), low = channel.duck == true && channel.kind == .sound
+                let mine = film.turning(clip, k)?.range, next = channel.clips.first { $0.start == clip.end }.flatMap { film.turning($0, k) }.flatMap { $0.from == nil ? nil : $0.range }
+                func loud(_ f: Int) -> Float {
+                    var v = base
+                    if clip.fadeIn > 0, f < clip.start+clip.fadeIn { v *= max(0, Double(f-clip.start)/Double(clip.fadeIn)) }
+                    if clip.fadeOut > 0, f > clip.end-clip.fadeOut { v *= max(0, Double(clip.end-f)/Double(clip.fadeOut)) }
+                    if let mine { v *= sin(min(1, max(0, Double(f-mine.lowerBound)/Double(mine.count))) * .pi/2) }
+                    if let next { v *= cos(min(1, max(0, Double(f-next.lowerBound)/Double(next.count))) * .pi/2) }
+                    return Float(low ? v*duck.level(f) : v)
+                }
+                var points: Set<Int> = [a, b, clip.start+clip.fadeIn, clip.end-clip.fadeOut]
+                for w in [mine, next].compactMap({ $0 }) { for i in 0...6 { points.insert(w.lowerBound+w.count*i/6) } }
+                if low { points.formUnion(duck.points) }
+                let all = points.filter { $0 >= a && $0 <= b }.sorted(), values = all.map(loud)
+                if Set(values).count == 1 { mixed[n].setVolume(values[0], at: time(a)) } else { for i in 0..<all.count-1 { mixed[n].setVolumeRamp(fromStartVolume: values[i], toEndVolume: values[i+1], timeRange: CMTimeRange(start: time(all[i]), end: time(all[i+1]))) } }
             }
-            if let level { levels.append(level) }
+            levels += mixed
         }
         // the film in stretches, each with the clips that are there
         var cuts: Set<Int> = [0, length]
         let seen = film.pictures.reversed().filter { k in only == nil ? !film.channels[k].hidden && (!anySolo || film.channels[k].solo) : film.channels[k].id == only }
-        for k in seen { for clip in film.channels[k].clips { cuts.insert(min(length, clip.start)); cuts.insert(min(length, clip.end)) } }
+        for k in seen { for clip in film.channels[k].clips { let r = film.reach(clip, k); for f in [clip.start, clip.end, clip.start-r.front, clip.end+r.back] { cuts.insert(max(0, min(length, f))) } } }
         let edges = cuts.sorted()
         let parts = zip(edges, edges.dropFirst()).map { a, b in
             Stretch(CMTimeRange(start: time(a), end: time(b)), seen.flatMap { k in
-                film.channels[k].clips.filter { $0.start < b && $0.end > a }.compactMap { clip -> Stretch.Layer? in
+                film.channels[k].clips.filter { let r = film.reach($0, k); return $0.start-r.front < b && $0.end+r.back > a }.compactMap { clip -> Stretch.Layer? in
                     let track = tracks[clip.id]
                     if track == nil && clip.words == nil && !clip.still { return nil }
                     return Stretch.Layer(clip: clip.id, channel: film.channels[k].id, track: track?.0, turn: track?.1 ?? .identity)
@@ -107,6 +139,24 @@ struct Built {
         let mix = AVMutableAudioMix()
         mix.inputParameters = levels
         return Built(composition: c, picture: v, sound: mix)
+    }
+}
+
+/// Where somebody speaks, and how far music goes down there: to a quarter, a moment before the first word, and slowly up again after the last.
+struct Duck {
+    private var spoken: [(Double, Double)] = []
+    private let down: Double, up: Double
+    init(_ film: Film) {
+        let fps = Double(film.fps)
+        down = max(1, 0.15*fps); up = max(1, 0.5*fps)
+        for c in film.channels.filter({ $0.role == .voice && !$0.hidden }).flatMap(\.clips).filter({ !$0.quiet }).sorted(by: { $0.start < $1.start }) {
+            if let l = spoken.last, Double(c.start) <= l.1+up { spoken[spoken.count-1].1 = max(l.1, Double(c.end)) } else { spoken.append((Double(c.start), Double(c.end))) }
+        }
+    }
+    var points: Set<Int> { Set(spoken.flatMap { [Int(($0.0-down).rounded(.down)), Int($0.0), Int($0.1), Int(($0.1+up).rounded(.up))] }) }
+    func level(_ f: Int) -> Double {
+        let f = Double(f), much = spoken.map { a, b in f < a-down || f > b+up ? 0 : f < a ? (f-a+down)/down : f <= b ? 1 : 1-(f-b)/up }.max() ?? 0
+        return 1-0.75*min(1, max(0, much))
     }
 }
 
@@ -255,9 +305,9 @@ extension Film {
         guard width == other.width, height == other.height, fps == other.fps, channels.count == other.channels.count else { return false }
         for (a, b) in zip(channels, other.channels) {
             guard a.id == b.id, a.hidden == b.hidden, a.solo == b.solo, a.clips.count == b.clips.count else { return false }
-            if a.kind == .sound && a.level != b.level { return false }
+            if a.kind == .sound && (a.level != b.level || a.duck != b.duck) { return false }
             for (p, q) in zip(a.clips, b.clips) {
-                guard p.id == q.id, p.file == q.file, p.start == q.start, p.length == q.length, p.from == q.from, p.speed == q.speed, p.quiet == q.quiet, (p.words == nil) == (q.words == nil) else { return false }
+                guard p.id == q.id, p.file == q.file, p.start == q.start, p.length == q.length, p.from == q.from, p.speed == q.speed, p.quiet == q.quiet, (p.words == nil) == (q.words == nil), p.turn?.length == q.turn?.length else { return false }
                 if (a.kind == .sound || p.sounds) && (p.gain != q.gain || p.fadeIn != q.fadeIn || p.fadeOut != q.fadeOut) { return false }
             }
         }

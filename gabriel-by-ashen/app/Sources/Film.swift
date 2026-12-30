@@ -113,6 +113,7 @@ struct Channel: Codable, Equatable, Identifiable {
     var clips: [Clip] = []
     var hidden = false, solo = false, locked = false
     var level = 1.0                               // opacity of a picture channel, loudness of a sound channel
+    var duck: Bool?                               // a sound channel that goes down while somebody speaks
     var kind: Kind { role.kind }
     init(role: Role, name: String? = nil) { self.role = role; self.name = name ?? role.name }
     static var usual: [Channel] { [.init(role: .titles), .init(role: .front), .init(role: .background), .init(role: .sound), .init(role: .music)] }
@@ -158,6 +159,7 @@ struct Clip: Codable, Equatable, Identifiable {
     var take: String?                             // take.json of what drew it
     var role: Role?
     var link: UUID?
+    var turn: Turn?                               // how it takes over from the clip before it
 
     var end: Int { start+length }
     /// The frame of the file that is shown at a frame of the film.
@@ -169,7 +171,7 @@ struct Clip: Codable, Equatable, Identifiable {
         c.from = source(at: range.lowerBound)
         c.start = range.lowerBound
         c.length = range.count
-        if range.lowerBound > start { c.fadeIn = 0 } else { c.fadeIn = min(fadeIn, range.count) }
+        if range.lowerBound > start { c.fadeIn = 0; c.turn = nil } else { c.fadeIn = min(fadeIn, range.count) }
         if range.upperBound < end { c.fadeOut = 0 } else { c.fadeOut = min(fadeOut, range.count) }
         return c
     }
@@ -183,21 +185,45 @@ struct Clip: Codable, Equatable, Identifiable {
     }
 }
 
+/// How a clip takes over from the one before it. Half of it lies before the cut and half behind. While it lasts both are seen, each
+/// beyond its own end, and where a file has nothing more its last frame stays.
+struct Turn: Codable, Equatable {
+    enum Kind: String, Codable, CaseIterable { case dissolve, black, white, flash, push, rise, wipe, zoom, blur, iris
+        var name: String { switch self { case .dissolve: "Dissolve"; case .black: "Through black"; case .white: "Through white"; case .flash: "Flash"; case .push: "Push"; case .rise: "Push up"; case .wipe: "Wipe"; case .zoom: "Zoom through"; case .blur: "Blur"; case .iris: "Iris" } }
+        var symbol: String { switch self { case .dissolve: "circle.lefthalf.filled"; case .black: "moon.fill"; case .white: "sun.max"; case .flash: "bolt.fill"; case .push: "arrow.left"; case .rise: "arrow.up"; case .wipe: "rectangle.lefthalf.inset.filled"; case .zoom: "arrow.up.left.and.arrow.down.right"; case .blur: "aqi.medium"; case .iris: "camera.aperture" } }
+    }
+    var kind = Kind.dissolve, length = 12
+}
+extension Film {
+    /// The frames in which a clip takes over, and the clip it takes over from. Without one right before it, it comes out of nothing.
+    func turning(_ c: Clip, _ k: Int) -> (range: Range<Int>, from: Clip?)? {
+        guard let t = c.turn, t.length > 0, c.length > 0 else { return nil }
+        guard let mate = channels[k].clips.first(where: { $0.end == c.start }) else { return (c.start..<c.start+min(t.length, c.length), nil) }
+        let n = min(t.length, 2*min(mate.length, c.length)), front = n/2
+        return (c.start-front..<min(c.end, c.start+max(1, n-front)), mate)
+    }
+    /// How many frames of a clip are seen before its first and behind its last.
+    func reach(_ c: Clip, _ k: Int) -> (front: Int, back: Int) {
+        let mine = turning(c, k), next = channels[k].clips.first { $0.start == c.end }.flatMap { turning($0, k) }
+        return (mine?.from == nil ? 0 : c.start-mine!.range.lowerBound, next?.from == nil ? 0 : next!.range.upperBound-c.end)
+    }
+}
+
 /// What the engine made: take.json in a folder of its own. First comes a draft of all of it. Stretches that are really used in a film
 /// are drawn again later, as well as it should be, and those are its finals.
 struct Take: Codable, Equatable, Identifiable {
     struct Part: Codable, Equatable { var role: String, name: String, file: String, alpha: Bool? }
-    struct Final: Codable, Equatable { var first: Int, frames: Int, fps: Double, width: Int, height: Int, size: String, quality: String, channels: [Part] }
+    struct Final: Codable, Equatable { var first: Int, frames: Int, fps: Double, width: Int, height: Int, size: String, quality: String, channels: [Part], drawn_in: Double? }
     var id: String, scene: String, title: String, renderer: String, source: String, copy: String?
     var first: Int?, seconds: Double, fps: Double, frames: Int, width: Int, height: Int
     var size: String, quality: String, front: [String], separate: Bool, music: String, sound: Bool, made: String
-    var drawn_in: Double?
+    var drawn_in: Double?, triangles: Int?, lines: Int?
     var channels: [Part]
     var finals: [Final]?
     /// Not in the file.
     var folder = ""
     private enum CodingKeys: String, CodingKey {
-        case id, scene, title, renderer, source, copy, first, seconds, fps, frames, width, height, size, quality, front, separate, music, sound, made, drawn_in, channels, finals
+        case id, scene, title, renderer, source, copy, first, seconds, fps, frames, width, height, size, quality, front, separate, music, sound, made, drawn_in, triangles, lines, channels, finals
     }
     var poster: String { folder+"/poster.jpg" }
     var path: String { folder+"/take.json" }
@@ -269,9 +295,10 @@ extension Film {
 extension Film {
     /// Frames of its scene that a clip shows, counted as the engine counts them.
     func needs(_ clip: Clip, _ take: Take) -> Range<Int> {
-        let k = take.fps/Double(fps), from = Double(take.first ?? 0)+clip.from*k, to = from+Double(clip.length)*clip.speed*k
-        let a = max(0, Int((from+0.01).rounded(.down)))
-        return a..<max(a+1, Int((to-0.01).rounded(.up)))
+        let r = find(clip.id).map { reach(channels[$0.channel].clips[$0.clip], $0.channel) } ?? (front: 0, back: 0), first = take.first ?? 0
+        let k = take.fps/Double(fps), from = Double(first)+(clip.from-Double(r.front)*clip.speed)*k, to = Double(first)+(clip.from+Double(clip.length+r.back)*clip.speed)*k
+        let a = min(max(first, Int((from+0.01).rounded(.down))), first+max(0, take.frames-1))
+        return a..<max(a+1, min(first+take.frames, Int((to-0.01).rounded(.up))))
     }
     /// The best that there is of a clip: a final that has all its frames, or the draft.
     func origin(_ clip: Clip) -> Origin? {

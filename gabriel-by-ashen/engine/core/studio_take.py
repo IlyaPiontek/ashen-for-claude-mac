@@ -16,9 +16,10 @@ import numpy as np
 
 import gabriel_layers
 from gabriel_layers import Layer, called, in_front
+import stage
 
 ACTORS = ("person", "measured", "crowd", "car", "sculpture", "figure", "model")
-VERSION = 3                                           # goes into the names of kept backgrounds. Count up when pictures would differ
+VERSION = 4                                           # goes into the names of kept backgrounds. Count up when pictures would differ
 
 
 def opened(path):
@@ -166,6 +167,29 @@ def one_look(shot, plan, how, t, front, tries):
     return first
 
 
+def lifted(shot, size, fps, count, first, last):
+    """A draft looks at each frame once, where a film looks many times. In low sun or among leaves it comes out darker by that. This tells
+    how many stops it needs so that it looks like the film, tried on two small pictures."""
+    from studio.render import planned
+    small = tuple(max(64, 2*round(s/4)) for s in size)
+    moments = [(first+round((last-1-first)*k))/fps for k in (.3, .75)]
+
+    def light(**args):
+        plan, settings, reusable = planned(shot, "render", dict(args, size="draft", fps=fps, codec="prores"), "draft", small, count, fps)
+        with Layer(shot, plan, settings=settings, size=small, name="draft", action="render", reusable=reusable, running=False) as one:
+            seen = [np.asarray(one.start(t)()[0][0]) for t in moments]
+        return float(np.mean([p[..., :3].astype("f4").mean()/np.iinfo(p.dtype).max for p in seen]))
+    want, now, stops = light(quality="film", subframes=8), light(quality="standard"), 0.
+    if min(want, now) < .004 or abs(want/now-1) < .05: return 0.
+    before = (0., now)
+    for _ in range(2):                                # brightness follows the stops smoothly, so two steps are enough
+        slope = .3 if not stops else max(.08, np.log2(now/before[1])/(stops-before[0]))
+        before, stops = (stops, now), float(np.clip(stops+np.log2(want/now)/slope, -2, 2))
+        now = light(quality="standard", exposure=round(stops, 2))
+        if abs(want/now-1) < .04: break
+    return round(stops, 2)
+
+
 def draw(order, say):
     from studio.machine import Machine, film
     from studio.once import film as sharing
@@ -188,6 +212,10 @@ def draw(order, say):
     out = dict(first=first, frames=last-first, width=w, height=h, fps=fps, front=front, channels=[])
     with sharing(), Machine() as machine, film(lambda s: say("waiting", waits=s is None)) as shown:
         args = dict(quality=order["quality"], size=size, fps=fps, codec="prores")
+        if order["quality"] == "standard":
+            try: stops = lifted(shot, (w, h), fps, count, first, last)
+            except Exception as e: stops = print(f"The brightness of the draft was not compared: {type(e).__name__}: {e}", file=sys.stderr)
+            if stops: args["exposure"] = stops
         plan, settings, reusable = planned(shot, "render", args, size, (w, h), count, fps)
         how = dict(settings=settings, size=(w, h), name=size, action="render", reusable=reusable)
         noises, outdoors = sound_plan(shot, order, count/fps) if order["sound"] else (None, False)
@@ -217,7 +245,7 @@ def draw(order, say):
             weather = one.weather
             out["device"] = one.report.get("device", {}).get("name")
         made = writer.end()
-        out.update(covered=made.get("covered"), fit_db=made.get("together_db"), drawn=time.monotonic()-began)
+        out.update(covered=made.get("covered"), fit_db=made.get("together_db"), drawn=time.monotonic()-began, triangles=stage.triangles(shot, shot.frame(first/fps)[0]))
         if front and (made.get("covered") or 0) > 1e-5:
             out["channels"] += [dict(role="front", name="Front", file="front.mov", alpha=True), dict(role="background", name="Background", file="background.mov")]
             out["back_key"] = key

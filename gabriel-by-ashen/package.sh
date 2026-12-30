@@ -23,6 +23,8 @@ rsync -a --exclude '/trace/out' --exclude '/trace/build' --exclude '/trace/given
 find "$IN/trace/films" -type l -delete
 mkdir -p "$IN/trace/build"
 for film in stubborn-egg heavy-feather starter; do cp engine/trace/build/$film "$IN/trace/build/"; done
+# CineForge with its films, without its games and the tools for working on it
+rsync -a --exclude '/forge/games' --exclude '/forge/tools' --exclude '/forge/web' --exclude '/forge/sounds' --exclude '/forge/skills' --exclude '/forge/package.json' --exclude '/forge/.*' --exclude '/forge/START_HERE.md' --exclude '.DS_Store' engine/forge "$IN/"
 date +%Y%m%d%H%M%S > "$IN/BUILD"
 
 # Nothing of this Mac goes along

@@ -6,6 +6,7 @@ One question a line comes in, one answer a line goes out:
   {"do": "fields", ..., "name": "light"}       what can be changed of a thing, with what it is now
   {"do": "things", ...}                        everything in the scene
   {"do": "about", ...}                         how long it is and what shape it has
+  {"do": "count", ...}                         how many triangles are in it at this second
   {"do": "set", ...}                           where the camera is at this second, and what is on the set (stage.py)
   {"do": "where", ..., "spot": [.4, .6]}       the place in the world that lies under a spot of the picture
   {"do": "look", ..., "view": {"eye": [x, y, z], "target": [x, y, z], "fov": 40, "roll": 0}}       a picture from somewhere else
@@ -74,6 +75,10 @@ def main():
             elif do == "about":
                 ready.open(ask)
                 said = dict(seconds=ready.first.data["duration"], aspect=ready.first.data.get("aspect", "wide"))
+            elif do == "count":
+                with ready.home:
+                    seen = bench.sheet(ready, ask)
+                    said = dict(triangles=stage.triangles(ready.shot, seen.scene))
             elif do == "set":
                 with ready.home: view = bench.sheet(ready, dict(ask, view=None)).camera
                 said = dict(camera=dict(eye=[*map(float, view.eye)], target=[*map(float, view.target)], fov=float(view.fov), roll=float(getattr(view, "roll", 0))),

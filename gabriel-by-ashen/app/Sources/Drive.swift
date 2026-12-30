@@ -15,11 +15,43 @@ import SwiftUI
             }
         }
     }
+    /// An idea for which the window with the questions is opened.
+    static var detail = "" { didSet { NotificationCenter.default.post(name: .init("detail"), object: detail) } }
     private static func until(_ most: Double = 240, _ ok: () -> Bool) async { let t = Date(); while !ok(), Date().timeIntervalSince(t) < most { try? await Task.sleep(for: .milliseconds(30)) } }
     static func run(_ what: String, _ rest: String) async {
         let r = Room.shared, e = r.engine
         switch what {
         case "ready": await until { e.state == .ready && !e.scenes.isEmpty }
+        case "projects": r.projects.read(); print("open \(r.projects.now?.name ?? "-"); "+r.projects.all.map { p in "\(p.name) [\(p.about.width)x\(p.about.height) \(p.about.fps)\(p.about.secret ? " secret" : "")]: "+p.cuts.map(\.name).joined(separator: ", ") }.joined(separator: " | ")+"; loose "+r.projects.loose.map(\.name).joined(separator: ", "))
+        case "found": let p = rest.split(separator: "/").map(String.init); var f = Founding(); f.about.name = p[0]; if p.count > 3 { f.about.width = Int(p[1])!; f.about.height = Int(p[2])!; f.about.fps = Int(p[3])! }; f.about.secret = p.contains("secret"); f.take = p.contains("take"); r.found(f); try? await Task.sleep(for: .milliseconds(400))
+        case "enter": r.enter(r.projects.all.first { $0.name == rest }); try? await Task.sleep(for: .milliseconds(600))
+        case "film": r.new(); try? await Task.sleep(for: .milliseconds(300))
+        case "cut": if let c = (r.projects.now?.cuts ?? r.projects.loose).first(where: { $0.name == rest }) { r.go(c.path); try? await Task.sleep(for: .milliseconds(400)) } else { print("no film \(rest)") }
+        case "rename": if let c = r.projects.now?.cuts.first { r.rename(c, rest) }
+        case "copy": if let p = r.projects.now { do { try r.projects.duplicate(p) } catch { print("copy \(error)") } }
+        case "bin": if let p = r.projects.all.first(where: { $0.name == rest }) { r.throwAway(p); try? await Task.sleep(for: .seconds(1)) }
+        case "shelf": UserDefaults.standard.set(Int(rest) ?? 2, forKey: "shelf")
+        case "shade": Shade.set(Shade(rawValue: rest) ?? .auto); try? await Task.sleep(for: .milliseconds(400))
+        case "find": r.searching = rest != "off"
+        case "sheet": r.founding = Founding()
+        case "turn!": r.turn(Turn.Kind(rawValue: rest))
+        case "guide": UserDefaults.standard.set(rest, forKey: "guide")
+        case "start": let p = rest.split(separator: " ").map(String.init); if let s = e.scenes.first(where: { $0.id == p[0] }) { r.draw(s, Array(p.dropFirst())) }
+        case "updates": await Updater.shared.look(quiet: false); print("updater \(Updater.shared.state)")
+        case "usage": print("tokens \(Usage.shared.total) \(Usage.shared.today)")
+        case "stats": let s = Stats.shared; print("cpu \(s.cpu) gpu \(s.gpu) used \(Stats.bytes(s.used)) of \(Stats.bytes(s.memory)) free \(Stats.bytes(s.free)) of \(Stats.bytes(s.whole))")
+        case "settings": NSApp.activate(ignoringOtherApps: false); Hand.settings(); try? await Task.sleep(for: .seconds(1)); print(NSApp.windows.map { $0.title+" \($0.isVisible)" })
+        case "level": r.level = Level(rawValue: rest) ?? .expert; try? await Task.sleep(for: .milliseconds(400))
+        case "wish": r.wish(rest, (1920, 1080)); try? await Task.sleep(for: .seconds(1)); await until(900) { Inventor.shared.busy == nil && e.jobs.isEmpty }; print("wish \(Inventor.shared.said ?? "-") trouble \(Inventor.shared.trouble ?? "-") at \(r.url?.path ?? "-")")
+        case "wishes":                                // IDEA|DETAILS, with ; between them
+            let p = rest.split(separator: "|").map(String.init); r.wish(p[0], (1920, 1080), details: p[1].split(separator: ";").map { "- "+$0 }.joined(separator: "\n")); try? await Task.sleep(for: .seconds(1)); await until(900) { Inventor.shared.busy == nil }; print("wish \(Inventor.shared.said ?? "-") trouble \(Inventor.shared.trouble ?? "-")"); await until { e.jobs.isEmpty }
+        case "wish!": r.wish(rest, (1920, 1080)); try? await Task.sleep(for: .milliseconds(300))
+        case "touch": let p = rest.split(separator: " ").compactMap { Double($0) }; r.touch(p[0], p[1]); try? await Task.sleep(for: .milliseconds(100)); await until(40) { r.change.busy == nil && r.change.spot?.title != "Looking" && (r.change.before != nil || r.change.trouble != nil) }; print("at \(r.change.spot?.name ?? "-") / \(r.change.spot?.title ?? "-") \(r.change.trouble ?? "")")
+        case "tell": r.tell(rest); try? await Task.sleep(for: .milliseconds(200)); await until(600) { r.change.busy == nil }; print("talk "+r.talk.lines.map { "\($0.mine ? "I" : "it"): \($0.text)\($0.who.map { " by \($0.rawValue)" } ?? "")\($0.bad ? " BAD" : "")" }.joined(separator: " | "))
+        case "tell!": r.tell(rest); try? await Task.sleep(for: .seconds(2))
+        case "takeback": r.takeBack(); try? await Task.sleep(for: .seconds(1)); print("back, spot \(r.change.spot?.title ?? "-")")
+        case "pieces": print("pieces \(r.pieces.map { "\($0.name) \($0.start)-\($0.end)" })")
+        case "drop": if let p = r.pieces.first(where: { $0.name.hasPrefix(rest) }) { r.drop(p) }
         case "wait": try? await Task.sleep(for: .seconds(Double(rest) ?? 1))
         case "quick": if let s = e.scenes.first(where: { $0.id == rest }) { r.quick(s); await until { e.jobs.isEmpty } } else { print("no scene \(rest)") }
         case "draw": let p = rest.split(separator: " ").map(String.init); if let s = e.scenes.first(where: { $0.id == p[0] }) { r.draw(s, Array(p.dropFirst())); await until { e.jobs.isEmpty || e.jobs.allSatisfy { if case .failed = $0.state { true } else { false } } } }
@@ -38,6 +70,7 @@ import SwiftUI
         case "undo": r.undo()
         case "redo": r.redo()
         case "pick": let c = r.film.channels.first { $0.name == rest }?.clips.first; r.chosen = c.map { [$0.id] } ?? []
+        case "nth": let all = r.film.channels.flatMap(\.clips); let k = Int(rest) ?? 0; r.chosen = all.indices.contains(k) ? Set(r.film.together(all[k].id)) : []
         case "none": r.chosen = []
         case "finish": r.finish(); await until { e.jobs.isEmpty }
         case "point": let p = rest.split(separator: " ").compactMap { Double($0) }; r.pointing = true; r.point(p[0], p[1]); try? await Task.sleep(for: .milliseconds(100)); await until(30) { r.change.busy == nil && r.change.spot?.title != "Looking" && (r.change.before != nil || r.change.trouble != nil) }; print("at \(r.change.spot?.name ?? "-") \(r.change.fields.count) fields \(r.change.trouble ?? "")")
@@ -73,15 +106,33 @@ import SwiftUI
         case "say": r.change.words = rest; r.change.make(); await until(600) { r.change.busy == nil }; print("said \(r.change.said ?? "-") hand \(r.change.hand) trouble \(r.change.trouble ?? "-")")
         case "keep": r.keepChange(); try? await Task.sleep(for: .seconds(1)); await until { e.jobs.isEmpty }
         case "new": let i = Inventor.shared; i.idea = rest; i.name = "Paper boat"; i.go(r); await until(900) { i.busy == nil }; print("new \(i.said ?? "-") trouble \(i.trouble ?? "-")"); await until { e.jobs.isEmpty }
-        case "trace": Inventor.shared.trace = rest == "on"
+        case "questions": let o = Question.open(in: rest); print("helps \(Question.helps(rest)), open: \(o.map(\.id))"); let t = Date(); let s = await Question.special(rest); print(String(format: "%.1f s ", Date().timeIntervalSince(t))+s.map { "\($0.title): \($0.answers.map(\.name).joined(separator: "/"))" }.joined(separator: " | "))
+        case "details": Drive.detail = rest
+        case "count": r.counting = rest != "off"
+        case "page": let w = Home.work, all: [SceneRow] = (try? await e.ask(["scenes"], work: w)) ?? []; try? StatisticsPage.picture(Tally.read(w, all), r.projects.now?.name ?? "Without a project", Shade.now == .light ? .light : .dark)?.write(to: URL(fileURLWithPath: rest))
+        case "books": print("books \(Books.read(Home.work).scenes.map { k, e in "\(k): result \(Int(e.result ?? -1)) writing \(Int(e.writing ?? -1)) changes \(e.changes) \(Int(e.changing)) s tokens \(e.tokens.mapValues(\.all)) triangles \(e.triangles ?? -1) lines \(e.lines ?? -1)" })")
+        case "new!": let i = Inventor.shared; i.idea = rest; i.name = ""; i.go(r)
+        case "kind": Inventor.shared.kind = rest
         case "by": Inventor.shared.who = Who(rawValue: rest) ?? .claude
         case "gpu": e.limit(Double(rest) ?? 70)
+        case "load":                                  // NAME|MOVIE: a finished movie as a film of its own in the open project
+            let p = rest.split(separator: "|").map(String.init)
+            if !r.film.isEmpty { r.new(); try? await Task.sleep(for: .milliseconds(150)) }
+            if let s = await Source.open(p[1]) as Source?? ?? nil { let (w, h) = (Int(s.size.width.rounded()), Int(s.size.height.rounded())), fps = max(1, Int(s.fps.rounded())); if w > 0 { r.edit { $0.width = w; $0.height = h; $0.fps = fps } } }
+            await r.bring([URL(fileURLWithPath: p[1])]); r.store(); try? await Task.sleep(for: .milliseconds(1800))
+            if let u = r.url?.path, let c = r.projects.now?.cuts.first(where: { $0.path == u }) { r.rename(c, p[0]) }
+            try? await Task.sleep(for: .milliseconds(500)); print("loaded \(r.film.name) \(r.film.width)x\(r.film.height) \(r.film.fps) \(r.film.length) \(r.trouble ?? "")")
+        case "lay":                                   // NAME|SCENE: a scene of the engine as a draft in a film of its own
+            let p = rest.split(separator: "|").map(String.init)
+            if !r.film.isEmpty { r.new(); try? await Task.sleep(for: .milliseconds(150)) }
+            if let s = e.scenes.first(where: { $0.id == p[1] }) { r.draw(s, ["--size", "draft"]); await until(1800) { e.jobs.isEmpty }; r.store(); try? await Task.sleep(for: .milliseconds(1800)); if let u = r.url?.path, let c = r.projects.now?.cuts.first(where: { $0.path == u }) { r.rename(c, p[0]) } }
+            try? await Task.sleep(for: .milliseconds(500)); print("laid \(r.film.name) \(r.film.width)x\(r.film.height) \(r.film.length) \(r.trouble ?? "")")
         case "import": await r.bring([URL(fileURLWithPath: rest)])
         case "save": try? FileManager.default.createDirectory(atPath: Home.films, withIntermediateDirectories: true); r.saveTo(URL(fileURLWithPath: rest))
         case "open": r.open(URL(fileURLWithPath: rest))
-        case "tell": print("film \(r.film.length) frames at \(r.film.fps), \(r.film.width)x\(r.film.height); "+r.film.channels.map { c in "\(c.name): "+c.clips.map { "\($0.start)-\($0.end) \($0.name) \(r.film.origin($0).map { "\($0.height)\($0.draft ? " draft" : "")" } ?? "")" }.joined(separator: ", ") }.joined(separator: " | ")+"; drafts \(r.drafts); sharp \(r.sharp?.frame ?? -1); jobs \(e.jobs.map { "\($0.title) \($0.state)" }); trouble \(r.trouble ?? "-")")
+        case "film?", "state": print("film \(r.film.length) frames at \(r.film.fps), \(r.film.width)x\(r.film.height); "+r.film.channels.map { c in "\(c.name): "+c.clips.map { "\($0.start)-\($0.end) \($0.name) \(r.film.origin($0).map { "\($0.height)\($0.draft ? " draft" : "")" } ?? "")" }.joined(separator: ", ") }.joined(separator: " | ")+"; drafts \(r.drafts); sharp \(r.sharp?.frame ?? -1); jobs \(e.jobs.map { "\($0.title) \($0.state)" }); trouble \(r.trouble ?? "-")")
         case "shot": shot(rest)
-        case "quit": r.engine.quit(); Bench.shared.end(); exit(0)
+        case "quit": Inventor.shared.stop(); r.change.stop(); try? await Task.sleep(for: .milliseconds(300)); r.engine.quit(); Bench.shared.end(); exit(0)
         default: print("what is \(what)?")
         }
     }
@@ -89,7 +140,7 @@ import SwiftUI
         typealias Make = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
         guard let f = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage") else { print("no way to take a picture"); return }
         let make = unsafeBitCast(f, to: Make.self)
-        guard let w = NSApp.windows.first(where: { $0.identifier?.rawValue == "main" }) else { print("no window"); return }
+        guard let w = to.contains("settings") ? NSApp.windows.first(where: { $0.isVisible && $0.identifier?.rawValue != "main" && $0.styleMask.contains(.titled) }) : NSApp.windows.first(where: { $0.identifier?.rawValue == "main" }) else { print("no window"); return }
         let one = w.attachedSheet ?? w
         guard let i = make(.null, 8, UInt32(w.windowNumber), 1)?.takeRetainedValue() else { print("no picture"); return }
         try? NSBitmapImageRep(cgImage: i).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: to))

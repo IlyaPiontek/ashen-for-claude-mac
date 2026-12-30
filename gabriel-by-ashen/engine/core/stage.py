@@ -332,3 +332,11 @@ def words(path, cache):
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(text)
     return ["--set", str(file)]
+
+
+def triangles(shot, scene):
+    """How many triangles a studio scene has at one moment, every copy counted."""
+    try:
+        from studio.sculpt import triangle_count
+        return int(getattr(shot, "triangles", 0) or sum(triangle_count(o.mesh)*getattr(o, "count", 1) for o in scene.objects)) or None
+    except (ImportError, AttributeError, TypeError): return None

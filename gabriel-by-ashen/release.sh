@@ -8,8 +8,11 @@ xcrun notarytool history --keychain-profile "${PROFILE:-notary}" > /dev/null || 
 PROFILE=${PROFILE:-notary} ./package.sh notarise
 xcrun stapler validate $IMAGE
 NOTES=$(mktemp); trap 'rm -f $NOTES' EXIT
+NEWS=$(awk -v v="## $VERSION" '$0==v{on=1;next} /^## /{on=0} on' CHANGES.md)
+[[ -n ${NEWS//[[:space:]]/} ]] || { echo "CHANGES.md says nothing about $VERSION"; exit 1; }
 cat > $NOTES <<END
 **Gabriel by Ashen $VERSION** for Macs with Apple silicon and macOS 26 or later. Open the disk image and drag the app into Applications. It is signed, and Apple has checked it.
+$NEWS
 
 SHA-256: \`$(shasum -a 256 $IMAGE | cut -d' ' -f1)\`
 END

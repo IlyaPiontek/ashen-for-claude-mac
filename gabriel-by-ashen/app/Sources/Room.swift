@@ -16,14 +16,25 @@ import UniformTypeIdentifiers
     @Published var pointing = false { didSet { if !pointing { change.clear() } else { staging = false; player.pause() } } }
     /// Working on the set of the scene under the playhead: camera, lights, weather.
     @Published var staging = false { didSet { guard staging != oldValue else { return }; if staging { pointing = false; player.pause(); mode = .film; stage() } else { onSet.clear(); sharpen() } } }
+    /// All of the app, or only the picture and somebody to talk to.
+    @Published var level = Level.now { didSet { guard level != oldValue else { return }; UserDefaults.standard.set(level.rawValue, forKey: "level"); staging = false; pointing = false; change.clear(); talk.open = false; chosen = []; mode = .film; sharpen() } }
+    let talk = Talk()
     @Published var zoom = 6.0                     // points a frame has on the timeline
     @Published var snap = true
     @Published var trouble: String?
     @Published var asking: SceneRow?              // a scene for which somebody chooses how it is drawn
     @Published var exporting = false
     @Published var inventing = false
+    @Published var founding: Founding?            // a project that somebody makes or changes
+    @Published var searching = false
+    @Published var counting = false              // the page with the statistics
     @Published private(set) var sharp: (frame: Int, image: CGImage)?
-    let player = Player(), change = Change(), onSet = OnSet(), exporter = Exporter(), engine = Engine.shared
+    let player = Player(), change = Change(), onSet = OnSet(), exporter = Exporter(), engine = Engine.shared, projects = Projects.shared
+    /// The film on the table. What is drawn for it finds its way even when another one lies there by then.
+    struct Desk { var session: UUID, url: URL? }
+    private var session = UUID(), went: [String: String] = [:]
+    var desk: Desk { Desk(session: session, url: url) }
+    private var painting: Task<Void, Never>?
     private var past: [Film] = [], future: [Film] = [], last: (key: String, at: Date)?, sharpening: Task<Void, Never>?, saving: Task<Void, Never>?
 
     init() { player.show(film); onSet.remembered = { [weak self] in self?.objectWillChange.send() } }
@@ -85,18 +96,66 @@ import UniformTypeIdentifiers
         if let url { save(to: url) } else if !film.isEmpty, let d = try? Self.written(film) { try? d.write(to: URL(fileURLWithPath: safe), options: .atomic) }
     }
     func wake() {
-        if let last = UserDefaults.standard.string(forKey: "lastFilm"), FileManager.default.fileExists(atPath: last) { open(URL(fileURLWithPath: last)) }
-        else if let d = FileManager.default.contents(atPath: safe), let f = try? Self.read(d) { film = f; player.show(f); edited = true; count() }
+        projects.read()
+        let d = UserDefaults.standard
+        if let c = FileManager.default.contents(atPath: safe), let f = try? Self.read(c) { projects.enter(nil); film = f; player.show(f); edited = true; count(); return }
+        guard d.object(forKey: "reopen") as? Bool ?? true else { projects.enter(nil); return }
+        if let last = d.string(forKey: "lastFilm"), FileManager.default.fileExists(atPath: last) { open(URL(fileURLWithPath: last)) }
+        else if let p = d.string(forKey: "lastProject"), projects.all.contains(where: { $0.folder == p }) { settle(p); fresh() }
+        else { projects.enter(nil) }
     }
-    private func start(_ f: Film, _ from: URL?) {
+    /// Another film on the table.
+    func begin(_ f: Film, _ from: URL?) {
+        note()
         past = []; future = []; last = nil; chosen = []; pointing = false; staging = false
+        change.clear(); talk.clear()
+        session = UUID()
         film = f; url = from; edited = false; sharp = nil
         UserDefaults.standard.set(from?.path, forKey: "lastFilm")
-        player.pause(); player.show(f); player.seek(0)
+        let was = from.flatMap { (UserDefaults.standard.dictionary(forKey: "places") as? [String: [Double]])?[$0.path] } ?? []
+        player.pause(); player.show(f); player.seek(was.first.map { Int($0) } ?? 0)
+        if was.count > 1 { zoom = min(140, max(0.15, was[1])) }
         count()
         try? FileManager.default.removeItem(atPath: safe)
+        if let from, let p = projects.now, from.path.hasPrefix(p.films+"/") { projects.change(p) { $0.last = from.deletingPathExtension().lastPathComponent } }
     }
-    func new() { guard mayGo() else { return }; start(Film(), nil) }
+    /// Where one was in a film, for the next time.
+    private func note() {
+        guard let u = url, !film.isEmpty else { return }
+        var all = UserDefaults.standard.dictionary(forKey: "places") as? [String: [Double]] ?? [:]
+        if all.count > 200 { all = [:] }
+        all[u.path] = [Double(player.frame), zoom]
+        UserDefaults.standard.set(all, forKey: "places")
+    }
+    func new() { guard mayGo() else { return }; fresh() }
+    func store() { if let url { save(to: url) } }
+    /// Somebody asked in the menu whether there is anything new.
+    func toldNews() {
+        let u = Updater.shared, a = NSAlert()
+        switch u.state {
+        case .ready(let r): a.messageText = "Version \(r.version) is ready"; a.informativeText = "It goes in when you quit."
+        case .there(let r), .loading(let r, _): a.messageText = "Version \(r.version) is there"; a.informativeText = "It is in the title bar and in the settings."
+        case .trouble(let t): a.messageText = "The look for a new version did not work"; a.informativeText = t
+        default: a.messageText = engine.news?.newer == true ? "\(engine.news!.name) is there" : "Everything is up to date"; a.informativeText = "Gabriel by Ashen \(Updater.version)"+(engine.news?.newer == true ? ". The new Ashen is in the title bar." : "")
+        }
+        a.runModal()
+    }
+
+    // Earlier versions of a film: one every five minutes while it changes, the last forty
+    static func earlier(_ path: String) -> [(date: Date, path: String)] {
+        let u = URL(fileURLWithPath: path), folder = u.deletingLastPathComponent().path+"/.earlier/"+u.deletingPathExtension().lastPathComponent
+        return ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).compactMap { n in Double(n.replacingOccurrences(of: ".gabriel", with: "")).map { (Date(timeIntervalSince1970: $0), folder+"/"+n) } }.sorted { $0.date > $1.date }
+    }
+    private func remember(_ u: URL) {
+        let f = FileManager.default, all = Self.earlier(u.path)
+        guard f.fileExists(atPath: u.path), all.first.map({ Date().timeIntervalSince($0.date) > 300 }) ?? true, !film.isEmpty else { return }
+        let folder = u.deletingLastPathComponent().path+"/.earlier/"+u.deletingPathExtension().lastPathComponent
+        try? f.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        try? f.copyItem(atPath: u.path, toPath: "\(folder)/\(Int(Date().timeIntervalSince1970)).gabriel")
+        for old in all.dropFirst(39) { try? f.removeItem(atPath: old.path) }
+    }
+    /// The film as it was then. It can be taken back like every other change.
+    func goBack(_ path: String) { guard let d = FileManager.default.contents(atPath: path), var f = try? Self.read(d) else { return }; f.name = film.name; edit { $0 = f } }
     func open() {
         guard mayGo() else { return }
         let p = NSOpenPanel()
@@ -104,7 +163,14 @@ import UniformTypeIdentifiers
         if p.runModal() == .OK, let u = p.url { open(u) }
     }
     func open(_ u: URL) {
-        do { var f = try Self.read(Data(contentsOf: u)); f.name = u.deletingPathExtension().lastPathComponent; start(f, u); NSDocumentController.shared.noteNewRecentDocumentURL(u) } catch { trouble = "\(u.lastPathComponent) could not be opened. \(error.localizedDescription)" }
+        do {
+            var f = try Self.read(Data(contentsOf: u))
+            f.name = u.deletingPathExtension().lastPathComponent
+            // a film of a project brings its project along
+            let top = Home.projects+"/", folder = u.path.hasPrefix(top) ? u.path.dropFirst(top.count).split(separator: "/").first.map { top+$0 } : nil
+            if folder != projects.open || folder == nil && Home.work != Home.base { settle(folder) }
+            begin(f, u); NSDocumentController.shared.noteNewRecentDocumentURL(u)
+        } catch { trouble = "\(u.lastPathComponent) could not be opened. \(error.localizedDescription)" }
     }
     func save() { if let url { save(to: url) } else { saveAs() } }
     func saveAs() {
@@ -119,8 +185,10 @@ import UniformTypeIdentifiers
     }
     private func save(to u: URL) {
         do {
+            remember(u)
             try Self.written(film).write(to: u, options: .atomic)
             url = u; edited = false
+            projects.read()
             if u.path.hasPrefix(Home.films+"/") { poster(u); engine.changed() }
         } catch { trouble = "The film could not be saved. \(error.localizedDescription)" }
     }
@@ -130,10 +198,16 @@ import UniformTypeIdentifiers
     #endif
     /// A picture beside a saved film.
     private func poster(_ u: URL) {
-        guard film.length > 0, let g = player.generator(960) else { return }
-        let to = u.deletingPathExtension().appendingPathExtension("jpg")
-        g.generateCGImageAsynchronously(for: player.moment(min(film.length-1, film.length*2/5))) { i, _, _ in
-            if let i { try? NSBitmapImageRep(cgImage: i).representation(using: .jpeg, properties: [.compressionFactor: 0.85])?.write(to: to, options: .atomic) }
+        let this = film, to = u.deletingPathExtension().appendingPathExtension("jpg")
+        guard this.length > 0 else { return }
+        painting?.cancel()
+        painting = Task {
+            // a build of its own that holds on to this film, whatever lies on the table by the time the picture is made
+            guard let b = try? await Built.make(this, fixed: true, most: 540), !Task.isCancelled else { return }
+            let g = AVAssetImageGenerator(asset: b.composition)
+            g.videoComposition = b.picture; g.maximumSize = CGSize(width: 960, height: 960); g.requestedTimeToleranceBefore = .zero; g.requestedTimeToleranceAfter = .zero
+            let i = try? await g.image(at: CMTime(value: CMTimeValue(min(this.length-1, this.length*2/5)*100), timescale: CMTimeScale(this.fps*100))).image
+            if let i { try? NSBitmapImageRep(cgImage: i).representation(using: .jpeg, properties: [.compressionFactor: 0.85])?.write(to: to, options: .atomic); projects.objectWillChange.send() }
         }
     }
     func mayGo() -> Bool {
@@ -144,30 +218,47 @@ import UniformTypeIdentifiers
         a.addButton(withTitle: "Save…"); a.addButton(withTitle: "Cancel"); a.addButton(withTitle: "Throw Away")
         switch a.runModal() { case .alertFirstButtonReturn: saveAs(); return url != nil; case .alertSecondButtonReturn: return false; default: return true }
     }
-    func leave() { saving?.cancel(); keepSafe() }
+    func leave() { saving?.cancel(); if edited || url == nil { keepSafe() }; note() }
+    /// A film has another name or place now.
+    func moved(_ from: String, _ to: String) { went[from] = to }
 
     // MARK: bringing things in
 
     /// Draws a scene and lays it into the film when it is there.
-    func draw(_ scene: SceneRow, _ options: [String], at frame: Int? = nil) {
-        engine.draw(scene.path, scene.title, options) { path in
+    func draw(_ scene: SceneRow, _ options: [String], at frame: Int? = nil, for to: Desk? = nil, work: String = Home.work, then: ((Bool) -> Void)? = nil) {
+        let to = to ?? desk
+        engine.draw(scene.path, scene.title, options, work: work) { path in
+            then?(path != nil)
             guard let path, let take = Take.now(path) else { return }
-            self.lay(take, at: frame)
+            self.lay(take, at: frame, for: to)
         }
     }
-    func lay(_ take: Take, at frame: Int? = nil) {
-        edit { f in
-            if f.isEmpty {                        // the first one says what the film is like
+    /// A change to the film that something was drawn for. When another one lies on the table by now, it is changed in its file.
+    private func deliver(_ to: Desk, _ what: (inout Film) -> Void) {
+        var at = to.url?.path
+        while let p = at, let n = went[p], n != p { at = n }
+        if to.session == session || at != nil && at == url?.path { edit("", what); return }
+        guard let at, let d = FileManager.default.contents(atPath: at), var f = try? Self.read(d) else { return }
+        what(&f)
+        try? Self.written(f).write(to: URL(fileURLWithPath: at), options: .atomic)
+        projects.read()
+    }
+    func lay(_ take: Take, at frame: Int? = nil, for to: Desk? = nil) {
+        let to = to ?? desk, set = to.url?.path.hasPrefix(Home.projects+"/") ?? false         // in a project the film has its picture already
+        var new: [UUID] = []
+        deliver(to) { f in
+            if f.isEmpty, !set {                  // the first one says what the film is like
                 f.fps = max(1, Int(take.fps.rounded()))
                 (f.width, f.height) = take.height > take.width ? (1080, 1920) : take.height == take.width ? (1080, 1080) : (1920, 1080)
             }
-            chosen = Set(f.add(take, at: frame ?? (f.length == 0 ? 0 : f.pictures.filter { f.channels[$0].role != .titles }.flatMap { f.channels[$0].clips }.map(\.end).max() ?? 0)))
+            new = f.add(take, at: frame ?? (f.length == 0 ? 0 : f.pictures.filter { f.channels[$0].role != .titles }.flatMap { f.channels[$0].clips }.map(\.end).max() ?? 0))
         }
+        if to.session == session { if level == .expert { chosen = Set(new) }; polish() }
     }
     func bringIn() {
         let p = NSOpenPanel()
         p.allowsMultipleSelection = true; p.canChooseDirectories = true; p.allowedContentTypes = [.movie, .image, .audio, .json, .pythonScript]
-        p.message = "Films, sounds and pictures, or a scene: a .json or .py file, or a folder with film.cpp"
+        p.message = "Films, sounds and pictures, or a scene: a .json or .py file, or a folder with film.cpp or film.js"
         if p.runModal() == .OK { let u = p.urls; Task { await bring(u) } }
     }
     func bring(_ urls: [URL], at frame: Int? = nil, to channel: UUID? = nil) async {
@@ -176,22 +267,30 @@ import UniformTypeIdentifiers
             let path = u.path
             if path.hasSuffix(".gabriel") { open(u); return }
             if path.hasSuffix("take.json") || FileManager.default.fileExists(atPath: path+"/take.json"), let t = Take.now(path.hasSuffix("take.json") ? path : path+"/take.json") { lay(t, at: at); continue }
-            if ["json", "py"].contains(u.pathExtension.lowercased()) || FileManager.default.fileExists(atPath: path+"/film.cpp") {
+            if ["json", "py"].contains(u.pathExtension.lowercased()) || FileManager.default.fileExists(atPath: path+"/film.cpp") || FileManager.default.fileExists(atPath: path+"/film.js") {
                 do { let row: SceneRow = try await engine.ask(["add", path]); await engine.readScenes(); engine.changed(); asking = engine.scene(row.path) ?? row } catch { trouble = error.localizedDescription }
                 continue
             }
             guard let kind = Source.kind(path), let s = kind == "picture" ? nil : await Source.open(path) as Source?? ?? nil else {
-                if Source.kind(path) == "picture" { place(path, u, still: true, nil, at, channel) } else { trouble = "\(u.lastPathComponent) cannot be used here. Movies, sounds and pictures can." }
+                if Source.kind(path) == "picture" { place(await along(u), u, still: true, nil, at, channel) } else { trouble = "\(u.lastPathComponent) cannot be used here. Movies, sounds and pictures can." }
                 continue
             }
-            place(path, u, still: false, s, at, channel)
+            place(await along(u), u, still: false, s, at, channel)
             if let a = at { at = a+Int((s.seconds*Double(film.fps)).rounded()) }
             _ = kind
         }
     }
+    /// In a project a file comes along into its folder. On the same disk that takes neither time nor space.
+    private func along(_ u: URL) async -> String {
+        guard projects.now != nil, !u.path.hasPrefix(Home.base+"/") else { return u.path }
+        func disk(_ v: URL) -> Int? { ((try? FileManager.default.attributesOfFileSystem(forPath: v.path))?[.systemNumber] as? NSNumber)?.intValue }
+        guard disk(u) == disk(URL(fileURLWithPath: Home.files)) else { return u.path }
+        let to = Projects.free(u.deletingPathExtension().lastPathComponent, in: Home.files, u.pathExtension)
+        return await Task.detached { (try? FileManager.default.copyItem(atPath: u.path, toPath: to)) != nil ? to : u.path }.value
+    }
     private func place(_ path: String, _ u: URL, still: Bool, _ s: Source?, _ at: Int?, _ channel: UUID?) {
         edit { f in
-            if f.isEmpty, let s, s.video != nil, s.size.width > 0 { f.fps = max(1, Int(s.fps.rounded())); if s.size.height > s.size.width { (f.width, f.height) = (1080, 1920) } }
+            if f.isEmpty, projects.now == nil, let s, s.video != nil, s.size.width > 0 { f.fps = max(1, Int(s.fps.rounded())); if s.size.height > s.size.width { (f.width, f.height) = (1080, 1920) } }
             let picture = still || s?.video != nil
             var c = Clip(name: u.deletingPathExtension().lastPathComponent, file: path, start: 0, length: still ? 3*f.fps : max(1, Int(((s?.seconds ?? 1)*Double(f.fps)).rounded(.down))))
             c.still = still
@@ -258,6 +357,8 @@ import UniformTypeIdentifiers
         let all = alone ? [id] : film.together(id)
         if adding { if chosen.contains(id) { chosen.subtract(all) } else { chosen.formUnion(all) } } else if !chosen.contains(id) || alone { chosen = Set(all) }
     }
+    /// How the chosen clips take over from what lies before them.
+    func turn(_ kind: Turn.Kind?) { edit { f in for id in chosen { let n = f[id]?.turn?.length ?? max(2, f.fps/2); f[id]?.turn = kind.map { Turn(kind: $0, length: n) } } } }
     func unlink() { edit { f in for id in chosen { f[id]?.link = nil } } }
     var picked: Clip? { chosen.count == 1 ? film[chosen.first!] : chosen.compactMap { film[$0] }.first { $0.role == .front } ?? chosen.compactMap { film[$0] }.first }
 
@@ -288,6 +389,7 @@ import UniformTypeIdentifiers
         guard let u = under(frame), u.take.renderer == "studio" else { return nil }
         var roles: Set<String> = []
         for k in film.pictures where !film.channels[k].hidden {
+            if film.channels[k].clips.contains(where: { film.turning($0, k)?.range.contains(frame) ?? false }) { return nil }
             for c in film.channels[k].clips where c.start <= frame && frame < c.end {
                 guard c.take == u.take.path, c.link == u.clip.link, c.start-Int(c.from) == u.clip.start-Int(u.clip.from), c.look == Look(), c.speed == u.clip.speed, c.fade(at: Double(frame)) >= 1, film.channels[k].level == 1, let r = c.role?.rawValue else { return nil }
                 roles.insert(r)
@@ -302,7 +404,7 @@ import UniformTypeIdentifiers
         sharpening?.cancel()
         let frame = player.frame
         if let s = sharp, s.frame != frame { sharp = nil }
-        guard !player.playing, !pointing, !staging, engine.state == .ready, !engine.jobs.contains(where: { $0.state == .running }) else { return }
+        guard !player.playing, !(aiming && change.spot != nil), !staging, engine.state == .ready, !engine.jobs.contains(where: { $0.state == .running }) else { return }
         sharp = nil
         guard let p = pure(frame) else { return }
         sharpening = Task {
@@ -326,7 +428,7 @@ import UniformTypeIdentifiers
     // MARK: changing a scene at a spot
 
     func point(_ x: Double, _ y: Double) {
-        guard let u = under(player.frame) else { trouble = "There is nothing here that the engine drew. Films, sounds and pictures from files cannot be changed this way."; return }
+        guard let u = under(player.frame) else { if level == .beginner { change.clear(); talk.answer(Self.foreign, bad: true) } else { trouble = "There is nothing here that the engine drew. Films, sounds and pictures from files cannot be changed this way." }; return }
         // the clip may lie anywhere in the picture
         let l = u.clip.look
         var px = (x-0.5-l.x)/l.scale, py = (y-0.5-l.y)/l.scale
@@ -338,17 +440,19 @@ import UniformTypeIdentifiers
         guard let spot = change.spot else { return }
         Task { do { redraw(spot.take, try await change.keep()); pointing = false } catch { change.trouble = error.localizedDescription } }
     }
-    private func redraw(_ old: Take, _ row: SceneRow) {
+    @discardableResult func redraw(_ old: Take, _ row: SceneRow) -> Job {
         engine.changed()
         var o = ["--size", old.size]
         if old.begin > 0 || (row.seconds ?? 0) > old.seconds+0.05 { o += ["--from", String(format: "%.5f", old.begin), "--to", String(format: "%.5f", old.begin+old.seconds)] }      // only the stretch that was there
-        if old.renderer != "trace" { o += ["--fps", "\(Int(old.fps.rounded()))", "--quality", old.quality] }
+        if old.renderer == "studio" { o += ["--fps", "\(Int(old.fps.rounded()))", "--quality", old.quality] }
         if !old.front.isEmpty { o += ["--front", old.front.joined(separator: ",")] } else { o.append("--whole") }
         if !old.sound { o.append("--no-sound") }
         if old.music != "off" { o += ["--music", old.music] }
-        engine.draw(row.path, row.title, o) { path in
+        let to = desk
+        return engine.draw(row.path, row.title, o) { path in
             guard let path, let new = Take.now(path) else { return }
-            self.edit { $0.exchange(old.path, with: new) }
+            self.deliver(to) { $0.exchange(old.path, with: new) }
+            Task { self.polish() }
         }
     }
 
@@ -358,16 +462,16 @@ import UniformTypeIdentifiers
     @Published private(set) var drafts = 0
     private func count() { let n = film.unfinished(size).count; if n != drafts { drafts = n } }
     /// Draws what is only a draft and really used. Nothing else.
-    func finish(then: (() -> Void)? = nil) {
-        let all = film.unfinished(size)
-        guard !all.isEmpty else { then?(); return }
+    @discardableResult func finish(_ size: Size? = nil, quick: Bool = false, then: (() -> Void)? = nil) -> [Job] {
+        let size = size ?? self.size, all = film.unfinished(size).filter { !quick || $0.take.renderer != "trace" }
+        guard !all.isEmpty else { then?(); return [] }
         var left = all.count, good = true
-        for (take, frames) in all {
+        return all.map { take, frames in
             let s = take.renderer == "trace" && size == .k4 ? Size.full : size
             var o = ["--onto", take.folder, "--from", String(format: "%.5f", Double(frames.lowerBound)/take.fps), "--to", String(format: "%.5f", Double(frames.upperBound)/take.fps), "--size", s.rawValue, "--no-sound"]
-            if take.renderer != "trace" { o += ["--fps", "\(Int(take.fps.rounded()))", "--quality", take.quality == "standard" ? "film" : take.quality] }
+            if take.renderer == "studio" { o += ["--fps", "\(Int(take.fps.rounded()))", "--quality", quick ? "quick" : take.quality == "standard" ? "film" : take.quality] }
             if !take.front.isEmpty { o += ["--front", take.front.joined(separator: ",")] } else { o.append("--whole") }
-            engine.draw(take.drawnFrom, "\(take.title), final", o) { path in
+            return engine.draw(take.drawnFrom, "\(take.title), final", o) { path in
                 left -= 1
                 if path == nil { good = false } else { self.player.show(self.film, again: true); self.count() }
                 if left == 0, good { then?() }
@@ -377,10 +481,12 @@ import UniformTypeIdentifiers
     func export(_ format: Format, finished: Bool) {
         let p = NSSavePanel()
         p.nameFieldStringValue = format == .parts ? film.name : film.name+"."+format.ending
-        p.directoryURL = FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask).first
+        p.directoryURL = projects.now.map { URL(fileURLWithPath: $0.exports) } ?? FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask).first
+        if let e = projects.now?.exports { try? FileManager.default.createDirectory(atPath: e, withIntermediateDirectories: true) }
         p.canCreateDirectories = true
         guard p.runModal() == .OK, let u = p.url else { return }
         player.pause()
-        if finished { finish { self.exporter.start(self.film, format, to: u) } } else { exporter.start(film, format, to: u) }
+        let this = film
+        if finished { finish { self.exporter.start(this, format, to: u) } } else { exporter.start(this, format, to: u) }
     }
 }

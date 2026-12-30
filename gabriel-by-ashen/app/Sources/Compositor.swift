@@ -85,7 +85,8 @@ final class Compositor: NSObject, AVVideoCompositing, @unchecked Sendable {
 
     /// The layers of a moment, one over the other.
     static func draw(_ film: Film, _ part: Stretch, _ frame: Double, _ size: CGSize, source: (CMPersistentTrackID) -> CVPixelBuffer?, each: (UUID, CIImage) -> Void) -> CIImage {
-        let whole = CGRect(origin: .zero, size: size)
+        let whole = CGRect(origin: .zero, size: size), now = Int(frame+1e-3)
+        var held: [UUID: CIImage] = [:]                                      // what a clip takes over from, until that clip comes
         var out = part.clear ? CIImage(color: .clear).cropped(to: whole) : CIImage(color: .black).cropped(to: whole)
         for layer in part.layers {
             guard let at = film.find(layer.clip) else { continue }
@@ -105,6 +106,11 @@ final class Compositor: NSObject, AVVideoCompositing, @unchecked Sendable {
             let there = clip.look.opacity*clip.fade(at: frame.rounded(.down))*channel.level
             if there < 0.999 { image = image.applyingFilter("CIColorMatrix", parameters: ["inputAVector": CIVector(x: 0, y: 0, z: 0, w: there)]) }   // it works on colours that alpha is not yet in
             image = image.cropped(to: whole)
+            if let next = channel.clips.first(where: { $0.start == clip.end }), let t = film.turning(next, at.channel), t.from != nil, t.range.contains(now), part.layers.contains(where: { $0.clip == next.id }) { held[channel.id] = image; continue }
+            if let t = film.turning(clip, at.channel), t.range.contains(now), let how = clip.turn {
+                let clear = CIImage(color: .clear).cropped(to: whole)
+                image = Turned.over(held[channel.id].map { $0.composited(over: clear) } ?? clear, image.composited(over: clear), how.kind, (frame-Double(t.range.lowerBound)+0.5)/Double(t.range.count), size)
+            }
             each(channel.id, image)
             if let blend = clip.look.blend.filter { out = image.applyingFilter(blend, parameters: [kCIInputBackgroundImageKey: out]).cropped(to: whole) }
             else { out = image.composited(over: out) }
@@ -139,6 +145,33 @@ final class Compositor: NSObject, AVVideoCompositing, @unchecked Sendable {
             image = image.applyingFilter("CIColorMatrix", parameters: ["inputRVector": CIVector(x: 1+w, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: 1+w*0.15, z: 0, w: 0), "inputBVector": CIVector(x: 0, y: 0, z: 1-w, w: 0)])
         }
         return image
+    }
+}
+
+/// From one picture to the next. `p` goes from 0 to 1.
+enum Turned {
+    static func over(_ a: CIImage, _ b: CIImage, _ kind: Turn.Kind, _ p: Double, _ size: CGSize) -> CIImage {
+        let p = min(1, max(0, p)), s = p*p*(3-2*p), whole = CGRect(origin: .zero, size: size), w = size.width, h = size.height
+        func mixed(_ x: CIImage, _ y: CIImage, _ t: Double) -> CIImage { t <= 0 ? x : t >= 1 ? y : x.applyingFilter("CIDissolveTransition", parameters: [kCIInputTargetImageKey: y, kCIInputTimeKey: t]).cropped(to: whole) }
+        func moved(_ x: CIImage, _ dx: Double, _ dy: Double) -> CIImage { x.transformed(by: CGAffineTransform(translationX: dx.rounded(), y: dy.rounded())) }
+        func grown(_ x: CIImage, _ k: Double) -> CIImage { x.transformed(by: CGAffineTransform(translationX: -w/2, y: -h/2).concatenating(CGAffineTransform(scaleX: k, y: k)).concatenating(CGAffineTransform(translationX: w/2, y: h/2))).cropped(to: whole) }
+        func soft(_ x: CIImage, _ r: Double) -> CIImage { x.clampedToExtent().applyingGaussianBlur(sigma: r).cropped(to: whole) }
+        func through(_ c: CIColor, late: Double) -> CIImage { let t = p < 0.5 ? max(0, (p*2-late)/(1-late)) : (1-p)*2; return mixed(p < 0.5 ? a : b, CIImage(color: c).cropped(to: whole), t) }
+        switch kind {
+        case .dissolve: return mixed(a, b, p)
+        case .black: return through(.black, late: 0)
+        case .white: return through(.white, late: 0)
+        case .flash: return through(.white, late: 0.75)
+        case .push: return moved(a, -w*s, 0).composited(over: moved(b, w*(1-s), 0)).cropped(to: whole)
+        case .rise: return moved(a, 0, h*s).composited(over: moved(b, 0, -h*(1-s))).cropped(to: whole)
+        case .wipe: let x = (w*(1-s)).rounded(); return a.cropped(to: CGRect(x: 0, y: 0, width: x, height: h)).composited(over: b.cropped(to: CGRect(x: x, y: 0, width: w-x, height: h))).cropped(to: whole)
+        case .zoom: return mixed(grown(a, 1+1.4*s), grown(b, 1.35-0.35*s), s)
+        case .blur: let r = sin(p * .pi)*34*h/1080; return mixed(soft(a, r), soft(b, r), s)
+        case .iris:
+            let far = hypot(w, h)/2, r = far*1.03*s
+            guard let mask = CIFilter(name: "CIRadialGradient", parameters: ["inputCenter": CIVector(x: w/2, y: h/2), "inputRadius0": max(0, r-far*0.012), "inputRadius1": r+0.01, "inputColor0": CIColor.white, "inputColor1": CIColor.black])?.outputImage?.cropped(to: whole) else { return mixed(a, b, s) }
+            return b.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: a, kCIInputMaskImageKey: mask]).cropped(to: whole)
+        }
     }
 }
 

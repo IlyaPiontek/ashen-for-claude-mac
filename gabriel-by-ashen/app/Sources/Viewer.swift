@@ -49,7 +49,7 @@ final class ScreenView: NSView {
         let c = room.change
         var now: AnyObject?
         if room.staging, !room.player.playing, let i = room.onSet.picture { now = i }
-        else if room.pointing, let i = c.showBefore ? c.before : c.after ?? c.before { now = i }
+        else if room.aiming, !room.player.playing, c.spot?.frame == room.player.frame, let i = c.showBefore ? c.before : c.after ?? c.before { now = i }
         else if let s = room.sharp, s.frame == room.player.frame { now = s.image }
         else if room.film.isEmpty { now = nil }
         else if let p = room.player.picture { now = CVPixelBufferGetIOSurface(p)?.takeUnretainedValue() ?? p }
@@ -74,14 +74,14 @@ final class ScreenView: NSView {
     private func marks() {
         hand.path = nil
         if room.staging { if room.player.playing || room.onSet.playing { spot.path = nil; over.path = nil } else { things() }; return }
-        guard room.pointing, let s = room.change.spot, s.frame == room.player.frame else { over.path = nil; spot.path = nil; return }
+        guard room.aiming, !room.player.playing, let s = room.change.spot, s.name != "world", s.frame == room.player.frame else { over.path = nil; spot.path = nil; return }
         let b = box, l = room.film[s.clip]?.look ?? Look()
         func at(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: b.minX+((x-0.5)*l.scale+0.5+l.x)*b.width, y: b.minY+((y-0.5)*l.scale+0.5+l.y)*b.height) }
         let p = at(s.x, s.y)
         spot.path = { let q = CGMutablePath(); q.addEllipse(in: CGRect(x: p.x-6, y: p.y-6, width: 12, height: 12)); return q }()
         if let r = s.box, room.change.after == nil { over.path = CGPath(roundedRect: CGRect(origin: at(r.minX, r.minY), size: CGSize(width: r.width*b.width*l.scale, height: r.height*b.height*l.scale)).intersection(b), cornerWidth: 4, cornerHeight: 4, transform: nil) } else { over.path = nil }
     }
-    override func resetCursorRects() { if room.staging { addCursorRect(box, cursor: room.onSet.placing != nil ? .crosshair : .openHand) } else if room.pointing { addCursorRect(box, cursor: .crosshair) } }
+    override func resetCursorRects() { if room.staging { addCursorRect(box, cursor: room.onSet.placing != nil ? .crosshair : .openHand) } else if room.aiming { addCursorRect(box, cursor: .crosshair) } }
     /// Working on the set: whatever is under the hand moves, and otherwise the camera does.
     private func grab(_ e: NSEvent, _ p: CGPoint, sideways: Bool = false) {
         let b = box, o = room.onSet, x = (p.x-b.minX)/b.width, y = (p.y-b.minY)/b.height
@@ -116,6 +116,7 @@ final class ScreenView: NSView {
         let p = convert(e.locationInWindow, from: nil), b = box
         guard b.contains(p) else { return }
         if room.staging { grab(e, p); return }
+        if room.level == .beginner { if !room.film.isEmpty { room.touch((p.x-b.minX)/b.width, (p.y-b.minY)/b.height) }; return }
         if room.pointing { room.point((p.x-b.minX)/b.width, (p.y-b.minY)/b.height); return }
         if let c = movable { drag = (p, c.id, c.look) }
     }
@@ -142,8 +143,8 @@ struct Screen: NSViewRepresentable {
 /// See-through is shown as a pattern.
 struct Board: View { var body: some View { Canvas { g, s in
     let n = 8.0
-    g.fill(Path(CGRect(origin: .zero, size: s)), with: .color(Color(0x1B2B2F)))
-    for y in 0..<Int(s.height/n)+1 { for x in 0..<Int(s.width/n)+1 where (x+y) % 2 == 0 { g.fill(Path(CGRect(x: Double(x)*n, y: Double(y)*n, width: n, height: n)), with: .color(Color(0x24383D))) } }
+    g.fill(Path(CGRect(origin: .zero, size: s)), with: .color(Color(0x2A2A2C)))
+    for y in 0..<Int(s.height/n)+1 { for x in 0..<Int(s.width/n)+1 where (x+y) % 2 == 0 { g.fill(Path(CGRect(x: Double(x)*n, y: Double(y)*n, width: n, height: n)), with: .color(Color(0x38383B))) } }
 } } }
 
 /// Every picture channel by itself, at the same moment.
@@ -233,16 +234,17 @@ struct FramesView: View {
 struct Viewer: View {
     @ObservedObject var room: Room
     @ObservedObject var player: Player
+    @AppStorage("guide") private var guide = Guide.none
     var body: some View {
         VStack(spacing: 0) {
             ZStack {
-                Color.ink
+                Color.hall
                 switch room.mode {
-                case .film: Screen(room: room, change: room.change, onSet: room.onSet).padding(10)
+                case .film: Screen(room: room, change: room.change, onSet: room.onSet).overlay { if guide != .none, !room.film.isEmpty { Guides(guide: guide, shape: Double(room.film.width)/Double(room.film.height)) } }.padding(10)
                 case .channels: ChannelsView(room: room)
                 case .frames: FramesView(room: room, player: player)
                 }
-                if room.film.isEmpty && room.mode != .film { Text("Nothing on the timeline yet").font(.system(size: 13)).foregroundStyle(Color.dim) }
+                if room.film.isEmpty { Greeting(room: room, projects: room.projects) }
                 if let t = player.trouble { Text(t).font(.system(size: 12)).foregroundStyle(Color.alarm).padding(10).background(Color.panel, in: RoundedRectangle(cornerRadius: 8)) }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
             bar
@@ -251,10 +253,11 @@ struct Viewer: View {
     private var bar: some View {
         HStack(spacing: 6) {
             Choice(items: Room.Mode.allCases.map { ($0, $0.name) }, now: $room.mode).fixedSize()
-            Button { room.pointing.toggle(); if room.pointing { room.mode = .film } } label: { Label("Point and change", systemImage: "cursorarrow.rays") }.buttonStyle(Soft(strong: room.pointing, small: true)).disabled(room.film.isEmpty)
+            Button { room.pointing.toggle(); if room.pointing { room.mode = .film } } label: { Label("Change", systemImage: "cursorarrow.rays") }.buttonStyle(Soft(strong: room.pointing, small: true)).disabled(room.film.isEmpty)
                 .help("Click something in the picture, then say what should be different (P)")
-            Button { room.staging.toggle() } label: { Label("Camera, light, weather", systemImage: "camera.metering.center.weighted") }.buttonStyle(Soft(strong: room.staging, small: true)).disabled(room.film.isEmpty)
+            Button { room.staging.toggle() } label: { Label("Camera and light", systemImage: "camera.metering.center.weighted") }.buttonStyle(Soft(strong: room.staging, small: true)).disabled(room.film.isEmpty)
                 .help("Move the camera, put lights, make it rain (C)")
+            Menu { Picker("Guides", selection: $guide) { ForEach(Guide.allCases.filter { $0.covered == nil || room.film.height > room.film.width }, id: \.self) { Text($0.name).tag($0) } }.pickerStyle(.inline) } label: { Image(systemName: "grid") }.menuStyle(.button).buttonStyle(Icon(active: guide != .none, size: 26)).menuIndicator(.hidden).fixedSize().help("Guides over the picture. They are never in the film").accessibilityLabel("Guides")
             Spacer(minLength: 4)
             Group {
                 Button { room.jump(false) } label: { Image(systemName: "backward.end.fill") }.help("To the cut before (Up)")
@@ -267,8 +270,8 @@ struct Viewer: View {
             Spacer(minLength: 4)
             HStack(spacing: 6) {
                 Text(clock(player.frame, room.film.fps)).foregroundStyle(Color.gold)
-                Text("frame \(player.frame)").foregroundStyle(Color.egg)
-                Text("of \(room.film.length)").foregroundStyle(Color.dim)
+                Text(verbatim: "frame \(player.frame)").foregroundStyle(Color.egg)
+                Text(verbatim: "of \(room.film.length)").foregroundStyle(Color.dim)
             }.font(.system(size: 12, weight: .medium).monospacedDigit()).lineLimit(1).fixedSize()
         }.padding(.horizontal, 10).frame(height: 40).background(Color.panel)
     }

@@ -29,6 +29,7 @@ final class TimelineView: NSView {
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
     override var isOpaque: Bool { true }
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
 
     // MARK: where things are
 
@@ -80,6 +81,7 @@ final class TimelineView: NSView {
                 guard r.maxX > 0, r.minX < bounds.width else { continue }
                 draw(c, film.channels[k], r, g, quiet)
             }
+            for c in film.channels[k].clips { if let t = film.turning(c, k) { turned(t.range, c, y, h, g) } }
         }
         if let ghost, ghost.channel < film.channels.count {
             let r = CGRect(x: x(ghost.frame), y: tops[ghost.channel]-origin.y, width: max(6, Double(ghost.length)*z), height: Self.height(film.channels[ghost.channel]))
@@ -98,6 +100,18 @@ final class TimelineView: NSView {
         let flag = CGMutablePath(); flag.addLines(between: [CGPoint(x: p-6, y: Self.head-14), CGPoint(x: p+6, y: Self.head-14), CGPoint(x: p+6, y: Self.head-7), CGPoint(x: p, y: Self.head), CGPoint(x: p-6, y: Self.head-7)]); flag.closeSubpath()
         g.addPath(flag); g.fillPath()
         if film.isEmpty { hint(g) }
+    }
+    /// Where one clip takes over from another: a window over the cut with the two of them crossing in it.
+    private func turned(_ range: Range<Int>, _ c: Clip, _ y: Double, _ h: Double, _ g: CGContext) {
+        let a = x(range.lowerBound), b = x(range.upperBound), box = CGRect(x: a, y: y+17, width: max(3, b-a), height: h-19)
+        guard b > 0, a < bounds.width else { return }
+        let p = CGPath(roundedRect: box, cornerWidth: min(4, box.width/2), cornerHeight: 4, transform: nil)
+        g.addPath(p); g.setFillColor(NSColor.black.withAlphaComponent(0.55).cgColor); g.fillPath()
+        g.saveGState(); g.addPath(p); g.clip()
+        g.setStrokeColor(NSColor.white.withAlphaComponent(0.8).cgColor); g.setLineWidth(1.2)
+        g.move(to: CGPoint(x: a, y: box.minY)); g.addLine(to: CGPoint(x: b, y: box.maxY)); g.move(to: CGPoint(x: a, y: box.maxY)); g.addLine(to: CGPoint(x: b, y: box.minY)); g.strokePath()
+        g.restoreGState()
+        g.addPath(p); g.setStrokeColor((room.chosen.contains(c.id) ? NSColor.gold : NSColor.white.withAlphaComponent(0.6)).cgColor); g.setLineWidth(1); g.strokePath()
     }
     private func hint(_ g: CGContext) {
         let s = NSAttributedString(string: "Drag a scene from the left into a channel, or drop films, sounds and pictures here", attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.dim])
@@ -126,7 +140,7 @@ final class TimelineView: NSView {
         g.saveGState()
         g.addPath(CGPath(roundedRect: r.insetBy(dx: 0.5, dy: 0), cornerWidth: min(4, r.width/3), cornerHeight: 4, transform: nil)); g.clip()
         if quiet { g.setAlpha(0.35) }
-        g.setFillColor(hue.blended(withFraction: 0.72, of: .ink)!.cgColor); g.fill(r)
+        g.setFillColor(hue.blended(withFraction: 0.72, of: NSColor(cgColor: NSColor.ink.cgColor) ?? .black)!.cgColor); g.fill(r)
         let label = 15.0, body = CGRect(x: r.minX, y: r.minY+label, width: r.width, height: r.height-label)
         if channel.kind == .picture {
             if c.words != nil {
@@ -138,15 +152,15 @@ final class TimelineView: NSView {
         for (n, front) in [(c.fadeIn, true), (c.fadeOut, false)] where n > 0 {
             let w = Double(n)*z, a = front ? r.minX : r.maxX, b = front ? r.minX+w : r.maxX-w, p = CGMutablePath()
             p.addLines(between: [CGPoint(x: a, y: body.minY), CGPoint(x: b, y: body.minY), CGPoint(x: a, y: body.maxY)]); p.closeSubpath()
-            g.setFillColor(NSColor.ink.withAlphaComponent(0.72).cgColor); g.addPath(p); g.fillPath()
-            g.setStrokeColor(NSColor.egg.withAlphaComponent(0.7).cgColor); g.setLineWidth(1); g.move(to: CGPoint(x: a, y: body.maxY)); g.addLine(to: CGPoint(x: b, y: body.minY)); g.strokePath()
+            g.setFillColor(NSColor.black.withAlphaComponent(0.6).cgColor); g.addPath(p); g.fillPath()
+            g.setStrokeColor(NSColor.white.withAlphaComponent(0.7).cgColor); g.setLineWidth(1); g.move(to: CGPoint(x: a, y: body.maxY)); g.addLine(to: CGPoint(x: b, y: body.minY)); g.strokePath()
         }
         g.setFillColor(hue.cgColor); g.fill(CGRect(x: r.minX, y: r.minY, width: r.width, height: label))
         if r.width > 24 {
             let draft = channel.kind == .picture && c.take != nil && (film.origin(c)?.draft ?? false)
             let name = c.name+(c.speed != 1 ? String(format: "  %g×", c.speed) : "")+(draft ? "  draft" : "")
             let p = NSMutableParagraphStyle(); p.lineBreakMode = .byTruncatingTail
-            NSAttributedString(string: name, attributes: [.font: NSFont.systemFont(ofSize: 10, weight: .semibold), .foregroundColor: NSColor.ink, .paragraphStyle: p]).draw(in: CGRect(x: max(r.minX, 0)+6, y: r.minY+1, width: max(0, min(r.maxX, bounds.width)-max(r.minX, 0)-10), height: 14))
+            NSAttributedString(string: name, attributes: [.font: NSFont.systemFont(ofSize: 10, weight: .semibold), .foregroundColor: NSColor.on, .paragraphStyle: p]).draw(in: CGRect(x: max(r.minX, 0)+6, y: r.minY+1, width: max(0, min(r.maxX, bounds.width)-max(r.minX, 0)-10), height: 14))
         }
         g.restoreGState()
         if on { g.setStrokeColor(NSColor.gold.cgColor); g.setLineWidth(2); g.addPath(CGPath(roundedRect: r.insetBy(dx: 1, dy: 1), cornerWidth: min(4, r.width/3), cornerHeight: 4, transform: nil)); g.strokePath(); g.setLineWidth(1) }
@@ -171,8 +185,8 @@ final class TimelineView: NSView {
                 if single && cell < wide { g.saveGState(); g.clip(to: box); put(i, CGRect(x: x+(cell-wide)/2, y: body.minY, width: wide, height: body.height), g); g.restoreGState() } else { put(i, CGRect(x: x+(cell-wide)/2, y: body.minY, width: wide, height: body.height), g) }
             }
             if single {
-                g.setFillColor(NSColor.ink.withAlphaComponent(0.8).cgColor); g.fill(CGRect(x: x, y: body.minY, width: 1, height: body.height))
-                if z >= 34 { let n = NSAttributedString(string: "\(f)", attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .medium), .foregroundColor: NSColor.egg, .backgroundColor: NSColor.ink.withAlphaComponent(0.6)]); n.draw(at: CGPoint(x: x+3, y: body.maxY-13)) }
+                g.setFillColor(NSColor.black.withAlphaComponent(0.7).cgColor); g.fill(CGRect(x: x, y: body.minY, width: 1, height: body.height))
+                if z >= 34 { let n = NSAttributedString(string: "\(f)", attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .medium), .foregroundColor: NSColor.white, .backgroundColor: NSColor.black.withAlphaComponent(0.55)]); n.draw(at: CGPoint(x: x+3, y: body.maxY-13)) }
             }
             k += 1
         }
@@ -297,6 +311,10 @@ final class TimelineView: NSView {
         m.addItem(.separator())
         add("Duplicate", any) { self.room.duplicate() }
         add("Separate from Its Take", any) { self.room.unlink() }
+        let turn = NSMenuItem(title: "Transition into It", action: nil, keyEquivalent: ""), kinds = NSMenu()
+        kinds.addItem(Item("None") { self.room.turn(nil) }); kinds.addItem(.separator())
+        for k in Turn.Kind.allCases { let i = Item(k.name) { self.room.turn(k) }; i.image = NSImage(systemSymbolName: k.symbol, accessibilityDescription: nil); i.state = self.room.picked?.turn?.kind == k ? .on : .off; kinds.addItem(i) }
+        turn.submenu = kinds; turn.isEnabled = any; m.addItem(turn)
         add("Delete", any) { self.room.remove() }
         add("Delete and Close Gap", any) { self.room.remove(closing: true) }
         return m
