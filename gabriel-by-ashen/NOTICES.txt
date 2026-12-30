@@ -5,7 +5,7 @@ Licensed under the Apache License, Version 2.0 (the "License"). You may not use 
 You may obtain a copy of the License at http://www.apache.org/licenses/LICENSE-2.0
 
 
-This application brings together two engines that remain separate works.
+This application brings together three engines that remain separate works.
 
 GABRIEL, the path tracer (engine/trace)
 Copyright 2026 Ilya Piontek. Apache License 2.0. Its own notice is engine/trace/NOTICE.
@@ -15,7 +15,7 @@ process, the engine can lie in any folder, and the limit for the graphics chip c
 ASHEN ENGINE FOR MAC AND LINUX, the studio renderer (engine/studio)
 Copyright 2026 embw_l0x. Apache License 2.0. An independent adaptation of Ashen Engine, copyright 2026 Nick.
 https://github.com/embwl0x/ashen-engine
-It is the signed release "Studio City 2", 2026.12.29.1419.002237-95ca55ddf, and lies here unchanged. An update from inside this
+It is the signed release named in engine/studio, and lies here unchanged. An update from inside this
 application replaces it with a newer release of the same project. All its notices are in engine/studio/NOTICE,
 engine/studio/Ashen Core/NOTICE and engine/studio/Ashen Bridge/NOTICE, and its licence is engine/studio/LICENSE. They name, among
 others: 100STYLE by Ian Mason, Sebastian Starke and Taku Komura (CC BY 4.0), data from mocap.cs.cmu.edu created with funding from
@@ -23,6 +23,19 @@ NSF EIA-0196217, surface measurements from ambientCG (CC0 1.0), shapes from Make
 ICT-FaceKit, Copyright (c) 2020 USC Institute for Creative Technologies (MIT License).
 
 The makers of Ashen Engine have not made, checked or endorsed this application.
+
+CINEFORGE, "Ashen for Claude" (engine/forge)
+Copyright 2026 Ilya Piontek. Apache License 2.0. Its own notice is engine/forge/NOTICE. Names, logos and product icons of Siyaya
+Digital in its films are not covered by the licence. Google Chrome draws these films. It is not included and has to be on the Mac.
+In engine/forge/lib lie, each with its licence beside it:
+three.js, Copyright 2010-2024 three.js authors (MIT License)
+three-mesh-bvh, Copyright (c) 2018 Garrett Johnson (MIT License)
+three-gpu-pathtracer, Copyright (c) 2021 Garrett Johnson (MIT License)
+mp4-muxer, Copyright (c) 2023 Vanilagy (MIT License)
+
+EDITBAY by Zaza Gejadze, https://github.com/ZazaGdev/editbay, Copyright (c) 2026 Zaza Gejadze (MIT License)
+The margins of the guides for TikTok, Reels and Shorts are taken from it. It also gave the idea for the search for actions,
+earlier versions of a film, and music that steps back when somebody speaks. No code of it is included.
 
 The studio renderer brings its own Python with NumPy, SciPy, Pillow and others. Their licences lie beside them in
 engine/studio/.python/cpython/lib/python3.14/site-packages, and Python's own in engine/studio/.python/cpython/lib/python3.14/LICENSE.txt.

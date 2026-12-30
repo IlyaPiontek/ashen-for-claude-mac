@@ -1,8 +1,10 @@
 """New films and changes go into the person's own repository. It works in a clone of its own, so nothing else on this Mac is touched.
 
   gabriel/films/NAME/       a film for the path tracer
+  gabriel/forge/NAME/       a film of CineForge
   gabriel/scenes/NAME.*     a studio scene
   gabriel/cuts/NAME.gabriel a cut film, with NAME.jpg beside it
+  gabriel/projects/PROJECT/ the same four again, for each project that is not kept off GitHub
 
 Only the sources go there, never the movies. Before anything is sent, every file is looked through: no keys, no folder names of this
 Mac, nothing large. Only what this app put there is ever changed there."""
@@ -17,7 +19,7 @@ import time
 LARGE = 20 << 20
 SECRET = re.compile(rb"-----BEGIN [A-Z ]*PRIVATE KEY-----|\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{30,}|\bsk-(ant-|proj-)?[A-Za-z0-9_-]{24,}|\bAKIA[0-9A-Z]{16}\b|\bxox[abpr]-[A-Za-z0-9-]{10,}")
 HOMES = re.compile(rb"/Users/[^/\s\"']+|/home/[^/\s\"']+")
-SOURCES = {".cpp", ".h", ".mm", ".metal", ".json", ".py", ".md", ".txt", ".png", ".jpg", ".jpeg", ".wav", ".gabriel", ".hdr", ".exr", ".glb", ".obj"}
+SOURCES = {".cpp", ".h", ".mm", ".metal", ".js", ".mjs", ".json", ".py", ".md", ".txt", ".png", ".jpg", ".jpeg", ".wav", ".gabriel", ".hdr", ".exr", ".glb", ".obj"}
 
 
 class Stop(Exception): pass
@@ -58,14 +60,26 @@ def mark(source):
     return out.hexdigest()[:24]
 
 
+def places(work):
+    """The folder of everything without a project, and each project that may go there."""
+    top = work.parent.parent if work.parent.name == "Projects" else work
+    yield "", top
+    for f in sorted((top/"Projects").glob("*/project.json")):
+        try: told = json.loads(f.read_text())
+        except (OSError, ValueError): continue            # what cannot be read stays here
+        if not told.get("private", False): yield f"projects/{f.parent.name}/", f.parent
+
+
 def wares(work):
     """Everything of the person's that belongs there: its name there and where it lies here."""
     out = {}
-    for f in sorted((work/"Scenes").glob("*")):
-        if f.name.startswith("."): continue
-        if (f/"film.cpp").is_file(): out[f"films/{f.name}"] = f
-        elif f.suffix in (".json", ".py"): out[f"scenes/{f.name}"] = f
-    for f in sorted((work/"Films").glob("*.gabriel")): out[f"cuts/{f.name}"] = f
+    for into, folder in places(work):
+        for f in sorted((folder/"Scenes").glob("*")):
+            if f.name.startswith("."): continue
+            if (f/"film.cpp").is_file(): out[f"{into}films/{f.name}"] = f
+            elif (f/"film.js").is_file(): out[f"{into}forge/{f.name}"] = f
+            elif f.suffix in (".json", ".py"): out[f"{into}scenes/{f.name}"] = f
+        for f in sorted((folder/"Films").glob("*.gabriel")): out[f"{into}cuts/{f.name}"] = f
     return out
 
 
@@ -95,7 +109,7 @@ def push(work, state, title=None):
         shutil.rmtree(clone, ignore_errors=True)
         state.mkdir(parents=True, exist_ok=True)
         git(state, "clone", "--filter=blob:none", "--no-checkout", "--depth", "1", told["url"], clone)
-        git(clone, "sparse-checkout", "set", "--no-cone", f"/{told['folder']}/films/", f"/{told['folder']}/scenes/", f"/{told['folder']}/cuts/")
+    git(clone, "sparse-checkout", "set", "--no-cone", *(f"/{told['folder']}/{part}/" for part in ("films", "forge", "scenes", "cuts", "projects")))
     branch = git(clone, "symbolic-ref", "--short", "refs/remotes/origin/HEAD").removeprefix("origin/")
     # Always from what is there now, so nothing of somebody else's is ever undone
     git(clone, "fetch", "--depth", "1", "origin", branch)
@@ -121,7 +135,7 @@ def push(work, state, title=None):
     if sent:
         git(clone, "add", "-A", "--sparse", "--", told["folder"])
         if git(clone, "status", "--porcelain"):
-            names = ", ".join(n.split("/", 1)[1] for n in sent[:4])+(f" and {len(sent)-4} more" if len(sent) > 4 else "")
+            names = ", ".join(n.rsplit("/", 1)[1] for n in sent[:4])+(f" and {len(sent)-4} more" if len(sent) > 4 else "")
             who = [] if git(clone, "config", "user.email", check=False) else ["-c", "user.name=Gabriel by Ashen", "-c", "user.email=gabriel@users.noreply.github.com"]
             git(clone, *who, "commit", "-q", "-m", title or f"Gabriel: {names}")
             git(clone, "push", "origin", f"HEAD:{branch}")

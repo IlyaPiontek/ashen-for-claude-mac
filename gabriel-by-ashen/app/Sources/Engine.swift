@@ -7,8 +7,14 @@ import SwiftUI
 struct SceneRow: Codable, Identifiable, Equatable {
     var id: String, title: String, renderer: String, path: String, own: Bool
     var seconds: Double?, about: String?, thumb: String?, aspect: String?
+    /// The person's own, but in no project.
+    var loose: Bool?
     var key: String { path }
     var isTrace: Bool { renderer == "trace" }
+    var isForge: Bool { renderer == "forge" }
+    /// A film in a folder says itself how many frames a second it has. Scenes of the studio are told.
+    var isStudio: Bool { renderer == "studio" }
+    var kind: String { isTrace ? "path traced" : isForge ? "CineForge" : "studio" }
 }
 struct Thing: Codable, Identifiable, Equatable { struct Part: Codable, Equatable { var name: String, moves: Bool }; var name: String, moves: Bool; var parts: [Part]?; var id: String { name } }
 struct Told: Codable { var things: [Thing]; var seconds: Double?, frames: Int?, fps: Double? }
@@ -22,7 +28,7 @@ enum Size: String, CaseIterable, Identifiable { case draft, hd, full, k4 = "4k";
 /// Something the engine is asked to do, one after another.
 @MainActor final class Job: ObservableObject, Identifiable {
     enum State: Equatable { case waiting, running, done, failed(String) }
-    let id: Int, title: String, words: [String]
+    let id: Int, title: String, words: [String], work: String
     @Published var state = State.waiting
     @Published var stage = "Waiting"
     @Published var done = 0
@@ -32,7 +38,7 @@ enum Size: String, CaseIterable, Identifiable { case draft, hd, full, k4 = "4k";
     @Published var step = 0
     @Published var steps = 0
     var result = "", then: ((String?) -> Void)?
-    init(_ id: Int, _ title: String, _ words: [String]) { self.id = id; self.title = title; self.words = words }
+    init(_ id: Int, _ title: String, _ words: [String], _ work: String) { self.id = id; self.title = title; self.words = words; self.work = work }
     var share: Double { total > 0 ? Double(done)/Double(total) : 0 }
 }
 
@@ -100,14 +106,13 @@ final class Gathered: @unchecked Sendable {
     @Published var takes: [Take] = []
     @Published var jobs: [Job] = []
     @Published var gpu = 70.0
-    @Published var load = 0                       // percent of the graphics chip that is in use, by whatever
     @Published var news: News?
     @Published var updating: String?
     @Published var repo: Repo?
     @Published var repoBusy = false
     @Published var repoTrouble: String?
     private var rest: Task<Void, Never>?, days: Timer?
-    private var server: Program?, number = 0, meter: Timer?, sending: Task<Void, Never>?
+    private var server: Program?, number = 0, sending: Task<Void, Never>?
 
     struct News: Codable, Equatable { var here: String, there: String, newer: Bool, name: String, news: [String], page: String }
     struct Repo: Codable, Equatable { struct Last: Codable, Equatable { var at: String, commit: String, names: [String] }; var url: String, folder: String, on: Bool, waiting: [String]; var last: Last?
@@ -124,7 +129,6 @@ final class Gathered: @unchecked Sendable {
 
     func begin() async {
         Home.makeFolders()
-        meter = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in Task { @MainActor in self.load = Engine.chip() } }
         do {
             try await install()
             if let d = try? Data(contentsOf: URL(fileURLWithPath: Home.support+"/gpu")), let n = Double(String(decoding: d, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)) { gpu = n }
@@ -132,8 +136,8 @@ final class Gathered: @unchecked Sendable {
             await readScenes()
             readTakes()
             await readRepo()
-            days = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { _ in Task { @MainActor in await self.look(quiet: true) } }
-            await look(quiet: true)
+            days = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { _ in Task { @MainActor in await self.look(quiet: true); await Updater.shared.look(quiet: true) } }
+            Task { await look(quiet: true); await Updater.shared.look(quiet: true) }
         } catch { state = .trouble(error.localizedDescription) }
     }
     /// The engine that came with the app is copied to where it can be renewed. That happens once for each version of the app.
@@ -149,6 +153,9 @@ final class Gathered: @unchecked Sendable {
             let f = FileManager.default, fresh = Home.engine+".new", old = Home.engine+".old"
             for p in [fresh, old] { try? f.removeItem(atPath: p) }
             try f.copyItem(atPath: packed, toPath: fresh)
+            // An Ashen that was renewed since is newer than the one that came with the app, and stays
+            func ashen(_ engine: String) -> String { ((try? String(contentsOfFile: engine+"/studio/.ashen-app", encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+            if ashen(Home.engine) > ashen(fresh) { try f.removeItem(atPath: fresh+"/studio"); try f.copyItem(atPath: Home.engine+"/studio", toPath: fresh+"/studio") }
             if f.fileExists(atPath: Home.engine) { try f.moveItem(atPath: Home.engine, toPath: old) }
             try f.moveItem(atPath: fresh, toPath: Home.engine)
             try? f.removeItem(atPath: old)
@@ -158,8 +165,10 @@ final class Gathered: @unchecked Sendable {
     // MARK: asking
 
     /// One question to the engine, answered with a line of JSON.
-    func ask<T: Decodable>(_ words: [String], as type: T.Type = T.self) async throws -> T {
-        let r = try await Program.run(tool, words, environment: Engine.environment)
+    func ask<T: Decodable>(_ words: [String], as type: T.Type = T.self, work: String? = nil) async throws -> T {
+        var e = Engine.environment
+        if let work { e["GABRIEL_WORK"] = work }
+        let r = try await Program.run(tool, words, environment: e)
         let lines = r.out.split(separator: 10)
         if let last = lines.last {
             if let said = try? JSONDecoder().decode(Said.self, from: Data(last)), said.event == "error" { throw Trouble(said.message ?? "The engine could not do that.") }
@@ -169,7 +178,10 @@ final class Gathered: @unchecked Sendable {
     }
     private struct Said: Decodable { var event: String?, message: String? }
 
-    func readScenes() async { if let s = try? await ask(["scenes"], as: [SceneRow].self) { scenes = s } }
+    func readScenes() async {
+        let here = Home.work
+        if let s = try? await ask(["scenes"], as: [SceneRow].self), here == Home.work, s != scenes { scenes = s }       // somebody may have gone to another project meanwhile
+    }
     func readTakes() {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: Home.takes)) ?? []
         takes = names.compactMap { Take.read(Home.takes+"/\($0)/take.json") }.sorted { $0.made > $1.made }
@@ -188,9 +200,9 @@ final class Gathered: @unchecked Sendable {
     // MARK: drawing
 
     /// Draws a scene in channels. `then` hears where the take is, or nil.
-    @discardableResult func draw(_ scene: String, _ title: String, _ options: [String] = [], then: ((String?) -> Void)? = nil) -> Job {
+    @discardableResult func draw(_ scene: String, _ title: String, _ options: [String] = [], work: String = Home.work, then: ((String?) -> Void)? = nil) -> Job {
         number += 1
-        let job = Job(number, title, ["take", scene]+options)
+        let job = Job(number, title, ["take", scene]+options, work)
         job.then = then
         jobs.append(job)
         next()
@@ -205,7 +217,7 @@ final class Gathered: @unchecked Sendable {
             do { try p.start(line: { d in Task { @MainActor in self.heard(d) } }, end: { _ in Task { @MainActor in self.gone(p) } }) } catch { return finish(job, .failed(error.localizedDescription)) }
             server = p
         }
-        guard let d = try? JSONSerialization.data(withJSONObject: ["id": job.id, "do": job.words]) else { return }
+        guard let d = try? JSONSerialization.data(withJSONObject: ["id": job.id, "work": job.work, "do": job.words] as [String: Any]) else { return }
         server?.write(d+[10])
     }
     /// When nothing was drawn for a while, the engine gives its memory back. The next take takes a second longer then.
@@ -283,6 +295,7 @@ final class Gathered: @unchecked Sendable {
         UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Engine.looked)
         UserDefaults.standard.set(try? JSONEncoder().encode(n), forKey: "ashenNews")
         news = n
+        if quiet, n.newer, UserDefaults.standard.object(forKey: "autoAshen") as? Bool ?? true, jobs.isEmpty { _ = await update() }
     }
     var lookedAt: Date? { let t = UserDefaults.standard.double(forKey: Engine.looked); return t > 0 ? Date(timeIntervalSince1970: t) : nil }
     func update() async -> String? {

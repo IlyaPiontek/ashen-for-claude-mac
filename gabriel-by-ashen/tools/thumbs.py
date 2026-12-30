@@ -11,8 +11,9 @@ root = Path(__file__).resolve().parent.parent/"engine"
 thumbs, index = root/"thumbs", root/"scenes.json"
 thumbs.mkdir(exist_ok=True)
 known = json.loads(index.read_text()) if index.is_file() else {}
-rows = json.loads(subprocess.run([root/"gabriel", "scenes"], capture_output=True, text=True).stdout)
+rows = json.loads(subprocess.run([root/"gabriel", "scenes"], capture_output=True, text=True, env={**os.environ, "GABRIEL_ALL": "1"}).stdout)
 bench = None
+MOMENTS = {"ignition": .93, "slayride": .3, "ashenrise": .8, "flower": .7}      # where a film shows best what it is
 
 
 def ask(what, most=400):
@@ -40,6 +41,11 @@ for row in rows:
         seconds = told["frames"]/told["fps"]
         subprocess.run([root/"gabriel", "still", path, "--at", str(seconds*.25), "--size", "hd", "--out", "/tmp/gab-thumb.png"], stdout=subprocess.DEVNULL)
         source, aspect = "/tmp/gab-thumb.png", "wide"
+    elif row["renderer"] == "forge":
+        told = json.loads(subprocess.run([root/"gabriel", "things", path], capture_output=True, text=True).stdout.splitlines()[-1])
+        if not told.get("seconds"): print(key, told, flush=True); continue
+        seconds, aspect, source = told["seconds"], row["aspect"], "/tmp/gab-thumb.jpg"
+        subprocess.run([root/"gabriel", "still", path, "--at", str(seconds*MOMENTS.get(row["id"], .4)), "--size", "hd", "--out", source], stdout=subprocess.DEVNULL)
     else:
         about = ask({"do": "about", "scene": str(path), "at": 0})
         if "no" in about: print(key, about["no"], flush=True); continue
@@ -48,7 +54,7 @@ for row in rows:
         said = ask({"do": "look", "scene": str(path), "at": seconds*.4, "size": [w, h], "shape": w/h, "out": source})
         if "no" in said: print(key, said["no"], flush=True); continue
     subprocess.run(["sips", "-Z", "480", "-s", "format", "jpeg", "-s", "formatOptions", "72", source, "--out", file], stdout=subprocess.DEVNULL)
-    known[key] = dict(thumb=f"thumbs/{file.name}", seconds=round(seconds, 3), aspect=aspect)
+    known[key] = dict({k: v for k, v in known.get(key, {}).items() if k == "title"}, thumb=f"thumbs/{file.name}", seconds=round(seconds, 3), aspect=aspect)
     index.write_text(json.dumps(known, indent=1, sort_keys=True)+"\n")
     print(key, f"{time.time()-began:.1f} s", flush=True)
 if bench: bench.kill()

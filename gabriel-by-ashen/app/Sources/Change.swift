@@ -110,6 +110,11 @@ enum Who: String, CaseIterable, Identifiable {
         }
     }
     static let astra = "gpt-6.3-astra"
+    /// The one for everything that takes more than new values: the one chosen for new scenes, if it is on this Mac.
+    static var larger: Who {
+        let chosen = Who(rawValue: UserDefaults.standard.string(forKey: "inventor") ?? "") ?? .claude, first = chosen == .local ? .claude : chosen
+        return first.tool != nil ? first : first == .claude && Who.gpt.tool != nil ? .gpt : first == .gpt && Who.claude.tool != nil ? .claude : first
+    }
     var tool: String? {
         let home = NSHomeDirectory()
         let places: [String] = switch self {
@@ -152,6 +157,8 @@ enum Ollama {
         let (d, a) = try await session.data(for: r)
         guard let m = try? JSONSerialization.jsonObject(with: d) as? Row else { throw Trouble("Ollama gave no answer.") }
         guard (a as? HTTPURLResponse)?.statusCode == 200 else { throw Trouble("Ollama: \(m["error"] as? String ?? "it could not answer")") }
+        let c = Usage.Count(read: m["prompt_eval_count"] as? Int ?? 0, again: 0, written: m["eval_count"] as? Int ?? 0)
+        await Usage.shared.add(.local, c)
         guard let text = (m["message"] as? Row)?["content"] as? String, let out = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? Row else { throw Trouble("\(model) did not answer in a way that can be used. Say it another way, or choose Claude or ChatGPT.") }
         return out
     }
@@ -176,13 +183,30 @@ enum Plan {
         return said.contains("ChatGPT") ? "Signed in with your ChatGPT plan" : "Not signed in. Open the ChatGPT app and sign in"
     }
 
+    /// A short question to the smallest Claude, which gets no tools and answers in JSON.
+    @MainActor static func small(_ rules: String, _ words: String) async throws -> Row {
+        guard let tool = Who.claude.tool else { throw Trouble("Claude Code is not on this Mac.") }
+        let p = Program(tool, ["-p", "--model", "haiku", "--output-format", "json", "--setting-sources", "project", "--strict-mcp-config", "--tools", "", "--system-prompt", rules], environment: environment(), folder: Home.caches), said = Gathered()
+        let clock = Task { try? await Task.sleep(for: .seconds(40)); if !Task.isCancelled { p.stop() } }
+        defer { clock.cancel() }
+        _ = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (c: CheckedContinuation<Int32, Error>) in
+                do { try p.start(line: { said.add($0) }, end: { c.resume(returning: $0) }); p.write(Data(words.utf8)); p.close() } catch { c.resume(throwing: error) }
+            }
+        } onCancel: { p.stop() }
+        guard let m = try? JSONSerialization.jsonObject(with: said.read()) as? Row, let text = m["result"] as? String, let a = text.firstIndex(of: "{"), let b = text.lastIndex(of: "}") else { throw Trouble("No answer came.") }
+        if let u = m["usage"] as? Row { func n(_ k: String) -> Int { u[k] as? Int ?? 0 }; Usage.shared.add(.claude, .init(read: n("input_tokens")+n("cache_creation_input_tokens"), again: n("cache_read_input_tokens"), written: n("output_tokens"))) }
+        guard let out = try? JSONSerialization.jsonObject(with: Data(text[a...b].utf8)) as? Row else { throw Trouble("No answer came.") }
+        return out
+    }
+
     @MainActor static func run(_ who: Who, _ words: String, rules: String, folder: String, pictures: [String] = [], session: String? = nil, doing: @escaping @MainActor (String) -> Void) async throws -> Answer {
         guard let tool = who.tool else { throw Trouble(who == .claude ? "Claude Code is not on this Mac. Install it, open it once and sign in." : "Codex is not on this Mac. Install the ChatGPT app and sign in.") }
         var args: [String], input = words
         let engine = Home.engine
         if who == .claude {
             args = ["-p", "--output-format", "stream-json", "--verbose", "--setting-sources", "project", "--strict-mcp-config", "--permission-mode", "acceptEdits", "--tools", "Bash,Read,Edit,Write,Glob,Grep",
-                    "--allowedTools", "Bash(./gabriel still *)", "Bash(./gabriel things *)", "Read(/\(engine)/**)", "Glob(/\(engine)/**)", "Grep(/\(engine)/**)", "--append-system-prompt", rules]
+                    "--allowedTools", "Bash(./gabriel still *)", "Bash(./gabriel things *)", "Bash(./gabriel measure *)", "Read(/\(engine)/**)", "Glob(/\(engine)/**)", "Grep(/\(engine)/**)", "--append-system-prompt", rules]
             if let session { args += ["--resume", session] }
         } else {
             input = rules+"\n\n"+words
@@ -195,11 +219,12 @@ enum Plan {
         let status = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (c: CheckedContinuation<Int32, Error>) in
                 do {
-                    try p.start(line: { d in if let now = heard.line(d, who) { Task { @MainActor in doing(now) } } }, end: { c.resume(returning: $0) })
+                    try p.start(line: { d in if let now = heard.line(d, who) { let used = heard.used; Task { @MainActor in doing(now); if used.all > 0 { Usage.shared.going(used) } } } }, end: { c.resume(returning: $0) })
                     p.write(Data(input.utf8)); p.close()
                 } catch { c.resume(throwing: error) }
             }
         } onCancel: { p.stop() }
+        Usage.shared.add(who, heard.used)
         try Task.checkCancellation()
         let (said, id, wrong) = heard.all()
         if let wrong { throw Trouble("\(who.name): \(wrong)") }
@@ -210,7 +235,14 @@ enum Plan {
     /// What such a tool says while it works, one line of JSON at a time.
     private final class Heard: @unchecked Sendable {
         private let lock = NSLock()
-        private var said = "", id: String?, wrong: String?
+        private var said = "", id: String?, wrong: String?, parts: [String: Usage.Count] = [:], whole: Usage.Count?
+        /// The tokens so far. At the end the tool says itself how many there were.
+        var used: Usage.Count { lock.withLock { whole ?? parts.values.reduce(into: Usage.Count()) { $0.read += $1.read; $0.again += $1.again; $0.written += $1.written } } }
+        private static func count(_ u: Row?) -> Usage.Count? {
+            guard let u else { return nil }
+            func n(_ k: String) -> Int { u[k] as? Int ?? 0 }
+            return u["cached_input_tokens"] != nil ? .init(read: max(0, n("input_tokens")-n("cached_input_tokens")), again: n("cached_input_tokens"), written: n("output_tokens")) : .init(read: n("input_tokens")+n("cache_creation_input_tokens"), again: n("cache_read_input_tokens"), written: n("output_tokens"))
+        }
         func all() -> (String, String?, String?) { lock.withLock { (said, id, wrong) } }
         func line(_ d: Data, _ who: Who) -> String? {
             guard let m = try? JSONSerialization.jsonObject(with: d) as? Row else { return nil }
@@ -218,8 +250,9 @@ enum Plan {
                 let type = m["type"] as? String
                 if who == .claude {
                     if let s = m["session_id"] as? String { id = s }
-                    if type == "result" { if m["is_error"] as? Bool == true { wrong = m["result"] as? String ?? "it ended with an error" } else if let r = m["result"] as? String { said = r } }
+                    if type == "result" { whole = Self.count(m["usage"] as? Row); if m["is_error"] as? Bool == true { wrong = m["result"] as? String ?? "it ended with an error" } else if let r = m["result"] as? String { said = r } }
                     guard type == "assistant" else { return nil }
+                    if let g = m["message"] as? Row, let i = g["id"] as? String, let c = Self.count(g["usage"] as? Row) { parts[i] = c }
                     for part in (m["message"] as? Row)?["content"] as? [Row] ?? [] {
                         if part["type"] as? String == "tool_use" {
                             switch part["name"] as? String { case "Read", "Glob", "Grep": return "Reading"; case "Edit", "Write": return "Changing the scene"; case "Bash": return "Looking at its picture"; default: return "Working" }
@@ -230,6 +263,7 @@ enum Plan {
                 }
                 switch type {
                 case "thread.started": id = m["thread_id"] as? String; return "Thinking"
+                case "turn.completed": whole = Self.count(m["usage"] as? Row); return nil
                 case "turn.failed": wrong = (m["error"] as? Row)?["message"] as? String ?? "it could not finish"; return nil
                 case "error": wrong = m["message"] as? String; return nil
                 case "item.started", "item.completed":
@@ -252,9 +286,13 @@ enum Plan {
     Everything is drawn from code: no pictures can be put into it. Change only what is asked, keep names of things as they are, and keep the length of the film unless it is asked for. \
     Do not commit, publish or install anything.
     """
-    static func about(_ trace: Bool, _ file: String) -> String {
+    static func about(_ kind: String, _ file: String) -> String {
         let e = Home.engine
-        return trace ? """
+        return kind == "forge" ? """
+        The film is JavaScript for CineForge, a three.js engine that Chrome draws, in this folder: film.js exports META and buildFilm. How the engine works is in \(e)/forge/docs/ENGINE.md and \(e)/forge/CLAUDE.md, its parts are in \(e)/forge/engine, known mistakes are in \(e)/forge/FAILURE_MODES.md, and other films are in \(e)/forge/scenes. \
+        Imports stay as they are, such as ../../engine/core.js. Everything is a pure function of time. Lengths are metres and Y is up. When set.json is there, the person put a camera, lamps or weather on the set by hand. It goes before what the film does itself. \
+        `./gabriel still . --at SECONDS --size hd --out look.jpg` draws one moment in a few seconds. Look at that picture and correct what is wrong before you end. When this command is not allowed here, check the files with care instead.
+        """ : kind == "trace" ? """
         The film is C++ for Gabriel's path tracer, in this folder. How the engine works is in \(e)/trace/README.md and \(e)/trace/engine/gabriel.h, and other films are in \(e)/trace/films. \
         When set.json is there, the person put a camera, lamps or weather on the set by hand. It goes before what the film does itself. \
         `./gabriel still . --at SECONDS --size hd --out look.jpg` builds it and draws one moment. Look at that picture and correct what is wrong before you end.
@@ -283,11 +321,25 @@ enum Plan {
     /// A changed copy of the scene, when more than numbers were changed.
     private(set) var copy: String?
     private var session: (Who, String)?
+    /// Where the change was kept already. What comes after it goes to the same place.
+    private var kept: String?
+    /// What the changes used that are not in the books yet.
+    private let bill = Usage.Bill()
+    private var spent = 0.0, orders = 0
     var changed: Bool { copy != nil || !hand.isEmpty }
     var scene: String { copy ?? spot?.take.drawnFrom ?? "" }
-    var isTrace: Bool { spot?.take.renderer == "trace" }
+    /// A film in a folder: written in C++ or JavaScript, and changed as a whole.
+    var isFolder: Bool { spot.map { $0.take.renderer != "studio" } ?? false }
+    private var main: String { spot?.take.renderer == "forge" ? "film.js" : "film.cpp" }
 
-    func clear() { task?.cancel(); task = nil; spot = nil; fields = []; hand = [:]; before = nil; after = nil; copy = nil; session = nil; busy = nil; trouble = nil; said = nil; showBefore = false; Self.sweep() }
+    func clear() { settle(kept ?? spot?.take.source); task?.cancel(); task = nil; spot = nil; fields = []; hand = [:]; before = nil; after = nil; copy = nil; kept = nil; session = nil; busy = nil; trouble = nil; said = nil; showBefore = false; Self.sweep() }
+    /// Writes down what the changes to a scene took. What was tried and not kept counts too.
+    private func settle(_ scene: String?) {
+        let used = bill.take(), seconds = spent, n = orders
+        spent = 0; orders = 0
+        guard n > 0, let scene, scene.contains("/Scenes/") else { return }
+        Books.note(((scene as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent, (scene as NSString).lastPathComponent) { e in e.changes += n; e.changing += seconds; for (w, c) in used { e.tokens[w, default: .init()].add(c) } }
+    }
     private static var place: String { Home.caches+"/Changes" }
     private static func sweep() { try? FileManager.default.removeItem(atPath: place) }
 
@@ -303,7 +355,7 @@ enum Plan {
         task?.cancel()
         task = Task {
             do {
-                if take.renderer == "trace" { try await pickTrace(take, at, x, y) } else {
+                if take.renderer != "studio" { try await pickTrace(take, at, x, y) } else {
                     let r = try await Bench.shared.ask(["do": "pick", "scene": scene, "at": at, "spot": [x, y], "shape": Double(take.width)/Double(take.height), "hand": hand])
                     try Task.checkCancellation()
                     let b = (r["box"] as? [Double]).flatMap { $0.count == 4 ? CGRect(x: $0[0], y: $0[1], width: $0[2]-$0[0], height: $0[3]-$0[1]) : nil }
@@ -313,6 +365,14 @@ enum Plan {
                     if changed { await draw() }
                 }
             } catch is CancellationError {} catch { spot?.title = "Nothing to change here"; trouble = error.localizedDescription }
+        }
+    }
+    /// Not one thing, but all that one sees at this moment.
+    func whole(_ take: Take, _ clip: UUID, frame: Int, at: Double) {
+        clear()
+        spot = Spot(take: take, clip: clip, frame: frame, at: at, x: 0.5, y: 0.5, name: "world", title: "The whole scene", box: nil, note: "")
+        task = Task {
+            if take.renderer == "studio" { try? await readFields(); before = try? await Bench.shared.look(take.drawnFrom, at, size) } else { before = try? await still(take.drawnFrom, at) }
         }
     }
     private func readFields() async throws {
@@ -353,7 +413,7 @@ enum Plan {
     }
     /// The picture with the changes. While one is drawn, only the last wish counts.
     private func draw() async {
-        guard let spot, spot.take.renderer != "trace" else { return }
+        guard let spot, spot.take.renderer == "studio" else { return }
         if drawing { again = true; return }
         drawing = true
         defer { drawing = false }
@@ -373,17 +433,52 @@ enum Plan {
         trouble = nil; said = nil
         busy = who == .local ? "Thinking on this Mac" : "Asking \(who.name)"
         task?.cancel()
+        let began = Date()
         task = Task {
             do {
-                if who == .local { if isTrace { try await lines(order, spot) } else { try await numbers(order, spot) } } else { try await plan(order, spot) }
+                try await Usage.$bill.withValue(bill) { if who == .local { if isFolder { try await lines(order, spot) } else { try await numbers(order, spot) } } else { try await plan(order, spot, by: who) } }
+                orders += 1; spent += Date().timeIntervalSince(began)
                 words = ""
             } catch is CancellationError {} catch { trouble = error.localizedDescription }
             busy = nil
         }
     }
 
-    /// The model on this Mac chooses among what can be changed, and says what it should be.
-    private func numbers(_ order: String, _ spot: Spot) async throws {
+    /// For somebody who only wants to say it. What is quick is done on this Mac, and everything else by the larger one that is signed in.
+    func magic(_ order: String, earlier: [String] = [], by only: Who? = nil, then: @escaping @MainActor (Result<Who, Error>) -> Void) {
+        guard busy == nil else { return }
+        trouble = nil; said = nil; showBefore = false; busy = "Looking"
+        let looking = task, began = Date()
+        task = Task {
+            var out: Result<Who, Error>
+            do {
+                await looking?.value
+                guard let spot else { throw CancellationError() }
+                try Task.checkCancellation()
+                before = after ?? before; trouble = nil
+                var by = only ?? .local, done = false
+                let bigger = order.contains(#/(?i)\b(add|remove|delete|replace|put|insert|instead|into|another|swap|walk|run|fly|jump|camera|slower|faster|rain|snow|night|day|füge|hinzu|entfern\w*|ersetz\w*|statt|dodaj|usuń)\b/#)
+                if by == .local, !isFolder, only != nil || !bigger, await Ollama.model() != nil {
+                    busy = "Trying it on this Mac"
+                    let was = hand
+                    do { try await Usage.$bill.withValue(bill) { try await numbers(order, spot, all: only == nil) }; done = true } catch let e { if e is CancellationError || only != nil { throw e }; hand = was; said = nil; trouble = nil }
+                }
+                if !done {
+                    try Task.checkCancellation()
+                    by = only == .local || only == nil ? Who.larger : only!
+                    busy = "Asking \(by.name)"
+                    try await Usage.$bill.withValue(bill) { [by] in try await plan(order, spot, by: by, earlier: earlier) }
+                }
+                orders += 1; spent += Date().timeIntervalSince(began)
+                out = .success(by)
+            } catch { out = .failure(Task.isCancelled ? CancellationError() : error) }
+            busy = nil
+            then(out)
+        }
+    }
+
+    /// The model on this Mac chooses among what can be changed, and says what it should be. With `all` it also says whether that is enough for the wish.
+    private func numbers(_ order: String, _ spot: Spot, all fully: Bool = false) async throws {
         var all = fields
         for name in ["camera", "world"] { if let r = try? await Bench.shared.ask(["do": "fields", "scene": scene, "at": spot.at, "name": name, "hand": hand]) { all += (r["fields"] as? [Row] ?? []).compactMap { Field(name, $0) } } }
         let usable = all.filter { $0.type != "text" }.prefix(90)
@@ -395,7 +490,8 @@ enum Plan {
             return s
         }
         let names = usable.map { "\($0.thing).\($0.path)" }
-        let schema: Row = ["type": "object", "required": ["changes", "say"], "properties": [
+        let schema: Row = ["type": "object", "required": fully ? ["enough", "changes", "say"] : ["changes", "say"], "properties": [
+            "enough": ["type": "boolean"],
             "changes": ["type": "array", "maxItems": 8, "items": ["type": "object", "required": ["field", "value"], "properties": ["field": ["type": "string", "enum": names], "value": ["anyOf": [["type": "number"], ["type": "string"], ["type": "boolean"], ["type": "array", "items": ["type": "number"]]]]] as Row] as Row] as Row,
             "say": ["type": "string"]] as Row]
         let rules = """
@@ -403,10 +499,11 @@ enum Plan {
         Make the change clearly visible: go at least a third of the way from now to the limit for words like brighter, larger or warmer. A color is a string like "#ff8800". A warm light is orange, a cold one is blue. \
         light.power is the strength of the main light, light.ambient how bright the shadows are, light.time the hour of the day. "say" is one short sentence in the language of the person about what is different. \
         A new value is always different from the value now: darker means light.power and light.ambient go down to about a third, brighter means they go up to about three times as much. \
-        When none of the fields can do it, give no changes and say that a larger model should do it.
+        When none of the fields can do it, give no changes and say that a larger model should do it.\(fully ? " \"enough\" is true only when new values of these fields alone fulfil the whole wish. It is false when something has to be added, removed, replaced, moved, reshaped or animated, or when no field stands for what is wished." : "")
         """
         let ask = "The person points at: \(spot.title) (\(spot.name))\nThe wish: \(order)\n\nFields:\n"+list.joined(separator: "\n")
         var out = try await Ollama.ask(rules, ask, schema)
+        if fully, out["enough"] as? Bool != true { throw Trouble("This takes more than new values.") }
         func same(_ f: Field, _ v: Any) -> Bool { Self.plain(now(f)) == Self.plain(v) }
         func answers(_ o: Row) -> [(Field, Any)] { (o["changes"] as? [Row] ?? []).compactMap { c in names.firstIndex(of: c["field"] as? String ?? "").flatMap { k in c["value"].flatMap { v in usable[usable.startIndex+k].fitting(v).map { (usable[usable.startIndex+k], $0) } } } } }
         let idle = answers(out).filter { same($0.0, $0.1) }.map { "\($0.0.thing).\($0.0.path)" }
@@ -428,9 +525,9 @@ enum Plan {
     /// A copy of the scene in a folder of its own, where it can be changed without danger.
     private func workbench(_ spot: Spot) async throws -> (folder: String, scene: String) {
         let f = FileManager.default
-        if let copy { return (isTrace ? copy : (copy as NSString).deletingLastPathComponent, copy) }
+        if let copy { try? f.createSymbolicLink(atPath: (isFolder ? copy : (copy as NSString).deletingLastPathComponent)+"/gabriel", withDestinationPath: Home.engine+"/gabriel"); return (isFolder ? copy : (copy as NSString).deletingLastPathComponent, copy) }
         let from = spot.take.drawnFrom, folder: String, scene: String
-        if isTrace {
+        if isFolder {
             let base = "change-\(UUID().uuidString.prefix(6).lowercased())"
             folder = Self.place+"/"+base; scene = folder
             try f.createDirectory(atPath: Self.place, withIntermediateDirectories: true)
@@ -446,14 +543,14 @@ enum Plan {
     }
     private func tidied(_ folder: String) { for n in ["gabriel", "now.jpg", "look.jpg"] { try? FileManager.default.removeItem(atPath: folder+"/"+n) } }
 
-    private func plan(_ order: String, _ spot: Spot) async throws {
+    private func plan(_ order: String, _ spot: Spot, by who: Who, earlier: [String] = []) async throws {
         let (folder, scene) = try await workbench(spot), picture = folder+"/now.jpg"
         if let i = after ?? before { try? NSBitmapImageRep(cgImage: i).representation(using: .jpeg, properties: [.compressionFactor: 0.85])?.write(to: URL(fileURLWithPath: picture)) }
         let there = String(format: "%.0f %% from the left and %.0f %% from the top", spot.x*100, spot.y*100)
         let about = """
-        \(Plan.about(isTrace, (scene as NSString).lastPathComponent))
-        The person looks at second \(String(format: "%.2f", spot.at)) of it, which is the picture now.jpg, and points at a spot \(there). There is "\(spot.name)" (\(spot.title)\(spot.note.isEmpty ? "" : ", "+spot.note)).
-        What they want: \(order)
+        \(Plan.about(spot.take.renderer, (scene as NSString).lastPathComponent))
+        The person looks at second \(String(format: "%.2f", spot.at)) of it, which is the picture now.jpg\(spot.name == "world" ? ", and speaks about the scene as a whole." : ", and points at a spot \(there). There is \"\(spot.name)\" (\(spot.title)\(spot.note.isEmpty ? "" : ", "+spot.note)).")
+        \(earlier.isEmpty || session?.0 == who ? "" : "They said before, and it is done: \(earlier.joined(separator: " / "))\n")What they want: \(order)
         """
         let old = try? contents(scene)
         var a = try await Plan.run(who, about, rules: Plan.rules, folder: folder, pictures: who == .gpt ? [picture] : [], session: session?.0 == who ? session?.1 : nil) { self.busy = $0 }
@@ -467,33 +564,33 @@ enum Plan {
         }
         copy = scene; hand = [:]
         said = a.words
-        if !isTrace { try? await readFields() }
+        if !isFolder { try? await readFields() }
     }
     private func contents(_ scene: String) throws -> Data {
         var dir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: scene, isDirectory: &dir), dir.boolValue else { return try Data(contentsOf: URL(fileURLWithPath: scene)) }
-        return try FileManager.default.contentsOfDirectory(atPath: scene).sorted().filter { ["cpp", "h", "mm", "metal"].contains(($0 as NSString).pathExtension) }.reduce(into: Data()) { $0 += try Data(contentsOf: URL(fileURLWithPath: scene+"/"+$1)) }
+        return try FileManager.default.contentsOfDirectory(atPath: scene).sorted().filter { ["cpp", "h", "mm", "metal", "js", "mjs", "json"].contains(($0 as NSString).pathExtension) }.reduce(into: Data()) { $0 += try Data(contentsOf: URL(fileURLWithPath: scene+"/"+$1)) }
     }
-    private func see(_ scene: String, _ spot: Spot) async throws { after = isTrace ? try await still(scene, spot.at) : try await Bench.shared.look(scene, spot.at, size) }
+    private func see(_ scene: String, _ spot: Spot) async throws { after = isFolder ? try await still(scene, spot.at) : try await Bench.shared.look(scene, spot.at, size) }
 
     /// The model on this Mac rewrites single lines of a film in C++. Whatever does not build is thrown away.
     private func lines(_ order: String, _ spot: Spot) async throws {
-        let (_, scene) = try await workbench(spot), file = scene+"/film.cpp"
+        let (_, scene) = try await workbench(spot), file = scene+"/"+main
         let old = try String(contentsOfFile: file, encoding: .utf8)
         var all = old.components(separatedBy: "\n")
         let word = try Regex("(?i)light|lamp|sun|sky|glow|emit|color|colour|rough|metal|glass|camera|focal|fstop|exposure|warm|cold|grade|bloom|size|"+NSRegularExpression.escapedPattern(for: spot.name.isEmpty ? "scene" : spot.name))
         let some = all.indices.filter { all[$0].contains(word) && all[$0].count < 260 }.prefix(150)
         let schema: Row = ["type": "object", "required": ["edits", "say"], "properties": ["edits": ["type": "array", "maxItems": 6, "items": ["type": "object", "required": ["line", "code"], "properties": ["line": ["type": "integer"], "code": ["type": "string"]] as Row] as Row] as Row, "say": ["type": "string"]] as Row]
         let out = try await Ollama.ask("""
-        You change numbers in single lines of a film written in C++. You get numbered lines and a wish of the person. Give the lines that have to change, each whole and with the same names, and only numbers in it changed. \
-        Colours and light are linear red, green, blue. Make the change clearly visible. "say" is one short sentence in the language of the person about what is different. When no line can do it, give no edits and say so.
+        You change numbers in single lines of a film written in \(main == "film.js" ? "JavaScript" : "C++"). You get numbered lines and a wish of the person. Give the lines that have to change, each whole and with the same names, and only numbers in it changed. \
+        \(main == "film.js" ? "Colours are numbers like 0xffcc88." : "Colours and light are linear red, green, blue.") Make the change clearly visible. "say" is one short sentence in the language of the person about what is different. When no line can do it, give no edits and say so.
         """, "The person points at: \(spot.name) \(spot.note)\nThe wish: \(order)\n\nLines:\n"+some.map { "\($0+1): \(all[$0])" }.joined(separator: "\n"), schema)
         try Task.checkCancellation()
         var n = 0
         for e in out["edits"] as? [Row] ?? [] {
             guard let k = (e["line"] as? NSNumber)?.intValue, some.contains(k-1), let code = e["code"] as? String, !code.contains("\n"), code != all[k-1] else { continue }
             // only numbers may differ, so nothing can be broken or slipped in
-            let bare = { (s: String) in s.replacing(#/[-+]?\d*\.?\d+([eE][-+]?\d+)?f?/#, with: "#").filter { !$0.isWhitespace } }
+            let bare = { (s: String) in s.replacing(#/0x[0-9a-fA-F]+|[-+]?\d*\.?\d+([eE][-+]?\d+)?f?/#, with: "#").filter { !$0.isWhitespace } }
             guard bare(code) == bare(all[k-1]) else { continue }
             all[k-1] = code; n += 1
         }
@@ -512,12 +609,15 @@ enum Plan {
         guard let spot, changed else { throw Trouble("Nothing was changed.") }
         let f = FileManager.default
         let fresh: String
-        if isTrace { guard let copy else { throw Trouble("Nothing was changed.") }; tidied(copy); fresh = copy } else {
+        if isFolder { guard let copy else { throw Trouble("Nothing was changed.") }; tidied(copy); fresh = copy } else {
             let folder = Self.place+"/keep-\(UUID().uuidString.prefix(6))"
             try f.createDirectory(atPath: folder, withIntermediateDirectories: true)
             fresh = folder+"/"+(spot.take.source as NSString).lastPathComponent
             _ = try await Bench.shared.ask(["do": "write", "scene": scene, "at": spot.at, "hand": hand, "to": fresh])
         }
-        return try await Kept.save(fresh, spot.take)
+        let row = try await Kept.save(fresh, spot.take, into: kept)
+        kept = row.path
+        settle(row.path)
+        return row
     }
 }

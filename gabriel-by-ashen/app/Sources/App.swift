@@ -8,12 +8,12 @@ import SwiftUI
     @StateObject private var inventor = Inventor.shared
     var body: some Scene {
         Window(Home.name, id: "main") {
-            Main(room: room, player: room.player, engine: engine, exporter: room.exporter, inventor: inventor).frame(minWidth: 1080, minHeight: 660).preferredColorScheme(.dark).tint(.gold)
+            Main(room: room, player: room.player, engine: engine, exporter: room.exporter, inventor: inventor).frame(minWidth: 1080, minHeight: 660).tint(.gold)
                 .onOpenURL { room.open($0) }
         }
         .windowStyle(.hiddenTitleBar).windowToolbarStyle(.unifiedCompact).defaultSize(width: 1440, height: 900)
         .commands { Orders(room: room, player: room.player, engine: engine) }
-        Settings { SettingsView(engine: engine).preferredColorScheme(.dark).tint(.gold) }
+        Settings { SettingsView(engine: engine, updater: Updater.shared).tint(.gold) }
     }
 }
 
@@ -21,6 +21,7 @@ final class Hand: NSObject, NSApplicationDelegate {
     private var keys: Any?
     func applicationDidFinishLaunching(_ n: Notification) {
         NSWindow.allowsAutomaticWindowTabbing = false
+        MainActor.assumeIsolated { Shade.hold() }
         Task { @MainActor in
             await Engine.shared.begin(); Room.shared.wake()
             #if DRIVE
@@ -35,7 +36,9 @@ final class Hand: NSObject, NSApplicationDelegate {
     }
     @MainActor static func key(_ e: NSEvent) -> Bool {
         let r = Room.shared, p = r.player, big = e.modifierFlags.contains(.shift)
-        guard !r.film.isEmpty else { return false }
+        guard !r.film.isEmpty, !r.searching else { return false }
+        if r.level == .beginner, ![49, 123, 124, 115, 119, 53].contains(e.keyCode) { return false }
+        if r.level == .beginner, e.keyCode == 53 { r.talk.open = false; if r.change.busy == nil { r.change.clear() }; return true }
         switch e.keyCode {
         case 49: p.toggle()                       // space
         case 123: p.step(big ? -10 : -1)
@@ -62,18 +65,25 @@ final class Hand: NSObject, NSApplicationDelegate {
         }
         return true
     }
+    /// The settings, opened through their item in the menu.
+    @MainActor static func settings() {
+        guard let menu = NSApp.mainMenu?.items.first?.submenu, let k = menu.items.firstIndex(where: { $0.keyEquivalent == "," }) else { return }
+        menu.performActionForItem(at: k)
+    }
     func application(_ a: NSApplication, open urls: [URL]) { Task { @MainActor in await Room.shared.bring(urls) } }
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { true }
     func applicationShouldTerminate(_ s: NSApplication) -> NSApplication.TerminateReply {
         let r = Room.shared
         guard r.mayGo() else { return .terminateCancel }
-        if r.engine.jobs.contains(where: { $0.state == .running }) || r.exporter.running {
+        let writing = Inventor.shared.busy != nil || r.change.busy != nil
+        if r.engine.jobs.contains(where: { $0.state == .running }) || r.exporter.running || writing {
             let a = NSAlert()
-            a.messageText = "Something is still being drawn"; a.informativeText = "When you quit now, it is stopped and has to begin again."
-            a.addButton(withTitle: "Go On Drawing"); a.addButton(withTitle: "Quit")
+            a.messageText = writing ? "Something is still being made" : "Something is still being drawn"; a.informativeText = "When you quit now, it is stopped and has to begin again."
+            a.addButton(withTitle: writing ? "Go On" : "Go On Drawing"); a.addButton(withTitle: "Quit")
             if a.runModal() == .alertFirstButtonReturn { return .terminateCancel }
         }
-        r.leave(); r.engine.quit(); Bench.shared.end()
+        r.leave(); Inventor.shared.stop(); r.change.stop(); r.exporter.stop(); r.engine.quit(); Bench.shared.end()
+        Updater.shared.settle(open: Updater.shared.again)
         return .terminateNow
     }
 }
@@ -85,9 +95,12 @@ struct Orders: Commands {
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
             Button("New Film") { room.new() }.keyboardShortcut("n")
+            Button("New Project…") { room.founding = Founding() }.keyboardShortcut("n", modifiers: [.command, .option])
             Button("New Scene…") { room.inventing = true }.keyboardShortcut("n", modifiers: [.command, .shift])
             Button("Open…") { room.open() }.keyboardShortcut("o")
             Button("Import…") { room.bringIn() }.keyboardShortcut("i")
+            Divider()
+            Button("Find an Action…") { room.searching.toggle() }.keyboardShortcut("k")
         }
         CommandGroup(replacing: .saveItem) {
             Button("Save") { room.save() }.keyboardShortcut("s").disabled(room.film.isEmpty)
@@ -100,23 +113,32 @@ struct Orders: Commands {
             Button("Redo") { room.redo() }.keyboardShortcut("z", modifiers: [.command, .shift]).disabled(!room.canRedo)
         }
         CommandMenu("Clip") {
+            Group {
             Button("Add Title") { room.title() }.keyboardShortcut("t")
             Button("Split at Playhead") { room.split() }.keyboardShortcut("b")
             Button("Duplicate") { room.duplicate() }.keyboardShortcut("d").disabled(room.chosen.isEmpty)
             Button("Separate from Its Take") { room.unlink() }.disabled(room.chosen.isEmpty)
+            Menu("Transition") { Button("None") { room.turn(nil) }; Divider(); ForEach(Turn.Kind.allCases, id: \.self) { k in Button(k.name) { room.turn(k) } } }.disabled(room.chosen.isEmpty)
             Button("Choose All") { room.chosen = Set(room.film.channels.flatMap(\.clips).map(\.id)) }.keyboardShortcut("a", modifiers: [.command, .shift])
             Divider()
             Button("Point and Change") { room.pointing.toggle(); room.mode = .film }.disabled(room.film.isEmpty)
             Button("Camera, Light and Weather") { room.staging.toggle() }.disabled(room.film.isEmpty)
             Button("Finish the Drafts") { room.finish() }.disabled(room.drafts == 0)
+            }.disabled(room.level == .beginner)
         }
         CommandGroup(before: .toolbar) {
             Button("Film") { room.mode = .film }.keyboardShortcut("1")
             Button("Channels") { room.mode = .channels }.keyboardShortcut("2")
             Button("Frames") { room.mode = .frames }.keyboardShortcut("3")
             Divider()
+            ForEach(Level.allCases, id: \.self) { l in Toggle(l.name, isOn: Binding(get: { room.level == l }, set: { if $0 { room.level = l } })) }
+            Divider()
+            Button("Statistics") { room.counting = true }.keyboardShortcut("i", modifiers: [.command, .shift])
+            Divider()
+            Menu("Appearance") { ForEach(Shade.allCases, id: \.self) { s in Button(s.name) { Shade.set(s) } } }
+            Divider()
         }
-        CommandGroup(after: .appInfo) { Button("Check for a Newer Ashen…") { Task { await engine.look(quiet: false) } } }
+        CommandGroup(after: .appInfo) { Button("Check for Updates…") { Task { await Updater.shared.look(quiet: false); await engine.look(quiet: false); room.toldNews() } } }
         CommandGroup(replacing: .help) { Button("Notices and Licences") { if let p = Bundle.main.path(forResource: "NOTICES", ofType: "txt") { NSWorkspace.shared.open(URL(fileURLWithPath: p)) } } }
     }
 }
@@ -127,53 +149,73 @@ struct Main: View {
     @ObservedObject var engine: Engine
     @ObservedObject var exporter: Exporter
     @ObservedObject var inventor: Inventor
+    @ObservedObject private var projects = Projects.shared
+    @ObservedObject private var updater = Updater.shared
+    @Environment(\.colorScheme) private var scheme
     @State private var holder = Timeline.Holder()
     @State private var away = 0.0
     @AppStorage("low") private var low = 342.0
     @State private var pulled: Double?
+    #if DRIVE
+    @State private var detail: Detailing?
+    #endif
     var body: some View {
         ZStack {
             Color.ink.ignoresSafeArea()
             switch engine.state {
-            case .preparing(let s): VStack(spacing: 14) { Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 96, height: 96); ProgressView().controlSize(.small); Text(s).font(.system(size: 13)).foregroundStyle(Color.dim) }
+            case .preparing(let s): VStack(spacing: 16) { MascotView(mood: .working, height: 124); Text(s).font(.system(size: 13)).foregroundStyle(Color.dim) }
             case .trouble(let s): VStack(spacing: 12) { Image(systemName: "exclamationmark.triangle").font(.system(size: 28)).foregroundStyle(Color.alarm); Text(s).font(.system(size: 13)).foregroundStyle(Color.egg).multilineTextAlignment(.center).frame(maxWidth: 420); Button("Try again") { Task { await engine.begin() } }.buttonStyle(Soft(strong: true)) }
             case .ready: desk.ignoresSafeArea(edges: .top)
             }
         }
         .sheet(item: $room.asking) { DrawSheet(room: room, scene: $0) }
+        .sheet(isPresented: $room.counting) { StatisticsPage(room: room, engine: engine, projects: projects) }
         .sheet(isPresented: $room.exporting) { ExportSheet(room: room, exporter: exporter) }
         .sheet(isPresented: $room.inventing) { InventSheet(room: room, inventor: inventor) }
+        #if DRIVE
+        .onReceive(NotificationCenter.default.publisher(for: .init("detail"))) { n in let s = n.object as? String ?? ""; detail = s.isEmpty ? nil : Detailing(idea: s) }
+        .sheet(item: $detail) { a in DetailSheet(idea: a.idea) { print("details\n\($0)"); detail = nil } cancel: { detail = nil } }
+        #endif
+        .sheet(item: $room.founding) { ProjectSheet(room: room, founding: $0) }
+        .overlay { if room.searching { Palette(room: room) } }
         .alert("That did not work", isPresented: Binding(get: { room.trouble != nil }, set: { if !$0 { room.trouble = nil } })) { Button("OK") {} } message: { Text(room.trouble ?? "") }
         .alert("The export did not work", isPresented: Binding(get: { exporter.trouble != nil }, set: { if !$0 { exporter.trouble = nil } })) { Button("OK") {} } message: { Text(exporter.trouble ?? "") }
     }
     private var desk: some View {
         VStack(spacing: 0) {
             top
-            GeometryReader { g in
+            if room.level == .beginner { Simple(room: room, player: player, engine: engine, inventor: inventor, talk: room.talk).frame(maxHeight: .infinity) } else { GeometryReader { g in
                 VStack(spacing: 0) {
                     HStack(spacing: 1) {
-                        Library(room: room, engine: engine).frame(width: 252)
+                        Library(room: room, engine: engine).frame(width: 274)
                         Viewer(room: room, player: player)
                         Inspector(room: room, change: room.change, engine: engine).frame(width: 288)
                     }.background(Color.line)
                     Rectangle().fill(Color.line).frame(height: 1).overlay(Color.clear.frame(height: 9).contentShape(Rectangle()).pointerStyle(.rowResize).gesture(DragGesture(coordinateSpace: .global).onChanged { d in let from = pulled ?? low; pulled = from; low = min(g.size.height-300, max(150, from-d.translation.height)) }.onEnded { _ in pulled = nil })).zIndex(1)
                     bottom.frame(height: min(low, max(150, g.size.height-300)))
                 }
-            }
+            } }
+            StatusBar(room: room, engine: engine, inventor: inventor, change: room.change, exporter: exporter)
         }
     }
     private var top: some View {
         HStack(spacing: 10) {
             Color.clear.frame(width: 68)
+            if room.level == .beginner { Shelf(room: room) }
+            if let p = projects.now { Text(p.name).font(.system(size: 13)).foregroundStyle(Color.dim).lineLimit(1); Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Color.faint) }
             Text(room.film.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.egg).lineLimit(1)
             if room.edited && room.url == nil && !room.film.isEmpty { Text("not saved").font(.system(size: 11)).foregroundStyle(Color.dim) }
             Spacer()
             if exporter.running { ProgressView(value: exporter.done).frame(width: 110).tint(.gold); Text(exporter.what).font(.system(size: 11)).foregroundStyle(Color.dim).lineLimit(1); Button("Stop") { exporter.stop() }.buttonStyle(Soft(small: true)) }
             else if let u = exporter.made { Button { NSWorkspace.shared.activateFileViewerSelecting([u]); exporter.made = nil } label: { Label("Show \(u.lastPathComponent)", systemImage: "checkmark.circle.fill") }.buttonStyle(Soft(small: true)) }
-            News(engine: engine)
-            Sent(engine: engine)
-            Chip(engine: engine)
-            Button { room.exporting = true } label: { Label("Export", systemImage: "square.and.arrow.up") }.buttonStyle(Soft(strong: true, small: true)).disabled(room.film.isEmpty || exporter.running)
+            News(engine: engine, updater: updater)
+            if room.level == .expert { Sent(engine: engine) }
+            Button { room.counting = true } label: { Image(systemName: "chart.bar") }.buttonStyle(Icon(size: 24)).help("Statistics: time, triangles, lines of code and tokens of every scene").accessibilityLabel("Statistics")
+            Choice(items: Level.allCases.map { ($0, $0.name) }, now: $room.level).fixedSize().help(room.level.about)
+            if room.level == .expert { Button { room.searching = true } label: { Image(systemName: "command") }.buttonStyle(Icon(size: 24)).help("Find anything the app can do (Command K)").accessibilityLabel("Find an action") }
+            else { SettingsLink { Image(systemName: "gearshape") }.buttonStyle(Icon(size: 24)).help("Settings").accessibilityLabel("Settings") }
+            Button { Shade.set(scheme == .dark ? .light : .dark) } label: { Image(systemName: scheme == .dark ? "sun.max" : "moon") }.buttonStyle(Icon(size: 24)).help(scheme == .dark ? "Light" : "Dark").accessibilityLabel(scheme == .dark ? "Light appearance" : "Dark appearance")
+            Button { if room.level == .beginner { room.export(.h264, finished: true) } else { room.exporting = true } } label: { Label(room.level == .beginner ? "Save film" : "Export", systemImage: "square.and.arrow.up") }.buttonStyle(Soft(strong: true, small: true)).disabled(room.film.isEmpty || exporter.running)
         }.padding(.horizontal, 12).frame(height: 38).background(Color.panel).overlay(alignment: .bottom) { Rectangle().fill(Color.line).frame(height: 1) }.gesture(WindowDragGesture())
     }
     private var bottom: some View {
@@ -200,46 +242,17 @@ struct Main: View {
     }
 }
 
-/// How much of the graphics chip is in use, and how much of it drawing may take.
-struct Chip: View {
-    @ObservedObject var engine: Engine
+/// The films and projects, for whoever does not have them on the left.
+struct Shelf: View {
+    @ObservedObject var room: Room
     @State private var open = false
     var body: some View {
-        Button { open.toggle() } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "cpu")
-                ZStack(alignment: .leading) { Capsule().fill(Color.ink); Capsule().fill(engine.load > 90 ? Color.alarm : Color(0x3E9AA0)).frame(width: max(3, 54*Double(engine.load)/100)); Rectangle().fill(Color.gold).frame(width: 2).offset(x: 54*engine.gpu/100-1) }.frame(width: 54, height: 7).clipShape(Capsule())
-                Text("GPU \(engine.load) %").monospacedDigit().frame(minWidth: 58, alignment: .leading)
-            }
-        }.buttonStyle(Soft(small: true)).help("How much of the graphics chip drawing may take").popover(isPresented: $open, arrowEdge: .bottom) {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Drawing may use up to \(Int(engine.gpu)) % of the graphics chip").font(.system(size: 13, weight: .semibold))
-                Slider(value: Binding(get: { engine.gpu }, set: { engine.limit($0) }), in: 10...100, step: 5).tint(.gold).accessibilityLabel("Limit for the graphics chip")
-                Choice(items: [(30.0, "Quiet"), (70.0, "Balanced"), (100.0, "Full speed")], now: Binding(get: { engine.gpu }, set: { engine.limit($0) }))
-                Text("It holds for both renderers and works at once, also while something is being drawn. The bar shows what the whole Mac uses right now, the gold line is your limit.").font(.system(size: 11)).foregroundStyle(Color.dim).fixedSize(horizontal: false, vertical: true)
-            }.padding(16).frame(width: 320).preferredColorScheme(.dark)
-        }
-    }
-}
-
-/// A newer Ashen is there.
-struct News: View {
-    @ObservedObject var engine: Engine
-    @State private var open = false
-    @State private var trouble: String?
-    var body: some View {
-        if let u = engine.updating { ProgressView().controlSize(.small); Text(u).font(.system(size: 11)).foregroundStyle(Color.dim) }
-        else if let n = engine.news, n.newer {
-            Button { open.toggle() } label: { Label("New Ashen", systemImage: "arrow.down.circle.fill") }.buttonStyle(Soft(small: true)).popover(isPresented: $open, arrowEdge: .bottom) {
-                VStack(alignment: .leading, spacing: 9) {
-                    Text(n.name).font(.system(size: 14, weight: .semibold))
-                    ForEach(n.news, id: \.self) { Text("• "+$0).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true) }
-                    Text("It comes from github.com/embwl0x/ashen-engine, must be signed by its maker and draws a test scene before it goes in. If anything fails, the engine you have stays.").font(.system(size: 11)).foregroundStyle(Color.dim).fixedSize(horizontal: false, vertical: true)
-                    if let trouble { Text(trouble).font(.system(size: 12)).foregroundStyle(Color.alarm).fixedSize(horizontal: false, vertical: true) }
-                    HStack { Button("Update") { Task { trouble = await engine.update(); if trouble == nil { open = false } } }.buttonStyle(Soft(strong: true)); Button("Later") { open = false }.buttonStyle(Soft()) }
-                }.padding(16).frame(width: 360).preferredColorScheme(.dark)
-            }
-        }
+        Button { open.toggle() } label: { Label("My films", systemImage: "square.grid.2x2") }.buttonStyle(Soft(small: true)).popover(isPresented: $open, arrowEdge: .bottom) {
+            VStack(spacing: 10) {
+                ProjectsList(room: room, projects: room.projects, word: "").frame(height: 420)
+                HStack { Button { open = false; room.new() } label: { Label("New film", systemImage: "plus") }.buttonStyle(Soft(strong: true)); Button { open = false; room.founding = Founding() } label: { Label("New project", systemImage: "folder.badge.plus") }.buttonStyle(Soft()) }
+            }.padding(12).frame(width: 300)
+        }.onChange(of: room.url) { open = false }
     }
 }
 
@@ -253,42 +266,14 @@ struct Sent: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Your films on GitHub").font(.system(size: 14, weight: .semibold))
                     Toggle("Send new films and changes by themselves", isOn: Binding(get: { r.on }, set: { v in Task { await engine.setRepo(on: v) } })).toggleStyle(.switch).controlSize(.small)
-                    Text("They go to \(r.place), into the folder \(r.folder). That repository is public. Only scenes and cuts are sent, never movies, and every file is checked for keys and folder names first.").font(.system(size: 11)).foregroundStyle(Color.dim).fixedSize(horizontal: false, vertical: true)
+                    Text("They go to \(r.place), into the folder \(r.folder). That repository is public. Only scenes and cuts are sent, never movies, and every file is checked for keys and folder names first. A project that is marked \"Keep off GitHub\" never goes there.").font(.system(size: 11)).foregroundStyle(Color.dim).fixedSize(horizontal: false, vertical: true)
                     if !r.waiting.isEmpty { Text("Waiting: "+r.waiting.prefix(6).map { ($0 as NSString).lastPathComponent }.joined(separator: ", ")).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true) }
                     if let l = r.last { Text("Last sent: "+l.names.map { ($0 as NSString).lastPathComponent }.joined(separator: ", ")).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true) }
                     if let t = engine.repoTrouble { Text(t).font(.system(size: 12)).foregroundStyle(Color.alarm).fixedSize(horizontal: false, vertical: true).textSelection(.enabled) }
                     HStack { Button("Send now") { Task { await engine.send() } }.buttonStyle(Soft(strong: true)).disabled(r.waiting.isEmpty || engine.repoBusy); Button("Open on GitHub") { if let u = URL(string: r.url+"/tree/main/"+r.folder) { NSWorkspace.shared.open(u) } }.buttonStyle(Soft()) }
-                }.padding(16).frame(width: 380).preferredColorScheme(.dark)
+                }.padding(16).frame(width: 380)
             }
         }
     }
 }
 
-struct SettingsView: View {
-    @ObservedObject var engine: Engine
-    @AppStorage("localModel") private var model = ""
-    @State private var models: [String] = []
-    @State private var claude = "Looking"
-    @State private var gpt = "Looking"
-    @State private var using = ""
-    var body: some View {
-        Form {
-            Section("Who makes changes and scenes") {
-                LabeledContent("Claude", value: claude)
-                LabeledContent("ChatGPT, GPT-6.3 Astra", value: gpt)
-                if models.isEmpty { LabeledContent("On this Mac", value: "Ollama is not running") } else {
-                    Picker("On this Mac", selection: $model) { Text("Best fitting (\(using))").tag(""); ForEach(models, id: \.self) { Text($0).tag($0) } }
-                }
-                Text("Claude and ChatGPT work with the plans you are signed in with. The app has no API key and asks for none.").font(.system(size: 11)).foregroundStyle(.secondary)
-            }
-            Section("Engine") {
-                LabeledContent("Ashen", value: engine.news.map { $0.newer ? "\($0.name) is there" : "Up to date" } ?? "Not looked yet")
-                LabeledContent("Looked last", value: engine.lookedAt?.formatted(date: .abbreviated, time: .shortened) ?? "Never")
-                Button("Look now") { Task { await engine.look(quiet: false) } }
-            }
-            Section("Folders") {
-                Button("Show scenes, takes and films in Finder") { NSWorkspace.shared.open(URL(fileURLWithPath: Home.work)) }
-            }
-        }.formStyle(.grouped).frame(width: 480, height: 430).task { models = await Ollama.models(); using = await Ollama.model() ?? ""; claude = await Plan.ready(.claude); gpt = await Plan.ready(.gpt) }
-    }
-}

@@ -140,6 +140,9 @@ struct Dressing: Equatable {
     private var wanted = 0, drawing = false, fine: Task<Void, Never>?, past: [(Dressing, Shot)] = [], future: [(Dressing, Shot)] = [], last: (String, Date)?
 
     var isTrace: Bool { take?.renderer == "trace" }
+    var isForge: Bool { take?.renderer == "forge" }
+    /// A film in a folder has a bench of its own, and its sky is at the end of Y.
+    var isFolder: Bool { isTrace || isForge }
     var shape: Double { take.map { Double($0.width)/Double($0.height) } ?? 16/9 }
     var changed: Bool { put != before }
     /// The camera that the film has at this second, as things are now.
@@ -150,7 +153,7 @@ struct Dressing: Equatable {
         var what = what
         what["scene"] = take.drawnFrom
         if what["at"] == nil { what["at"] = at }
-        if isTrace {
+        if isFolder {
             if lens == nil { lens = Bench(["lens", take.drawnFrom]) }
             return try await lens!.ask(what)
         }
@@ -164,8 +167,8 @@ struct Dressing: Equatable {
         if self.take?.id == take.id { self.clip = clip; if abs(at-self.at) > 1e-4 { move(at) }; return }
         clear()
         self.take = take; self.clip = clip; self.at = at
-        up = take.renderer == "trace" ? Place(0, 1, 0) : Place(0, 0, 1)
-        busy = take.renderer == "trace" ? "Setting up the film" : "Looking"
+        up = take.renderer == "studio" ? Place(0, 0, 1) : Place(0, 1, 0)
+        busy = take.renderer == "studio" ? "Looking" : "Setting up the film"
         loading = Task {
             do {
                 let r = try await ask(["do": "set"])
@@ -401,7 +404,7 @@ struct Dressing: Equatable {
         let f = FileManager.default, folder = Home.caches+"/Changes/set-\(UUID().uuidString.prefix(6))", fresh: String
         try f.createDirectory(atPath: folder, withIntermediateDirectories: true)
         defer { try? f.removeItem(atPath: folder) }
-        if isTrace { fresh = folder+"/"+take.scene; try f.copyItem(atPath: take.drawnFrom, toPath: fresh) } else { fresh = folder+"/"+(take.source as NSString).lastPathComponent }
+        if isFolder { fresh = folder+"/"+take.scene; try f.copyItem(atPath: take.drawnFrom, toPath: fresh) } else { fresh = folder+"/"+(take.source as NSString).lastPathComponent }
         _ = try await ask(["do": "write", "set": put.row, "to": fresh])
         return (take, try await Kept.save(fresh, take))
     }
@@ -410,16 +413,20 @@ func round4(_ v: Double) -> Double { guard v != 0, v.isFinite else { return 0 };
 
 /// A changed scene becomes one of the person's own. What was drawn before keeps its own copy.
 @MainActor enum Kept {
-    static func save(_ fresh: String, _ take: Take) async throws -> SceneRow {
+    static func save(_ fresh: String, _ take: Take, into kept: String? = nil) async throws -> SceneRow {
         let f = FileManager.default
-        if take.source.hasPrefix(Home.scenes+"/"), f.fileExists(atPath: take.source) {
-            if take.renderer == "trace" {
+        var take = take
+        if let kept { take.source = kept }
+        // The engine names a file by its real place, also when the folder of films lies on another disk
+        func real(_ p: String) -> String { URL(fileURLWithPath: p).resolvingSymlinksInPath().path }
+        if real(take.source).hasPrefix(real(Home.scenes)+"/"), f.fileExists(atPath: take.source) {
+            if take.renderer != "studio" {
                 let new = try f.contentsOfDirectory(atPath: fresh).filter { !$0.hasPrefix(".") }
                 for n in new { let to = take.source+"/"+n; try? f.removeItem(atPath: to); try f.copyItem(atPath: fresh+"/"+n, toPath: to) }
                 if !new.contains("set.json") { try? f.removeItem(atPath: take.source+"/set.json") }
             } else { try Data(contentsOf: URL(fileURLWithPath: fresh)).write(to: URL(fileURLWithPath: take.source), options: .atomic) }
             await Engine.shared.readScenes()
-            guard let row = Engine.shared.scene(take.source) else { throw Trouble("The scene could not be read any more.") }
+            guard let row = Engine.shared.scene(take.source) ?? Engine.shared.scenes.first(where: { real($0.path) == real(take.source) }) else { throw Trouble("The scene could not be read any more.") }
             return row
         }
         let row: SceneRow = try await Engine.shared.ask(["add", fresh, take.scene])
@@ -570,7 +577,7 @@ private struct LightPart: View {
                 }.padding(.top, 4)
             }
         }
-        if !set.isTrace { VStack(alignment: .leading, spacing: 2) {
+        if !set.isFolder { VStack(alignment: .leading, spacing: 2) {
             panel("In the air")
             Dial(name: "Beams", value: Binding(get: { sqrt((set.put.air ?? 0)/8) }, set: { v in set.change("air") { $0.air = round4(v*v*8) } }), range: 0...1, usual: 0).help("Dust that makes the light of lamps visible")
         } }
@@ -596,7 +603,7 @@ private struct WeatherPart: View {
                 Rose(way: wind.way, strong: wind.strong) { set.blow(max(1, wind.strong), $0) }
                 VStack(spacing: 2) {
                     Dial(name: "Strength", value: Binding(get: { wind.strong }, set: { set.blow($0, wind.way) }), range: 0...25, usual: 0, words: { v in String(format: "%.0f m/s", v) })
-                    note(set.isTrace ? "Carries rain, snow and smoke. What a film moves by itself does not feel it." : "Carries rain, snow and smoke, and moves hair, cloth, plants and water.")
+                    note(set.isFolder ? "Carries rain, snow and smoke. What a film moves by itself does not feel it." : "Carries rain, snow and smoke, and moves hair, cloth, plants and water.")
                 }
             }
         }
@@ -616,7 +623,7 @@ private struct WeatherPart: View {
         VStack(alignment: .leading, spacing: 2) {
             panel("Fog and time of day")
             Dial(name: "Fog", value: Binding(get: { set.hidden }, set: { set.hidden = $0 }), range: 0...0.97, usual: 0)
-            if !set.isTrace {
+            if !set.isFolder {
                 Dial(name: "Hour", value: Binding(get: { set.put.hour ?? 12 }, set: { v in set.change("hour") { $0.hour = (v*20).rounded()/20 } }), range: 0...24, usual: 12, words: { v in set.put.hour == nil ? "scene's" : String(format: "%d:%02d", Int(v), Int((v-floor(v))*60)) })
                 if set.put.hour != nil { Button("The scene's own light") { set.change { $0.hour = nil } }.buttonStyle(Soft(small: true)).help("No sun by the hour") }
             }

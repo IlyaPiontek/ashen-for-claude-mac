@@ -1,4 +1,118 @@
 {
+ "forge/ashen": {
+  "aspect": "wide",
+  "seconds": 58.6,
+  "thumb": "thumbs/forge-ashen.jpg",
+  "title": "Ashen"
+ },
+ "forge/ashenlab_block": {
+  "aspect": "wide",
+  "seconds": 32,
+  "thumb": "thumbs/forge-ashenlab_block.jpg",
+  "title": "Ashen: the forged block"
+ },
+ "forge/ashenlab_fx": {
+  "aspect": "wide",
+  "seconds": 40.7,
+  "thumb": "thumbs/forge-ashenlab_fx.jpg",
+  "title": "Ashen: sparks in space"
+ },
+ "forge/ashenlab_shatter": {
+  "aspect": "wide",
+  "seconds": 58.6,
+  "thumb": "thumbs/forge-ashenlab_shatter.jpg",
+  "title": "Ashen: the name breaks free"
+ },
+ "forge/ashenlab_ship": {
+  "aspect": "wide",
+  "seconds": 72,
+  "thumb": "thumbs/forge-ashenlab_ship.jpg",
+  "title": "Ashen: the cockpit"
+ },
+ "forge/ashenlab_space": {
+  "aspect": "wide",
+  "seconds": 17,
+  "thumb": "thumbs/forge-ashenlab_space.jpg",
+  "title": "Ashen: the stars"
+ },
+ "forge/ashenrise": {
+  "aspect": "wide",
+  "seconds": 58.573,
+  "thumb": "thumbs/forge-ashenrise.jpg",
+  "title": "Ashen Rising"
+ },
+ "forge/ashenriselab_bird": {
+  "aspect": "wide",
+  "seconds": 64,
+  "thumb": "thumbs/forge-ashenriselab_bird.jpg",
+  "title": "Ashen Rising: albatross"
+ },
+ "forge/ashenriselab_fx": {
+  "aspect": "wide",
+  "seconds": 36.475,
+  "thumb": "thumbs/forge-ashenriselab_fx.jpg",
+  "title": "Ashen Rising: spray"
+ },
+ "forge/ashenriselab_ship": {
+  "aspect": "wide",
+  "seconds": 44,
+  "thumb": "thumbs/forge-ashenriselab_ship.jpg",
+  "title": "Ashen Rising: galleon"
+ },
+ "forge/ashenriselab_sky": {
+  "aspect": "wide",
+  "seconds": 16,
+  "thumb": "thumbs/forge-ashenriselab_sky.jpg",
+  "title": "Ashen Rising: storm sky"
+ },
+ "forge/flower": {
+  "aspect": "wide",
+  "seconds": 61.31,
+  "thumb": "thumbs/forge-flower.jpg",
+  "title": "Flower Season"
+ },
+ "forge/flowerlab": {
+  "aspect": "wide",
+  "seconds": 5,
+  "thumb": "thumbs/forge-flowerlab.jpg",
+  "title": "Flower Season: the girl"
+ },
+ "forge/ignition": {
+  "aspect": "wide",
+  "seconds": 116.4,
+  "thumb": "thumbs/forge-ignition.jpg",
+  "title": "IGNITION"
+ },
+ "forge/siya": {
+  "aspect": "portrait",
+  "seconds": 84.96,
+  "thumb": "thumbs/forge-siya.jpg",
+  "title": "Siyaya Digital"
+ },
+ "forge/siyalab": {
+  "aspect": "wide",
+  "seconds": 8,
+  "thumb": "thumbs/forge-siyalab.jpg",
+  "title": "Siyaya Digital: Siya"
+ },
+ "forge/slayride": {
+  "aspect": "wide",
+  "seconds": 137.2,
+  "thumb": "thumbs/forge-slayride.jpg",
+  "title": "Slay Ride"
+ },
+ "forge/slayridelab": {
+  "aspect": "wide",
+  "seconds": 10,
+  "thumb": "thumbs/forge-slayridelab.jpg",
+  "title": "Slay Ride: the sleigh"
+ },
+ "forge/starter": {
+  "aspect": "wide",
+  "seconds": 8,
+  "thumb": "thumbs/forge-starter.jpg",
+  "title": "Gyroscope"
+ },
  "studio/after_rain.py": {
   "aspect": "wide",
   "seconds": 2,
