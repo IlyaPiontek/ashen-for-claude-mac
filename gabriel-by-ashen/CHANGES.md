@@ -1,5 +1,12 @@
 # What is new
 
+## 1.2.2
+
+- The models of Claude show their version, for example Opus 5.6, in the button beside every prompt, in the list and with each scene that was written. Claude Code says which one it is, so it is never a guess
+- "Look for newer" under the list lets Claude Code bring itself up to date. New models of Claude come with it
+- "Automatic" shows which model it stands for now
+- Small panels are solid, so nothing shines through behind the words
+
 ## 1.2.1
 
 - Finishing in Full HD is several times faster. In scenes with soft focus and lamps the light from all around was worked out many times over in every frame, and that is gone. The picture is the same

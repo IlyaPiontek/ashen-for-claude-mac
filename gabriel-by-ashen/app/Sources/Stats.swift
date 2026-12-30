@@ -103,7 +103,7 @@ struct StatusBar: View {
     var body: some View {
         HStack(spacing: 0) {
             SwiftUI.TimelineView(.periodic(from: .now, by: 1)) { t in left(busy.look(room, inventor), t.date) }
-                .popover(isPresented: Binding(get: { asked == "work" && busy.since != nil }, set: { if !$0, asked == "work" { asked = nil } }), arrowEdge: .top) { AtWork(room: room, engine: engine, inventor: inventor, exporter: exporter, framed: false).frame(width: 330).padding(.bottom, 6) }
+                .popover(isPresented: Binding(get: { asked == "work" && busy.since != nil }, set: { if !$0, asked == "work" { asked = nil } }), arrowEdge: .top) { AtWork(room: room, engine: engine, inventor: inventor, exporter: exporter, framed: false).frame(width: 330).padding(.bottom, 6).presentationBackground(Color.panel) }
             Spacer(minLength: 12)
             if room.level == .expert { HStack(spacing: 3) {
                 part("CPU", "\(stats.cpu) %", "cpu", stats.cpu > 92, share: Double(stats.cpu)/100) { note("Processor", ["\(stats.cpu) % of all \(ProcessInfo.processInfo.activeProcessorCount) cores are in use, by everything on this Mac.", stats.hot ? "The Mac is hot and slows itself down. A lower GPU limit helps." : "The temperature is fine."]) }
@@ -145,7 +145,7 @@ struct StatusBar: View {
                 if let share { ZStack(alignment: .leading) { Capsule().fill(Color.ink); Capsule().fill(alarm ? Color.alarm : Color.dim).frame(width: max(2, 30*min(1, share))); if let mark { Rectangle().fill(Color.gold).frame(width: 1.5).offset(x: 30*mark-1) } }.frame(width: 30, height: 5).clipShape(Capsule()) }
                 Text(words).foregroundStyle(alarm ? Color.alarm : .egg)
             }.font(.system(size: 10.5).monospacedDigit()).padding(.horizontal, 7).frame(height: 21).background(asked == name ? Color.raised : .clear, in: RoundedRectangle(cornerRadius: 5)).contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityLabel("\(name) \(words)").popover(isPresented: Binding(get: { asked == name }, set: { if !$0, asked == name { asked = nil } }), arrowEdge: .top) { more().padding(16).frame(width: 300, alignment: .leading) }
+        }.buttonStyle(.plain).accessibilityLabel("\(name) \(words)").popover(isPresented: Binding(get: { asked == name }, set: { if !$0, asked == name { asked = nil } }), arrowEdge: .top) { more().padding(16).frame(width: 300, alignment: .leading).presentationBackground(Color.panel) }
     }
     private func note(_ title: String, _ lines: [String]) -> some View { VStack(alignment: .leading, spacing: 8) { Text(title).font(.system(size: 13, weight: .semibold)); ForEach(lines, id: \.self) { Text($0).font(.system(size: 12)).foregroundStyle(Color.dim).fixedSize(horizontal: false, vertical: true) } } }
 }

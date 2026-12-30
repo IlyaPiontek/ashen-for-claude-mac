@@ -252,7 +252,7 @@ struct Shelf: View {
             VStack(spacing: 10) {
                 ProjectsList(room: room, projects: room.projects, word: "").frame(height: 420)
                 HStack { Button { open = false; room.new() } label: { Label("New film", systemImage: "plus") }.buttonStyle(Soft(strong: true)); Button { open = false; room.founding = Founding() } label: { Label("New project", systemImage: "folder.badge.plus") }.buttonStyle(Soft()) }
-            }.padding(12).frame(width: 300)
+            }.padding(12).frame(width: 300).presentationBackground(Color.panel)
         }.onChange(of: room.url) { open = false }
     }
 }
@@ -272,7 +272,7 @@ struct Sent: View {
                     if let l = r.last { Text("Last sent: "+l.names.map { ($0 as NSString).lastPathComponent }.joined(separator: ", ")).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true) }
                     if let t = engine.repoTrouble { Text(t).font(.system(size: 12)).foregroundStyle(Color.alarm).fixedSize(horizontal: false, vertical: true).textSelection(.enabled) }
                     HStack { Button("Send now") { Task { await engine.send() } }.buttonStyle(Soft(strong: true)).disabled(r.waiting.isEmpty || engine.repoBusy); Button("Open on GitHub") { if let u = URL(string: r.url+"/tree/main/"+r.folder) { NSWorkspace.shared.open(u) } }.buttonStyle(Soft()) }
-                }.padding(16).frame(width: 380)
+                }.padding(16).frame(width: 380).presentationBackground(Color.panel)
             }
         }
     }
