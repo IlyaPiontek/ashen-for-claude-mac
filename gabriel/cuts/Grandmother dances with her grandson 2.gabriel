@@ -26,7 +26,38 @@
     },
     {
       "clips" : [
-
+        {
+          "available" : 168,
+          "fadeIn" : 0,
+          "fadeOut" : 0,
+          "file" : "Takes/grandmother-dances-with-her-grandson-2-20261231-133928/background.mov",
+          "from" : 0,
+          "gain" : 1,
+          "id" : "769AE810-AE79-4067-A602-C1F404437C7A",
+          "length" : 168,
+          "link" : "715B172F-0509-4F95-8651-88DCE008D308",
+          "look" : {
+            "blend" : "normal",
+            "blur" : 0,
+            "brightness" : 0,
+            "contrast" : 1,
+            "opacity" : 1,
+            "rotation" : 0,
+            "saturation" : 1,
+            "scale" : 1,
+            "warmth" : 0,
+            "x" : 0,
+            "y" : 0
+          },
+          "name" : "Grandmother dances with her grandson 2",
+          "quiet" : false,
+          "role" : "background",
+          "sounds" : false,
+          "speed" : 1,
+          "start" : 0,
+          "still" : false,
+          "take" : "Takes/grandmother-dances-with-her-grandson-2-20261231-133928/take.json"
+        }
       ],
       "hidden" : false,
       "id" : "BD14A712-9480-4D43-8B8B-0C07B1D5AA7A",
@@ -38,7 +69,38 @@
     },
     {
       "clips" : [
-
+        {
+          "available" : 168,
+          "fadeIn" : 0,
+          "fadeOut" : 0,
+          "file" : "Takes/grandmother-dances-with-her-grandson-2-20261231-133928/sound.wav",
+          "from" : 0,
+          "gain" : 1,
+          "id" : "C033D89C-855B-4249-A493-6D073E605BDF",
+          "length" : 168,
+          "link" : "715B172F-0509-4F95-8651-88DCE008D308",
+          "look" : {
+            "blend" : "normal",
+            "blur" : 0,
+            "brightness" : 0,
+            "contrast" : 1,
+            "opacity" : 1,
+            "rotation" : 0,
+            "saturation" : 1,
+            "scale" : 1,
+            "warmth" : 0,
+            "x" : 0,
+            "y" : 0
+          },
+          "name" : "Grandmother dances with her grandson 2",
+          "quiet" : false,
+          "role" : "sound",
+          "sounds" : false,
+          "speed" : 1,
+          "start" : 0,
+          "still" : false,
+          "take" : "Takes/grandmother-dances-with-her-grandson-2-20261231-133928/take.json"
+        }
       ],
       "hidden" : false,
       "id" : "2C0C5A67-84D6-4A29-9A19-B3D5A04EA187",
