@@ -37,6 +37,7 @@ import UniformTypeIdentifiers
     @Published var asked = 0                     // how often somebody asked for a new film, in Beginner mode
     @Published var adding = false                // the next scene, in Beginner mode
     @Published var counting = false              // the page with the statistics
+    @Published var choosing = false              // the elements of all films, of which one comes into this film
     @Published private(set) var sharp: (frame: Int, image: CGImage, of: String, scene: String)?
     let player = Player(), change = Change(), onSet = OnSet(), exporter = Exporter(), engine = Engine.shared, projects = Projects.shared
     /// The film on the table. What is drawn for it finds its way even when another one lies there by then.
@@ -451,9 +452,19 @@ import UniformTypeIdentifiers
 
     private func stage() {
         guard let u = under(player.frame) else { trouble = "There is no scene of the engine at this frame. Films, sounds and pictures from files have no set."; staging = false; return }
-        onSet.open(u.take, u.clip.id, at: u.at)
+        onSet.open(latest(u.take), u.clip.id, at: u.at)
     }
-    func keepSet() { Task { do { let k = try await onSet.keep(); redraw(k.take, k.row); staging = false } catch { onSet.trouble = error.localizedDescription } } }
+    func keepSet() {
+        Task {
+            do {
+                let moving = (onSet.put.guests ?? []).filter { $0.kind != "still" }.map(\.id), k = try await onSet.keep()
+                var t = k.take
+                if !t.front.isEmpty { t.front += moving.filter { !t.front.contains($0) } }           // whoever moves lies on the channel in front
+                if level == .beginner { calm(talk.polish+(talk.job.map { [$0] } ?? [])); talk.polish = []; draw(t, k.row) } else { redraw(t, k.row) }
+                staging = false
+            } catch { onSet.trouble = error.localizedDescription }
+        }
+    }
 
     // MARK: changing a scene at a spot
 

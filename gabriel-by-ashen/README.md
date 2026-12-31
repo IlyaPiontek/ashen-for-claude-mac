@@ -19,6 +19,8 @@ Disk images are published under **[Releases](https://github.com/IlyaPiontek/ashe
 - **Projects.** Films, scenes, takes, files and exports that belong together lie in one folder. A project can be kept off GitHub.
 - **One engine, two kinds of light.** There is one kind of scene and nothing to switch. It is drafted in seconds. For the finished film you choose Film, which is quick, or Photo, which follows every ray of light and takes many times longer. Films that were written for Gabriel's own path tracer open and draw as well.
 - **Elements.** A scene is taken apart into its people, its things that move and what stands still, each in a box of its own. Open one, and it stands alone on black with its own timeline. Only this is drawn while you refine it, by hand or with an agent. Let others be seen beside it, walk round it, and go back to the film, which is then drawn once with what you changed. Films written for the path tracer stay in one piece.
+- **From other films.** The library shows the elements of all your films with their pictures. Choose one and click where it should stand in the film that is open. It takes on the light, the weather, the shadows and the water it finds there. Set its size, turn and height, let it begin earlier or later, or let it go along with something: a dog that is put into a boat travels with the boat. The film that it comes from stays as it is. Films written for the path tracer can neither give nor take elements.
+- **Natural by default.** Ask for a boat on a lake, and you get a lake: wind on the water, ripples, a shore, a boat that lies in the waves and splashes when it drops in. People and animals are real bodies that walk by themselves, and an animal can stop, sniff, lick, look into the camera and run off. What falls gets faster, lands and lies still. A table stands on the floor and a lamp hangs from the ceiling. Every new scene is looked through before you see it, and what no viewer would believe goes back to the agent once to be put right. If you want a toy, a drawing or a world without gravity, say so.
 - **Channels.** What moves lies on the Front channel, with its own shadows and reflections. The place behind it lies on Background. Sounds and music have channels of their own. Hide, solo, lock, fade and blend each of them, and let music step back when there is other sound.
 - **Transitions.** Dissolve, black, white, flash, push, rise, wipe, zoom, blur and iris.
 - **Frames.** Zoom into the timeline until every frame has a cell and a number, or open the Frames view and look at all of them.
@@ -34,6 +36,8 @@ Disk images are published under **[Releases](https://github.com/IlyaPiontek/ashe
 - **Earlier versions** of every film, one for every five minutes of work.
 - **Export** as MP4, ProRes 422, ProRes 4444 with transparency, or every channel as its own file for Final Cut, Resolve or After Effects.
 - **Light and dark.**
+
+![The library: elements of all films](docs/library.jpg)
 
 ![One element of a scene alone, with a timeline of its own](docs/alone.jpg)
 
@@ -67,7 +71,7 @@ With the camera in hand: drag goes round, with Option it turns where it stands, 
 tools/setup.sh          # brings in the path tracer from ../gabriel and the signed release of Ashen
 app/build.sh            # the app, for trying. Start it with GABRIEL_ENGINE=$PWD/engine
 ./package.sh            # the signed disk image. With `notarise` Apple checks it too
-./release.sh 1.5        # all of that, and a release on GitHub
+./release.sh 1.6        # all of that, and a release on GitHub
 ```
 
 The engine also works alone: `engine/gabriel help`.
@@ -76,6 +80,9 @@ The engine also works alone: `engine/gabriel help`.
 
 - `app` the Mac app, in Swift. `app/icon` draws its icon
 - `engine/core` the one command for everything that is drawn, the layers, the bench, projects, updates and the repository
+- `engine/core/natural.py` splashes, floating, and the look for what a viewer would not believe: `engine/gabriel check SCENE`. `engine/nature` is what agents read about it, with six scenes to learn from
+- `engine/core/animals.py` animals that go along a way, look at things, lick and duck, and a rat
+- `engine/core/guests.py` elements that come from other films
 - `engine/media` turns frames into movies with a transparent front layer
 - `engine/core/stage.py` camera, lamps, weather and smoke that were put on a set by hand, for all kinds of scenes. A film in a folder keeps them in `set.json`
 - `tools/trace` what is changed in the path tracer so that it can draw in layers and knows about the set

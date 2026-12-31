@@ -226,6 +226,7 @@ struct EasyPanel: View {
                 if boxes.all.isEmpty { HStack(spacing: 8) { if boxes.busy { ProgressView().controlSize(.small) }; Text(boxes.trouble ?? "Sorting the scene into its elements").font(.system(size: 12)).foregroundStyle(Color.dim) } }
                 else {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) { ForEach(everything ? boxes.all : Array(boxes.all.prefix(6))) { e in BoxCard(room: room, element: e, picture: boxes.pictures[e.name]) } }
+                    Button { room.choosing = true } label: { Label("Add from another film", systemImage: "plus.square.on.square").frame(maxWidth: .infinity) }.buttonStyle(Soft()).disabled(change.busy != nil).help("Somebody or something out of your other films comes into this one")
                     HStack { Text("Click one to work on it alone").font(.system(size: 11)).foregroundStyle(Color.dim); Spacer(); if boxes.all.count > 6 { Button(everything ? "Fewer" : "All") { everything.toggle() }.buttonStyle(Soft(small: true)) } }
                 }
             }.id("boxes").spot("boxes").task(id: "\(room.latest(t).drawnFrom) \(player.playing)") { if !player.playing { boxes.show(room.latest(t)) } }

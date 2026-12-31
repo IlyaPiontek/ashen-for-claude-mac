@@ -12,7 +12,7 @@ import SwiftUI
                 .onOpenURL { room.open($0) }
         }
         .windowStyle(.hiddenTitleBar).windowToolbarStyle(.unifiedCompact).defaultSize(width: 1440, height: 900)
-        .commands { Orders(room: room, player: room.player, engine: engine) }
+        .commands { Orders(room: room, player: room.player, engine: engine); RecordCommands() }
         Settings { SettingsView(engine: engine, updater: Updater.shared).tint(.accent) }
     }
 }
@@ -137,6 +137,7 @@ struct Orders: Commands {
             Divider()
             Button("Point and Change") { room.pointing.toggle(); room.mode = .film }.disabled(room.film.isEmpty)
             Button("Camera, Light and Weather") { room.staging.toggle() }.disabled(room.film.isEmpty)
+            Button("Add from Another Film…") { room.choosing = true }.disabled(room.film.isEmpty || room.alone != nil)
             Button("Finish the Drafts") { room.finish() }.disabled(room.drafts == 0)
             }.disabled(room.level == .beginner)
         }
@@ -186,6 +187,7 @@ struct Main: View {
             }
         }
         .sheet(item: $room.asking) { DrawSheet(room: room, scene: $0) }
+        .sheet(isPresented: $room.choosing) { ShelfSheet(room: room) }
         .sheet(isPresented: $room.counting) { StatisticsPage(room: room, engine: engine, projects: projects) }
         .sheet(isPresented: $room.exporting) { ExportSheet(room: room, exporter: exporter) }
         .sheet(item: $room.prompting) { p in VStack(spacing: 0) { PromptView(prompt: p) { room.again(p) }; HStack { Spacer(); Button("Done") { room.prompting = nil }.buttonStyle(Soft()).keyboardShortcut(.cancelAction) }.padding([.horizontal, .bottom], 16) }.background(Color.panel) }

@@ -38,6 +38,13 @@ final class ScreenView: NSView {
         let k = min(bounds.width/Double(room.film.width), bounds.height/Double(room.film.height)), w = Double(room.film.width)*k, h = Double(room.film.height)*k
         return CGRect(x: (bounds.width-w)/2, y: (bounds.height-h)/2, width: w, height: h)
     }
+    /// Where the picture of the set lies. A scene may have another shape than the film.
+    private var ground: CGRect {
+        let b = box, s = room.onSet.shape
+        guard s.isFinite, s > 0 else { return b }
+        let w = min(b.width, b.height*s), h = w/s
+        return CGRect(x: b.midX-w/2, y: b.midY-h/2, width: w, height: h)
+    }
     override func layout() { super.layout(); for l in [picture, over, spot, hand] { l.frame = bounds; l.contentsScale = window?.backingScaleFactor ?? 2 }; shown = nil; refresh() }
     private var shown: AnyObject?
     @objc private func tick() {
@@ -64,7 +71,7 @@ final class ScreenView: NSView {
     }
     /// Lamps, what they shine at, and where smoke rises.
     private func things() {
-        let b = box, o = room.onSet, rings = CGMutablePath(), dots = CGMutablePath(), ways = CGMutablePath()
+        let b = ground, o = room.onSet, rings = CGMutablePath(), dots = CGMutablePath(), ways = CGMutablePath()
         for h in o.handles {
             guard let p = o.view.spot(h.at, o.shape) else { continue }
             let q = CGPoint(x: b.minX+p.at.x*b.width, y: b.minY+p.at.y*b.height), mine = h.id == o.chosen, r = mine ? 9.0 : 6.0
@@ -86,19 +93,21 @@ final class ScreenView: NSView {
         spot.path = { let q = CGMutablePath(); q.addEllipse(in: CGRect(x: p.x-6, y: p.y-6, width: 12, height: 12)); return q }()
         if let r = s.box, room.change.after == nil { over.path = CGPath(roundedRect: CGRect(origin: at(r.minX, r.minY), size: CGSize(width: r.width*b.width*l.scale, height: r.height*b.height*l.scale)).intersection(b), cornerWidth: 4, cornerHeight: 4, transform: nil) } else { over.path = nil }
     }
-    override func resetCursorRects() { if room.staging { addCursorRect(box, cursor: room.onSet.placing != nil ? .crosshair : .openHand) } else if room.aiming { addCursorRect(box, cursor: .crosshair) } }
+    override func resetCursorRects() { if room.staging { addCursorRect(ground, cursor: room.onSet.placing != nil ? .crosshair : .openHand) } else if room.aiming { addCursorRect(box, cursor: .crosshair) } }
     /// Working on the set: whatever is under the hand moves, and otherwise the camera does.
     private func grab(_ e: NSEvent, _ p: CGPoint, sideways: Bool = false) {
-        let b = box, o = room.onSet, x = (p.x-b.minX)/b.width, y = (p.y-b.minY)/b.height
+        let b = ground, o = room.onSet, x = (p.x-b.minX)/b.width, y = (p.y-b.minY)/b.height
+        guard b.contains(p) else { return }
         if o.placing != nil { o.tap(x, y); return }
         if e.clickCount == 2 { o.lookAt(x, y); return }
         func far(_ h: OnSet.Handle) -> Double { o.view.spot(h.at, o.shape).map { hypot(b.minX+$0.at.x*b.width-p.x, b.minY+$0.at.y*b.height-p.y) } ?? 1e9 }
-        if !sideways, let h = o.handles.min(by: { far($0) < far($1) }), far(h) < 14 { o.chosen = h.id; pull = (.handle(h), p); return }
+        if !sideways, let h = o.handles.min(by: { far($0) < far($1) }), far(h) < (h.guest ? 26 : 14) { o.chosen = h.id; pull = (.handle(h), p); return }
+        if room.level == .beginner { if let h = o.handles.first(where: { $0.id == o.chosen }) { pull = (.handle(h), p) }; return }        // the camera stays where it is
         pull = (sideways || e.modifierFlags.contains(.shift) ? .slide : e.modifierFlags.contains(.option) ? .turn : .orbit, p)
     }
     private func drag(_ e: NSEvent) {
         guard let g = pull else { return }
-        let p = convert(e.locationInWindow, from: nil), b = box, o = room.onSet, x = (p.x-g.at.x)/b.width, y = (p.y-g.at.y)/b.height
+        let p = convert(e.locationInWindow, from: nil), b = ground, o = room.onSet, x = (p.x-g.at.x)/b.width, y = (p.y-g.at.y)/b.height
         var v = o.view
         switch g.how {
         case .orbit: v.orbit(x*200, y*120); o.view = v
@@ -111,9 +120,9 @@ final class ScreenView: NSView {
     override func rightMouseDown(with e: NSEvent) { let p = convert(e.locationInWindow, from: nil); if room.staging, box.contains(p) { grab(e, p, sideways: true) } else { super.rightMouseDown(with: e) } }
     override func rightMouseDragged(with e: NSEvent) { if pull != nil { drag(e) } }
     override func rightMouseUp(with e: NSEvent) { pull = nil }
-    override func scrollWheel(with e: NSEvent) { guard room.staging else { super.scrollWheel(with: e); return }; room.onSet.view.closer(exp(-e.scrollingDeltaY*(e.hasPreciseScrollingDeltas ? 0.004 : 0.06))) }
-    override func magnify(with e: NSEvent) { guard room.staging else { return }; room.onSet.view.closer(1/(1+max(-0.5, e.magnification))) }
-    override func rotate(with e: NSEvent) { guard room.staging else { return }; room.onSet.view.roll = min(180, max(-180, room.onSet.view.roll+Double(e.rotation))) }
+    override func scrollWheel(with e: NSEvent) { guard room.staging, room.level == .expert else { super.scrollWheel(with: e); return }; room.onSet.view.closer(exp(-e.scrollingDeltaY*(e.hasPreciseScrollingDeltas ? 0.004 : 0.06))) }
+    override func magnify(with e: NSEvent) { guard room.staging, room.level == .expert else { return }; room.onSet.view.closer(1/(1+max(-0.5, e.magnification))) }
+    override func rotate(with e: NSEvent) { guard room.staging, room.level == .expert else { return }; room.onSet.view.roll = min(180, max(-180, room.onSet.view.roll+Double(e.rotation))) }
     /// Titles and pictures of one's own can be taken by the hand. What the engine drew stays where the scene has it.
     private var movable: Clip? { room.picked.flatMap { c in (c.words != nil || c.take == nil && c.role == nil && c.file != nil) && c.start <= room.player.frame && room.player.frame < c.end ? c : nil } }
     override func mouseDown(with e: NSEvent) {

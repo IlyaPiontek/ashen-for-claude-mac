@@ -1,5 +1,41 @@
 # What is new
 
+## 1.6
+
+Natural from the first try. "A boat on a lake" is enough now.
+
+- **Water is water.** Lakes, ponds, rivers and the sea have wind, waves, ripples and a shore. What floats lies in the water, moves with the waves and leaves a wake, white water only when it is fast
+- **What falls into water splashes,** with drops, a wall of water and rings, as large as its weight and speed make them. Scenes that you already have get this too when they are drawn again
+- **People and animals are real bodies** with skin, hair and clothes that walk by themselves, never figures made of balls and tubes
+- **Animals have a will.** They come along a way with bends, stop, put the nose to the ground, lick, turn round, look straight into the camera, duck and run off, and the wind goes through their fur. A rat is new, beside dog, cat and horse
+- **Things fall, land and float as they do in nature.** Something heavy gets faster until it lands, a balloon sinks slowly and sways
+- **Rooms are rooms.** Walls, tables and chairs stand on the floor, lamps hang from the ceiling, daylight comes in through a real window
+- **Every new scene is looked through** before you see it: bodies made of shapes, water like a plate of glass, things that hover above the ground, feet that slide. What is found goes back to Claude or ChatGPT once, by itself, to be put right
+- If you want it otherwise, say so: a toy boat, a drawing, a world without gravity
+
+The library: elements from your other films
+
+- **Add from another film** shows the people, animals and things of all your films, with pictures and a search. Choose one, and click where it should stand
+- It takes on the light, the weather, the shadows and the reflections of the film that it is in, and it moves as it did in its own
+- Drag it in the picture, set its size, turn and height, let it begin earlier or later, stop, repeat, or go to and fro. "One more" stands a second one beside it
+- Click on something that moves, and it goes along: a dog that you put into a boat travels with the boat
+- The film that it comes from stays as it is. In Beginner mode too
+
+Ashen Studio City 2.2
+
+- The engine is the one of 31 December. Long hair flows and blows in the wind, flowers and clips can be worn in it, hands and elbows bend better, clothes go along with the body, and people walk as measured on real ones
+- Rooms with people who move are finished more than twice as fast as in 1.5. Everything else takes as long as before
+
+Show it to others
+
+- **Record This Window** in the menu Window makes a movie of the app while you work, with its sound. Only this window is in it, nothing else on your screen. The movies are in `Movies/Gabriel by Ashen/Recordings`
+
+Good to know
+
+- The colours and clothes of an element are changed in the film that it comes from
+- Films that were written for the older path tracer can neither give nor take elements
+- When you open the library for the first time, it takes your films apart once. After that it is there at once
+
 ## 1.5
 
 Everything in a scene has its own box now.

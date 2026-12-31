@@ -63,6 +63,10 @@ struct Dressing: Equatable {
     struct Weather: Equatable { var kind = "own", amount = 1.0, speed = 1.0 }
     /// A sun and its sky, instead of the light that the scene has. Under the horizon it is night. When it is dark, only lamps shine.
     struct Sky: Equatable { var around = 0.0, high = 0.0, clouds = 0.0, haze = 0.26, dark = false }
+    /// Somebody or something from another film, see engine/core/guests.py.
+    struct Guest: Equatable, Identifiable { var id: String, title: String, film = "", scene: String, only: [String], kind = "still", position: Place, heading = 0.0, scale = 1.0, ref: Place, start = 0.0, end = "on", on: String? = nil, since = 0.0 }
+    /// None means that nobody looked. Then the engine leaves them as they are.
+    var guests: [Guest]?
     var camera: [Key] = [], lamps: [Lamp] = [], smoke: [Smoke] = [], weather = Weather(), wind: SIMD2<Double>?, fog: Double?, air: Double?, hour: Double?, sky: Sky?
     /// How the camera moves, in a word.
     var move: String?
@@ -75,6 +79,10 @@ struct Dressing: Equatable {
             return Lamp(id: i, position: p, color: l["color"] as? String ?? "#ffffff", power: n(l["power"]) ?? 1, radius: n(l["radius"]) ?? 0.05, aim: Place(any: l["aim"]), spread: n(l["spread"]) ?? 60, show: l["show"] as? Bool ?? false) }
         smoke = (r["smoke"] as? [Row] ?? []).compactMap { l in guard let i = l["id"] as? String, let p = Place(any: l["position"]) else { return nil }
             return Smoke(id: i, kind: l["kind"] as? String ?? "smoke", position: p, radius: n(l["radius"]) ?? 0.3, height: n(l["height"]) ?? 3, density: n(l["density"]) ?? 1) }
+        guests = (r["guests"] as? [Row])?.compactMap { g in
+            guard let i = g["id"] as? String, let s = g["scene"] as? String, let o = g["only"] as? [String], let p = Place(any: g["position"]) else { return nil }
+            return Guest(id: i, title: g["title"] as? String ?? i, film: g["film"] as? String ?? "", scene: s, only: o, kind: g["kind"] as? String ?? "still", position: p, heading: n(g["heading"]) ?? 0, scale: n(g["scale"]) ?? 1, ref: Place(any: g["ref"]) ?? .zero, start: n(g["start"]) ?? 0, end: g["end"] as? String ?? "on", on: g["on"] as? String, since: n(g["since"]) ?? 0)
+        }
         let w = r["weather"] as? Row
         weather = Weather(kind: w?["kind"] as? String ?? "own", amount: n(w?["amount"]) ?? 1, speed: n(w?["speed"]) ?? 1)
         if let a = r["wind"] as? [Any], a.count == 2, let x = n(a[0]), let y = n(a[1]) { wind = SIMD2(x, y) }
@@ -92,6 +100,7 @@ struct Dressing: Equatable {
         for (k, v) in [("fog", fog), ("air", air), ("hour", hour)] { if let v { r[k] = v } }
         if let s = sky { r["sky"] = s.dark ? ["dark": true] : ["sun": [s.around, s.high], "clouds": s.clouds, "haze": s.haze] as Row }
         if let move { r["move"] = move }
+        if let guests { r["guests"] = guests.map { g in var o: Row = ["id": g.id, "title": g.title, "film": g.film, "scene": g.scene, "only": g.only, "kind": g.kind, "position": g.position.list, "heading": g.heading, "scale": g.scale, "ref": g.ref.list, "start": g.start, "end": g.end]; if let on = g.on { o["on"] = on; o["since"] = g.since }; return o } }
         return r
     }
     /// Where the camera is at a second. It goes round what it looks at in an arc, sets off gently and arrives gently.
@@ -123,11 +132,18 @@ struct Dressing: Equatable {
 
 /// The set of one scene, at one moment, while somebody works on it: the camera, the lamps, and what is in the air.
 @MainActor final class OnSet: ObservableObject {
-    enum Part: String, CaseIterable { case camera, light, weather; var name: String { switch self { case .camera: "Camera"; case .light: "Light"; case .weather: "Weather" } } }
-    enum Placing: Equatable { case target, lamp, aim(String), smoke(String)
-        var words: String { switch self { case .target: "Click what the camera should look at"; case .lamp: "Click where the light should stand"; case .aim: "Click what the light should shine at"; case .smoke: "Click where it should rise" } }
+    enum Part: String, CaseIterable { case camera, light, weather, elements; var name: String { switch self { case .camera: "Camera"; case .light: "Light"; case .weather: "Weather"; case .elements: "Elements" } } }
+    enum Placing: Equatable { case target, lamp, aim(String), smoke(String), guest(Invite), again(String)
+        var words: String { switch self { case .guest(let g): "Click where \(g.title) should stand"; case .again: "Click where it should stand"; case .target: "Click what the camera should look at"; case .lamp: "Click where the light should stand"; case .aim: "Click what the light should shine at"; case .smoke: "Click where it should rise" } }
     }
-    struct Handle: Equatable { var id: String, aim: Bool, smoke: Bool, at: Place }
+    struct Handle: Equatable { var id: String, aim: Bool, smoke: Bool, at: Place, guest = false }
+    /// The element that moves something along which stands on it, by the name of a thing in it.
+    var carrier: (String) -> Element? = { _ in nil }
+    /// Names that are taken in this scene.
+    var taken: () -> [String] = { [] }
+    /// Where elements are now that go along with something, and on which height each was put.
+    @Published private(set) var stands: [String: Place] = [:]
+    private var floors: [String: Double] = [:]
 
     @Published var part = Part.camera
     @Published private(set) var take: Take?
@@ -187,6 +203,7 @@ struct Dressing: Equatable {
                 own = Shot(r["camera"] as? Row, up: up) ?? Shot()
                 view = filmed
                 busy = nil
+                follow()
                 draw()
             } catch is CancellationError {} catch { busy = nil; trouble = error.localizedDescription }
         }
@@ -194,6 +211,7 @@ struct Dressing: Equatable {
     func clear() {
         loading?.cancel(); fine?.cancel(); playing = false
         take = nil; clip = nil; picture = nil; blocked = false; put = Dressing(); before = put; chosen = nil; placing = nil; busy = nil; trouble = nil; past = []; future = []; last = nil
+        stands = [:]; floors = [:]
         lens?.end(); lens = nil
     }
     /// Another moment. Whoever looks through the film's camera goes on doing so, and whoever walks around stays where he is.
@@ -204,7 +222,19 @@ struct Dressing: Equatable {
             loading?.cancel()
             loading = Task { if let r = try? await ask(["do": "set", "at": t]), !Task.isCancelled, at == t, let s = Shot(r["camera"] as? Row, up: up) { own = s; if with { view = s } else { draw() } } }
         } else if with { view = filmed }
+        follow()
         draw()
+    }
+    /// Asks where those are now that go along with something else.
+    private func follow() {
+        guard put.guests?.contains(where: { $0.on != nil }) == true else { if !stands.isEmpty { stands = [:] }; return }
+        let t = at
+        Task {
+            var q: Row = ["do": "stands"]
+            if changed { q["set"] = put.row }
+            guard let r = try? await ask(q)["stands"] as? Row, t == at else { return }
+            stands = r.compactMapValues { Place(any: $0) }
+        }
     }
 
     // MARK: pictures
@@ -291,8 +321,8 @@ struct Dressing: Equatable {
         if key.isEmpty || last?.0 != key || Date().timeIntervalSince(last!.1) > 1.2 { past.append((put, view)); if past.count > 100 { past.removeFirst() } }
         last = key.isEmpty ? nil : (key, Date()); future = []
         put = new
-        if let c = chosen, !new.lamps.contains(where: { $0.id == c }), !new.smoke.contains(where: { $0.id == c }) { chosen = nil }
-        remembered(); draw()
+        if let c = chosen, !new.lamps.contains(where: { $0.id == c }), !new.smoke.contains(where: { $0.id == c }), new.guests?.contains(where: { $0.id == c }) != true { chosen = nil }
+        remembered(); follow(); draw()
     }
     var canUndo: Bool { !past.isEmpty }
     var canRedo: Bool { !future.isEmpty }
@@ -348,7 +378,46 @@ struct Dressing: Equatable {
     }
     func lamp(_ id: String, _ key: String, _ what: (inout Dressing.Lamp) -> Void) { change("\(id) \(key)") { d in if let k = d.lamps.firstIndex(where: { $0.id == id }) { what(&d.lamps[k]) } } }
     func cloud(_ id: String, _ key: String, _ what: (inout Dressing.Smoke) -> Void) { change("\(id) \(key)") { d in if let k = d.smoke.firstIndex(where: { $0.id == id }) { what(&d.smoke[k]) } } }
-    func remove(_ id: String) { change { $0.lamps.removeAll { $0.id == id }; $0.smoke.removeAll { $0.id == id } } }
+    func remove(_ id: String) { change { $0.lamps.removeAll { $0.id == id }; $0.smoke.removeAll { $0.id == id }; $0.guests?.removeAll { $0.id == id } } }
+
+    // MARK: elements from other films
+
+    func guest(_ id: String, _ key: String, _ what: (inout Dressing.Guest) -> Void) { change("\(id) \(key)") { d in if let k = d.guests?.firstIndex(where: { $0.id == id }) { what(&d.guests![k]) } } }
+    /// How far it is over the place where it was put.
+    func lift(_ g: Dressing.Guest) -> Double { g.position.z-(floors[g.id] ?? before.guests?.first { $0.id == g.id }?.position.z ?? g.position.z) }
+    /// It stays where it is now when what it stood on moves away.
+    func free(_ id: String) { let now = stands[id]; guest(id, "") { g in if let now { g.position = now }; g.on = nil } }
+    private func name(_ title: String) -> String {
+        let base = String(title.lowercased().folding(options: .diacriticInsensitive, locale: Locale(identifier: "en")).replacing(#/[^a-z0-9]+/#, with: " ").trimmingCharacters(in: .whitespaces).prefix(36)), word = base.first?.isLetter == true ? base : "element"
+        let all = Set(taken()+(put.guests ?? []).map(\.id))
+        var n = 2, out = word
+        while all.contains(out) { out = "\(word) \(n)"; n += 1 }
+        return out
+    }
+    func twin(_ id: String) {
+        guard var g = put.guests?.first(where: { $0.id == id }) else { return }
+        let step = view.level.right*(view.distance*0.12)
+        g.id = name(g.title); g.position += Place(step.x, step.y, 0)
+        if g.kind != "still" { g.start = round4(g.start+0.4) }              // two who do the same at the same time look like one and its mirror
+        floors[g.id] = floors[id] ?? g.position.z
+        change { $0.guests?.append(g) }; chosen = g.id
+    }
+    private func bring(_ i: Invite, _ p: Place, on: String?, swims: Bool = false) async throws {
+        busy = "Bringing in \(i.title)"
+        defer { busy = nil }
+        let r = try await ask(["do": "guest", "from": i.path, "only": i.only, "best": i.best])
+        guard let scene = r["scene"] as? String, let ref = Place(any: r["ref"]), let size = Place(any: r["size"]) else { throw Trouble("\(i.title) could not be brought in.") }
+        // As large as in its film, unless one would not see it here, or nothing else
+        let tall = max(size.x, max(size.y, size.z)), room = 2*max(1e-4, simd_length(p-view.eye))*view.slope, share = tall/room
+        var g = Dressing.Guest(id: name(i.title), title: i.title, film: i.film, scene: scene, only: i.only, kind: i.kind, position: Place(round4(p.x), round4(p.y), round4(p.z)), ref: ref)
+        if share > 1.2 || share < 0.03 { g.scale = round4(0.45/share) }
+        g.start = (r["start"] as? NSNumber)?.doubleValue ?? 0
+        if let on { g.on = on; g.since = at }
+        if swims, i.kind == "people" { g.position.z = round4(p.z-0.62*size.z*g.scale) }      // nobody stands on water
+        floors[g.id] = g.position.z
+        change { $0.guests = ($0.guests ?? [])+[g] }
+        chosen = g.id
+    }
     /// How far a lamp is from what it lights.
     func reach(_ l: Dressing.Lamp) -> Double { max(1e-4, simd_length((l.aim ?? view.target)-l.position)) }
 
@@ -357,22 +426,35 @@ struct Dressing: Equatable {
     var handles: [Handle] {
         guard part != .camera else { return [] }
         if part == .weather { return put.smoke.map { Handle(id: $0.id, aim: false, smoke: true, at: $0.position) } }
+        if part == .elements { return (put.guests ?? []).map { Handle(id: $0.id, aim: false, smoke: false, at: $0.on == nil ? $0.position : stands[$0.id] ?? $0.position, guest: true) } }
         return put.lamps.flatMap { l in [Handle(id: l.id, aim: false, smoke: false, at: l.position)]+(l.id == chosen ? l.aim.map { [Handle(id: l.id, aim: true, smoke: false, at: $0)] } ?? [] : []) }
     }
     /// A step in the picture, as a share of its size. With `deep` it goes away from the camera or comes nearer.
     func pull(_ h: Handle, _ dx: Double, _ dy: Double, deep: Bool) {
         let l = view.leaned, far = max(view.distance*0.02, simd_dot(h.at-view.eye, view.ahead)), k = 2*far*view.slope
+        if h.guest {                                  // it is pushed over the floor, and not towards the sky
+            var to = h.at
+            if deep { to += up*(-dy*k) } else if let s = view.spot(h.at, shape) {
+                let x = s.at.x+dx, y = s.at.y+dy, ray = view.ahead+l.right*((x-0.5)*2*view.slope*shape)+l.up*((0.5-y)*2*view.slope), t = (h.at.z-view.eye.z)/ray.z
+                guard ray.z.isFinite, abs(ray.z) > 1e-4, t > 0, t < 12*max(view.distance, far) else { return }
+                to = view.eye+ray*t
+            }
+            stands[h.id] = to
+            guest(h.id, "place") { $0.position = Place(round4(to.x), round4(to.y), round4(to.z)); if $0.on != nil { $0.since = at } }
+            return
+        }
         let m = deep ? view.ahead*(-dy*2*view.distance) : l.right*(dx*k*shape)-l.up*(dy*k)
         if h.smoke { cloud(h.id, "place") { $0.position += m } } else { lamp(h.id, "place") { if h.aim { $0.aim? += m } else { $0.position += m } } }
     }
     func tap(_ x: Double, _ y: Double) {
-        guard let what = placing else { return }
+        guard let what = placing, busy == nil else { return }
         placing = nil
         Task {
             var q: Row = ["do": "where", "spot": [x, y], "view": view.row]
             if changed { q["set"] = put.row }
             do {
-                guard let p = Place(any: try await ask(q)["at"]) else { throw Trouble("Nothing is there.") }
+                let found = try await ask(q), wet = found["water"] as? Bool ?? false
+                guard let p = Place(any: found["at"]) else { throw Trouble("Nothing is there.") }
                 let d = view.distance, toMe = simd_normalize(view.eye-p)
                 switch what {
                 case .target: var s = view; s.target = p; view = s
@@ -384,6 +466,12 @@ struct Dressing: Equatable {
                     let wide: Double = kind == "steam" ? 0.025 : 0.045, burns = ["campfire", "fire"].contains(kind), tall: Double = burns ? 0.3 : 0.6
                     let s = Dressing.Smoke(id: free(kind, put.smoke.map(\.id)), kind: kind, position: p, radius: round4(d*wide), height: round4(d*tall), density: 1)
                     change { $0.smoke.append(s) }; chosen = s.id
+                case .guest, .again:
+                    var see: Row = ["do": "pick", "spot": [x, y], "view": view.row]
+                    if changed { see["set"] = put.row }
+                    let on = (try? await ask(see)["name"] as? String).flatMap { $0 }.flatMap { carrier($0) }?.only.first
+                    if case .guest(let i) = what { try await bring(i, p, on: on, swims: wet && on == nil) }
+                    if case .again(let id) = what { floors[id] = p.z; guest(id, "") { $0.position = Place(round4(p.x), round4(p.y), round4(p.z)); $0.on = on; $0.since = at }; chosen = id }
                 }
             } catch { trouble = error.localizedDescription }
         }
@@ -454,7 +542,7 @@ struct SetPanel: View {
         if let p = set.placing { HStack { Image(systemName: "scope").foregroundStyle(Color.accent); Text(p.words).font(.system(size: 12)).foregroundStyle(Color.egg); Spacer(); Button("Cancel") { set.placing = nil }.buttonStyle(Soft(small: true)) } }
         if let t = set.trouble { Text(t).font(.system(size: 12)).foregroundStyle(Color.alarm).fixedSize(horizontal: false, vertical: true).textSelection(.enabled) }
         if set.take != nil {
-            Group { switch set.part { case .camera: CameraPart(set: set); case .light: LightPart(set: set); case .weather: WeatherPart(set: set) } }.disabled(set.busy != nil)
+            Group { switch set.part { case .camera: CameraPart(set: set); case .light: LightPart(set: set); case .weather: WeatherPart(set: set); case .elements: GuestPart(room: room, set: set) } }.disabled(set.busy != nil)
         }
     }
 }

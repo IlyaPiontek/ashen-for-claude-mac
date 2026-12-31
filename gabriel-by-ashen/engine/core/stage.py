@@ -9,6 +9,7 @@
            Under the horizon it is night and the moon shines. {dark: true} leaves only the lamps
   move     a word for how the camera moves, for the app
   smoke    {id, kind: smoke, steam, dust, campfire, fire or chimney, position, radius, height, density}
+  guests   elements that come from other films, see guests.py. Studio scenes only
 
   .json     all of it in the scene's own fields. The keys of the camera stay as views called gabriel-1-at-0 and so on. What camera and
             light were before is kept in the state folder, and a view called gabriel-own-… says where
@@ -32,7 +33,7 @@ FLAKES = {"size": .0045, "streak": .06, "flutter": .13, "color": "#eef5ff"}
 DROP = {"rain": .0011, "storm": .0012}
 
 
-def empty(): return dict(camera=[], lamps=[], weather=dict(kind="own", amount=1, speed=1), wind=None, fog=None, air=None, hour=None, sky=None, move=None, smoke=[])
+def empty(): return dict(camera=[], lamps=[], weather=dict(kind="own", amount=1, speed=1), wind=None, fog=None, air=None, hour=None, sky=None, move=None, smoke=[], guests=[])
 
 
 def path_at(keys, t, up=2):
@@ -115,6 +116,9 @@ def checked(given):
         if s.get("kind", "smoke") not in SMOKES: raise ValueError("Smoke is one of "+", ".join(SMOKES))
         smoke.append(dict(id=named(s["id"]), kind=s.get("kind", "smoke"), position=place(s["position"]), radius=number(s.get("radius", .3), .002, 50), height=number(s.get("height", 3), .01, 200), density=number(s.get("density", 1), 0, 20)))
     out["smoke"] = smoke
+    if out["guests"]:
+        import guests
+        out["guests"] = guests.checked(out["guests"])
     return out
 
 
@@ -131,10 +135,40 @@ def read(path):
     try:
         if path.is_dir(): return checked(json.loads((path/"set.json").read_text()))
         text = path.read_text()
-        if path.suffix == ".json": return checked(in_fields(json.loads(text)))
+        if path.suffix == ".json":
+            data = json.loads(text)
+            return checked({**in_fields(data), "guests": guests_in(data, path)})
         found = re.search(re.escape(BEGIN)+r".*?\nGABRIEL_SET = json\.loads\(r'''(.*?)'''\)\n", text, re.S)
         return checked(json.loads(found[1])) if found else empty()
     except (OSError, ValueError, KeyError, TypeError): return empty()
+
+
+GUESTS = re.compile(r"gabriel-guests-([0-9a-f]{20})")
+
+
+def guests_in(data, near):
+    """The guests of a scene in JSON. It has no field for them, so one of its views says in its name where their list lies."""
+    name = next((m[1] for k in data.get("views", {}) if (m := GUESTS.fullmatch(k))), None)
+    if not name: return []
+    import guests
+    return json.loads(guests.found(name+".json", near).read_text())
+
+
+def with_guests(data, rows):
+    """The same scene in JSON with these guests."""
+    views = {k: v for k, v in data.get("views", {}).items() if not GUESTS.fullmatch(k)}
+    data = dict(data)
+    if rows:
+        import guests
+        text, camera = json.dumps(rows, sort_keys=True), data["camera"]
+        if "eye" not in camera or "target" not in camera: raise ValueError("A scene whose camera flies cannot take elements in yet")
+        if len(views) > 23: raise ValueError("This scene has too many views to take elements in")
+        name = hashlib.sha256(text.encode()).hexdigest()[:20]
+        guests.STATE.mkdir(parents=True, exist_ok=True)
+        (guests.STATE/(name+".json")).write_text(text)
+        views["gabriel-guests-"+name] = {k: camera[k] for k in ("eye", "target", "fov", "roll") if k in camera}
+    put(data, "views", views)
+    return data
 
 
 def light_of(data):
@@ -178,11 +212,17 @@ USUAL = {"smoke": (.62, 8.8), "steam": (.028, .38), "dust": (.48, 8.2), "campfir
 def write(source, given, to):
     """The scene with this set, as a new file, or into a folder that is a copy of the film already."""
     source, to, new = Path(source), Path(to), checked(given)
+    if (given or {}).get("guests") is None: new["guests"] = read(source)["guests"]      # whoever says nothing of them does not mean that they should go
     if source.is_dir():
         if new == empty(): (to/"set.json").unlink(missing_ok=True)
         else: (to/"set.json").write_text(json.dumps(dict(new), indent=1)+"\n")
-    elif source.suffix == ".json": to.write_text(json.dumps(in_json(json.loads(source.read_text()), new), indent=2)+"\n")
+    elif source.suffix == ".json":
+        data = json.loads(source.read_text())
+        to.write_text(json.dumps(with_guests(in_json(data, new), new["guests"]) if new["guests"] != guests_in(data, source) else in_json(data, new), indent=2)+"\n")
     else: to.write_text(in_python(source.read_text(), new))
+    if new["guests"]:
+        import guests
+        guests.along(new["guests"], to)
 
 
 STATE = Path(os.environ.get("GABRIEL_STATE") or Path.home()/"Library/Application Support/Gabriel by Ashen")/"own"

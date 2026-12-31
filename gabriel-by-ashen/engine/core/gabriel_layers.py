@@ -23,6 +23,7 @@ import numpy as np
 import ashen_core.renderer as native
 import ashen_core.scene as native_scene
 import studio.direct as direct
+import added  # noqa: F401, what comes to every frame, also in a helper process
 import studio.render as render
 from studio.direct import HOOKS, Script
 
@@ -358,10 +359,53 @@ LAMPS = (("""    for (int i=0;i<int(view.room.x);++i) {
          ("""view.shutter.w <= 1.f ? 16 : view.shutter.w <= 6.f ? 6 : int(ceil(36.f/view.shutter.w));""", """view.shutter.w <= 1.f ? 4 : view.shutter.w <= 6.f ? 6 : int(ceil(36.f/view.shutter.w));"""))
 
 
+# Ashen's water has waves down to about a metre. What makes a lake look like a lake and not like glass is what the wind does below that:
+# ripples from a metre down to a few centimetres, in patches that wander with the gusts. How steep they are goes by the wind as it was
+# measured at sea (Cox and Munk, 1954). What is too fine for the picture makes the mirror blurred instead of flickering. Water with nearly
+# no waves, waves=.1 of "calm", stays a mirror.
+RIPPLES = (("""        n = normalize(smoothN-float3(gCap.x, gCap.y, 0.f));
+""", """        float unseen = 0.f;
+        {
+            const float2 blows = view.climate.xy; const float wind = length(blows);
+            const float2 way = wind > .05f ? blows/wind : normalize(wf+float2(1.e-3f,0.f)), side = float2(-way.y,way.x);
+            const float still = smoothstep(.004f,.05f,hdr.x);
+            // Gusts: patches of rough and of smooth water a few metres across, drawn out along the wind
+            const float2 g = float2(dot(p.xy,way)*.11f-t*(.10f+.05f*wind),dot(p.xy,side)*.23f);
+            const float gust = natGrain(float3(g,.05f*t))*.62f+natGrain(float3(g*2.7f+5.f,.09f*t))*.38f;
+            const float steep = still*(.0011f+.0034f*min(wind,9.f))*mix(.18f,1.9f,smoothstep(.34f,.66f,gust));
+            const float2 bent = float2(natGrain(float3(p.xy*.9f,.11f*t)),natGrain(float3(p.yx*.9f+17.f,.13f*t)))-.5f;
+            const float2 bend = float2(natGrain(float3(p.xy*4.3f,.31f*t)),natGrain(float3(p.yx*4.3f+7.f,.37f*t)))-.5f;
+            float2 slope = float2(0.f); float seed = .37f;
+            for (int i=0;i<14;++i) {
+                const float k = 5.1f*pow(1.29f,float(i));              // 1.2 metres down to 4 centimetres
+                seed = fract(seed*7.13f+.417f);
+                const float turn = (seed-.5f)*2.5f+(i&1 ? .22f : -.22f);
+                const float2 d = way*cos(turn)+side*sin(turn);
+                const float shows = 1.f/(1.f+pow(k*foot*.55f,4.f)), one = steep*.0715f*(1.6f-.095f*float(i));
+                // Waves come in groups. That and the bending keep them from ever making a pattern like cloth or scales
+                const float group = .62f+.62f*sin(k*.17f*dot(float2(d.y,-d.x)*.8f+d*.6f,p.xy)+9.f*dot(bent,float2(seed,1.f-seed))-sqrt(9.81f*k)*.085f*t+seed*23.f);
+                slope += d*(sqrt(2.f*one)*shows*group*cos(k*(dot(d,p.xy)+.42f*dot(bent,d))+3.1f*dot(bend,float2(seed-.5f,.7f-seed))*float(i)*.35f-sqrt(9.81f*k+7.4e-5f*k*k*k)*t+seed*41.f));
+                unseen += one*(1.f-shows*shows);
+            }
+            gCap += slope;
+        }
+        n = normalize(smoothN-float3(gCap.x, gCap.y, 0.f));
+"""),
+           ("""        roughness = mix(max(finishIn.x, sqrt(distVar)), .62f, oceanFoam);
+""", """        roughness = mix(max(max(finishIn.x, sqrt(distVar)), min(.36f,.82f*sqrt(sqrt(2.f*unseen)))), .62f, oceanFoam);
+"""))
+
+
+# Every boat had the white water of a motor behind it. A boat that drifts or is rowed leaves waves, and foam only comes with speed.
+WAKE = (("""wakeFoam = max(wakeFoam, saturate(propWash*.92f+cusp*exp(-u*.042f)*.62f*smoothstep(.15f,.85f,feather)));""",
+         """wakeFoam = max(wakeFoam, smoothstep(.9f,3.2f,spd)*saturate(propWash*.92f+cusp*exp(-u*.042f)*.62f*smoothstep(.15f,.85f,feather)));"""),)
+
+
 def quicker(text):
-    """The shader with fewer rays to lamps. A version of Ashen that is written in another way is drawn as it is."""
-    if all(text.count(a) == 1 for a, _ in LAMPS):
-        for a, b in LAMPS: text = text.replace(a, b)
+    """The shader with fewer rays to lamps, and with wind on the water. A version of Ashen that is written in another way is drawn as it is."""
+    for some in (LAMPS, RIPPLES, WAKE):
+        if all(text.count(a) == 1 for a, _ in some):
+            for a, b in some: text = text.replace(a, b)
     return text
 
 
@@ -373,8 +417,9 @@ def plain(hooks):
 
 
 def hooks_of(shot):
+    import guests
     own = shot.build.__globals__ if isinstance(shot, Script) else {}
-    return tuple((k, own.get(k) or "") for k in HOOKS)
+    return tuple(guests.painted(shot, {k: own.get(k) or "" for k in HOOKS}).items())
 
 
 @cache
@@ -416,6 +461,13 @@ def travel(before, after, height):
         if x.mesh is not y.mesh and getattr(x.mesh, "positions", None) is not getattr(y.mesh, "positions", None):
             u, v = np.asarray(x.mesh.positions), np.asarray(y.mesh.positions)
             if u.shape != v.shape: return float("inf")
+            if len(p) == 1 and len(u) > 500:
+                # A body in clothes: every point as far as it really goes, seen from where the camera is. A handful of threads do not count
+                k = slice(None, None, max(1, len(u)//30000))
+                a_, b_ = (np.asarray(w[k], float) @ m[0, :, :3].T+m[0, :, 3] for w, m in ((u, p), (v, q)))
+                gone = np.linalg.norm(b_-a_, axis=1)*pixels/np.maximum(np.linalg.norm(a_-eye, axis=1), max(ca.near, .02*far))
+                most = max(most, float(np.quantile(gone, .998)))
+                continue
             bent = float(np.abs(u-v).max(initial=0))
         else: bent = 0.
         turn = np.linalg.norm(q[:, :, :3]-p[:, :, :3], axis=(1, 2))
@@ -584,8 +636,8 @@ class Layer(render.Drawing):
             scene.with_marks = with_marks
         return scene.with_marks, camera
 
-    def __call__(self, t):
-        if not self.packed: return super().__call__(t)
+    def __call__(self, t, checks=None):
+        if not self.packed: return super().__call__(t, checks)
         pixels = self.exposure(t)
         words = self.words if self.memory else self.titles(t)
         if not words: return pixels
@@ -593,7 +645,7 @@ class Layer(render.Drawing):
 
         def titled():                                 # the words go into the front layer: there they are what differs from the background
             whole = pixels()
-            return over(whole & 0xffc0, words) & 0xffc0 | whole & 63
+            return over(whole & 0xffc0, words, checks) & 0xffc0 | whole & 63
         return titled
 
     def account(self):
@@ -620,7 +672,7 @@ class Layer(render.Drawing):
             def alone():
                 out = back()
                 self.account()
-                return (None, out), [{} for _ in self.facts], {}, self.read()
+                return (None, out), [{} for _ in self.facts], {}, self.read(), []
             return alone
         whole = super().start(t)
         back = None

@@ -16,6 +16,7 @@ extension Room {
             Order(title: "Import films, sounds, pictures or scenes", symbol: "square.and.arrow.down", keys: "⌘I") { self.bringIn() },
             Order(title: "Export", symbol: "square.and.arrow.up", keys: "⌘E", on: any) { self.exporting = true },
             Order(title: "Camera, light and weather", note: "move the camera, put lamps, rain, snow, wind, smoke, fog", symbol: "camera.metering.center.weighted", keys: "C", on: any) { self.staging = true },
+            Order(title: "Add from another film", note: "a person, an animal or a thing out of another film stands in this one", symbol: "plus.square.on.square", on: any) { self.choosing = true },
             Order(title: "Point and change", note: "click something and say what should be different", symbol: "cursorarrow.rays", keys: "P", on: any) { self.mode = .film; self.pointing = true },
             Order(title: "Finish the drafts", note: "draw what is in the film at full quality", symbol: "wand.and.rays", on: drafts > 0) { self.finish() },
             Order(title: "Split at the playhead", symbol: "scissors", keys: "S", on: any) { self.split() },

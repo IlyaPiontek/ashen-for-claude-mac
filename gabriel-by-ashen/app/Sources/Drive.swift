@@ -94,6 +94,17 @@ import SwiftUI
         case "finish": r.finish(); await until { e.jobs.isEmpty }
         case "point": let p = rest.split(separator: " ").compactMap { Double($0) }; r.pointing = true; r.point(p[0], p[1]); try? await Task.sleep(for: .milliseconds(100)); await until(30) { r.change.busy == nil && r.change.spot?.title != "Looking" && (r.change.before != nil || r.change.trouble != nil) }; print("at \(r.change.spot?.name ?? "-") \(r.change.fields.count) fields \(r.change.trouble ?? "")")
         case "set": r.staging = rest != "off"; if r.staging { await until(120) { r.onSet.settled && r.onSet.picture != nil || r.onSet.trouble != nil } }; print("set \(r.onSet.seconds) s, room \(r.onSet.room), \(r.onSet.put.lamps.count) lamps, view \(r.onSet.view.eye) \(r.onSet.view.fov), trouble \(r.onSet.trouble ?? "-")")
+        case "shelf!": r.choosing = rest != "off"; if r.choosing { try? await Task.sleep(for: .seconds(1)); await until(400) { Shelf.shared.busy == nil }; for x in Shelf.shared.reels { print("reel \(x.title) | \(x.place) | \(x.elements.map { "\($0.name) \($0.kind)" }.joined(separator: ", ")) | \(x.pictures.count) \(x.trouble ?? "")") } }
+        case "invite":                                // film | element | x y
+            let p = rest.split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) }, at = p[2].split(separator: " ").compactMap { Double($0) }
+            guard let reel = Shelf.shared.reels.first(where: { $0.title == p[0] }), let el = reel.elements.first(where: { $0.name == p[1] }) else { print("no \(p)"); return }
+            let t = Date(), many = r.onSet.put.guests?.count ?? 0; r.invite(Invite(title: el.name, film: reel.title, path: reel.id, only: el.only, kind: el.kind, best: el.at))
+            await until(120) { r.onSet.placing != nil && r.onSet.settled && r.onSet.picture != nil }
+            await until(60) { !r.boxes.busy }
+            r.onSet.tap(at[0], at[1]); try? await Task.sleep(for: .milliseconds(200)); await until(120) { r.onSet.busy == nil && r.onSet.settled && ((r.onSet.put.guests?.count ?? 0) > many || r.onSet.trouble != nil) }
+            print("invited \(r.onSet.put.guests ?? []) in \(Date().timeIntervalSince(t)) s, trouble \(r.onSet.trouble ?? r.trouble ?? "-")")
+        case "guest": let p = rest.split(separator: " ").map(String.init), v = p.count > 1 ? Double(p[1]) ?? 0 : 0; if let id = r.onSet.chosen { switch p[0] { case "scale": r.onSet.guest(id, "scale") { $0.scale = v }; case "turn": r.onSet.guest(id, "turn") { $0.heading = v }; case "twin": r.onSet.twin(id); case "remove": r.onSet.remove(id); case "free": r.onSet.free(id); default: break } }; await until(60) { r.onSet.settled }; print("guests \((r.onSet.put.guests ?? []).map { "\($0.id) \($0.position) \($0.scale) \($0.heading) on \($0.on ?? "-")" }) trouble \(r.onSet.trouble ?? "-")")
+        case "arrange": r.arrange(rest); await until(60) { r.onSet.settled && r.onSet.picture != nil }; print("arrange \(r.onSet.chosen ?? "-")")
         case "part": r.onSet.part = OnSet.Part(rawValue: rest) ?? .camera
         case "stand": r.onSet.stand(OnSet.From(rawValue: rest) ?? .front); await until(30) { r.onSet.settled }
         case "orbit": let p = rest.split(separator: " ").compactMap { Double($0) }; r.onSet.view.orbit(p[0], p[1]); await until(30) { r.onSet.settled }; print("view \(r.onSet.view)")
@@ -120,7 +131,7 @@ import SwiftUI
         case "weather": let p = rest.split(separator: " ").map(String.init); r.onSet.change { $0.weather = .init(kind: p[0], amount: Double(p[1]) ?? 1) }; await until(30) { r.onSet.settled }
         case "blow": let p = rest.split(separator: " ").compactMap { Double($0) }; r.onSet.blow(p[0], p[1]); await until(30) { r.onSet.settled }; print("wind \(r.onSet.wind)")
         case "fog": r.onSet.hidden = Double(rest) ?? 0; await until(30) { r.onSet.settled }
-        case "keepset": r.keepSet(); try? await Task.sleep(for: .seconds(2)); await until { e.jobs.isEmpty }; print("kept, trouble \(r.onSet.trouble ?? "-")")
+        case "keepset": r.keepSet(); await until(60) { !r.staging || r.onSet.trouble != nil }; try? await Task.sleep(for: .seconds(1)); await until { e.jobs.isEmpty }; print("kept, trouble \(r.onSet.trouble ?? "-")")
         case "who": r.change.who = Who(rawValue: rest) ?? .local
         case "say": r.change.words = rest; r.change.make(); await until(600) { r.change.busy == nil }; print("said \(r.change.said ?? "-") hand \(r.change.hand) trouble \(r.change.trouble ?? "-")")
         case "keep": r.keepChange(); try? await Task.sleep(for: .seconds(1)); await until { e.jobs.isEmpty }
@@ -211,6 +222,8 @@ import SwiftUI
             if let g = r.player.generator(960), let i = try? await g.image(at: r.player.moment(r.player.frame)).image { try? NSBitmapImageRep(cgImage: i).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: rest)); print("frame \(r.player.frame)") } else { print("no frame") }
         case "shot": shot(rest)
         case "bye": NSApp.terminate(nil)
+        case "front": NSApp.activate(ignoringOtherApps: true); NSApp.windows.first { $0.identifier?.rawValue == "main" }?.orderFrontRegardless(); try? await Task.sleep(for: .milliseconds(600)); print("active \(NSApp.isActive)")
+        case "record": if rest == "off" { await Recorder.shared.stop() } else { await Recorder.shared.start() }; print("record \(Recorder.shared.running) \(Recorder.shared.file?.path ?? "-") trouble \(Recorder.shared.trouble ?? "-") \(Recorder.shared.told)")
         case "click":                                 // in points from the top left of the window
             let p = rest.split(separator: " ").compactMap { Double($0) }
             guard p.count == 2, let w = NSApp.windows.first(where: { $0.identifier?.rawValue == "main" }) else { break }
