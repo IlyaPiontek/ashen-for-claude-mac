@@ -10,6 +10,8 @@ import SwiftUI
 /// One element of a scene, as engine/core/alone.py finds it.
 struct Element: Codable, Equatable, Identifiable {
     var name: String, kind: String, what: String, only: [String], count: Int, at: Double, box: [Double]?, reach: [Double]?, way: [[Double]]
+    /// Its name among those that came from other films.
+    var guest: String?
     var id: String { name }
     var symbol: String { kind == "people" ? "figure.stand" : kind == "moves" ? "figure.walk.motion" : "cube" }
     /// Whether a thing, by the name the bench has for it, is this one or a part of it.
@@ -38,7 +40,7 @@ struct Element: Codable, Equatable, Identifiable {
     /// The scene they belong to, and its text when they were found.
     private(set) var of = ""
     private var stamp = Date.distantPast, task: Task<Void, Never>?
-    private static let version = "3"
+    nonisolated private static let version = "4"
 
     func clear() { task?.cancel(); task = nil; of = ""; all = []; pictures = [:]; busy = false; trouble = nil }
     func show(_ t: Take?) {
@@ -54,32 +56,38 @@ struct Element: Codable, Equatable, Identifiable {
         task = Task {
             do {
                 try await Task.sleep(for: .milliseconds(250))
-                let key = await Task.detached { FileManager.default.contents(atPath: scene).map { d in SHA256.hash(data: d+Data((Self.version+String(format: "%.3f", shape)).utf8)).prefix(12).map { String(format: "%02x", $0) }.joined() } }.value
-                guard let key else { throw Trouble("The scene is not there any more.") }
-                let folder = Home.caches+"/Boxes/"+key, f = FileManager.default
-                var found = f.contents(atPath: folder+"/elements.json").flatMap { try? JSONDecoder().decode([Element].self, from: $0) }
-                if found == nil {
-                    let r = try await Bench.shared.ask(["do": "elements", "scene": scene, "at": 0, "shape": shape])
-                    guard let e = r["elements"], let d = try? JSONSerialization.data(withJSONObject: e), let list = try? JSONDecoder().decode([Element].self, from: d) else { throw Trouble("The scene could not be sorted into its elements.") }
-                    try? f.createDirectory(atPath: folder, withIntermediateDirectories: true)
-                    try? JSONEncoder().encode(list).write(to: URL(fileURLWithPath: folder+"/elements.json"))
-                    found = list
-                }
-                try Task.checkCancellation()
-                let old = pictures
-                all = found!; pictures = same ? old.filter { k, _ in found!.contains { $0.name == k } } : [:]
-                for (k, e) in found!.enumerated() {
-                    let file = folder+"/\(k).jpg"
-                    if !f.fileExists(atPath: file) {
-                        let w = shape >= 1 ? 480.0 : (480*shape/2).rounded()*2, h = shape >= 1 ? (480/shape/2).rounded()*2 : 480
-                        _ = try? await Bench.shared.ask(["do": "look", "scene": scene, "at": e.at, "size": [Int(w), Int(h)], "shape": shape, "out": file, "only": e.only, "small": true, "bright": true, "quick": true, "box": Self.around(e.box, 1.16).map(\.self)])
-                    }
-                    try Task.checkCancellation()
-                    if let i = await Task.detached(operation: { Self.read(file) }).value, !Task.isCancelled { pictures[e.name] = i }
-                }
+                try await Self.gather(scene, shape, .shared) { found in
+                    let old = self.pictures
+                    self.all = found; self.pictures = same ? old.filter { k, _ in found.contains { $0.name == k } } : [:]
+                } seen: { n, i in self.pictures[n] = i }
                 Self.tidy()
             } catch is CancellationError { return } catch { all = []; pictures = [:]; trouble = error.localizedDescription }
             if !Task.isCancelled { busy = false }
+        }
+    }
+    /// Sorts a scene into its elements and draws each of them. What was found once is read from the cache.
+    static func gather(_ scene: String, _ shape: Double, _ bench: Bench, want: (Element) -> Bool = { _ in true }, found told: ([Element]) -> Void, seen: (String, CGImage) -> Void) async throws {
+        let key = await Task.detached { FileManager.default.contents(atPath: scene).map { d in SHA256.hash(data: d+Data((Self.version+String(format: "%.3f", shape)).utf8)).prefix(12).map { String(format: "%02x", $0) }.joined() } }.value
+        guard let key else { throw Trouble("The scene is not there any more.") }
+        let folder = Home.caches+"/Boxes/"+key, f = FileManager.default
+        var found = f.contents(atPath: folder+"/elements.json").flatMap { try? JSONDecoder().decode([Element].self, from: $0) }
+        if found == nil {
+            let r = try await bench.ask(["do": "elements", "scene": scene, "at": 0, "shape": shape])
+            guard let e = r["elements"], let d = try? JSONSerialization.data(withJSONObject: e), let list = try? JSONDecoder().decode([Element].self, from: d) else { throw Trouble("The scene could not be sorted into its elements.") }
+            try? f.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            try? JSONEncoder().encode(list).write(to: URL(fileURLWithPath: folder+"/elements.json"))
+            found = list
+        }
+        try Task.checkCancellation()
+        told(found!)
+        for (k, e) in found!.enumerated() where want(e) {
+            let file = folder+"/\(k).jpg"
+            if !f.fileExists(atPath: file) {
+                let w = shape >= 1 ? 480.0 : (480*shape/2).rounded()*2, h = shape >= 1 ? (480/shape/2).rounded()*2 : 480
+                _ = try? await bench.ask(["do": "look", "scene": scene, "at": e.at, "size": [Int(w), Int(h)], "shape": shape, "out": file, "only": e.only, "small": true, "bright": true, "quick": true, "box": Self.around(e.box, 1.16).map(\.self)])
+            }
+            try Task.checkCancellation()
+            if let i = await Task.detached(operation: { Self.read(file) }).value, !Task.isCancelled { seen(e.name, i) }
         }
     }
     func holder(of thing: String) -> Element? { all.first { $0.holds(thing) } }
@@ -96,11 +104,11 @@ struct Element: Codable, Equatable, Identifiable {
         guard let d = FileManager.default.contents(atPath: p), let s = CGImageSourceCreateWithData(d as CFData, nil) else { return nil }
         return CGImageSourceCreateThumbnailAtIndex(s, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 360, kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
     }
-    /// The boxes of the last sixty scenes stay.
+    /// The boxes of the last two hundred scenes stay.
     private static func tidy() {
         let f = FileManager.default, top = Home.caches+"/Boxes"
         let all = ((try? f.contentsOfDirectory(atPath: top)) ?? []).compactMap { n in ((try? f.attributesOfItem(atPath: top+"/"+n))?[.modificationDate] as? Date).map { ($0, top+"/"+n) } }.sorted { $0.0 > $1.0 }
-        for (_, p) in all.dropFirst(60) { try? f.removeItem(atPath: p) }
+        for (_, p) in all.dropFirst(200) { try? f.removeItem(atPath: p) }
     }
 }
 
@@ -376,6 +384,7 @@ extension Room {
     /// Takes one element out of the film.
     func isolate(_ e: Element) {
         if let a = alone { a.open(e); return }
+        if let g = e.guest { arrange(g); return }                         // what came from another film is placed here, and changed there
         guard change.busy == nil, let u = under(player.frame), u.take.renderer == "studio" else { return }
         player.pause()
         Task {

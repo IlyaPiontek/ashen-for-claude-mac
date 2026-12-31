@@ -193,7 +193,8 @@ struct Simple: View {
                     Strip(room: room, player: player, inventor: inventor, adding: $room.adding)
                 }
             }
-            if talk.open, !room.film.isEmpty { EasyPanel(room: room, player: player, change: room.change, engine: engine, talk: talk).frame(width: 340).transition(.move(edge: .trailing)) }
+            if room.staging { ArrangePanel(room: room, set: room.onSet).frame(width: 340) }
+            else if talk.open, !room.film.isEmpty { EasyPanel(room: room, player: player, change: room.change, engine: engine, talk: talk).frame(width: 340).transition(.move(edge: .trailing)) }
         }.background(Color.line).animation(.easeOut(duration: 0.18), value: talk.open)
             .sheet(isPresented: $room.adding) { Wish(room: room, engine: engine, inventor: inventor, next: true) { room.adding = false }.frame(width: 640).frame(minHeight: 300) }
     }

@@ -6,6 +6,7 @@
   gabriel take SCENE [options]         draw it: Background, Front, Sound and Music, each a file of its own, ready for cutting
   gabriel take SCENE --onto TAKE --from S --to S    a stretch of an earlier take once more, better or larger. Its draft stays as it is
   gabriel still SCENE --at SECONDS     one picture. With --only NAME,NAME just these things, on black
+  gabriel check SCENE                  what a viewer would not believe: people made of shapes, water like glass, things that hover, and how to put it right
   gabriel serve                        for the app: takes one after another from standard input, with everything still warm
   gabriel set SCENE [--json TEXT --to PATH]    camera, lamps, weather and smoke that were put there by hand, or a new file with these
   gabriel lens FILM                    for the app: a film in a folder from anywhere, with anything on its set
@@ -706,6 +707,32 @@ def one_still(args):
     return 0
 
 
+def check(args):
+    """Whether a scene looks and moves as it would in nature. In plain words, or as JSON for the app."""
+    scene = find(args.scene)
+    if scene["renderer"] == "trace": found = []
+    else:
+        with tempfile.TemporaryFile("w+") as log:
+            bench = start(studio("bench"), around(), log)
+            watched(bench)
+            try:
+                bench.stdin.write(json.dumps(dict(do="check", scene=scene["path"], at=0, size=[960, 540]))+"\n")
+                bench.stdin.flush()
+                told = json.loads(bench.stdout.readline() or "{}")
+            except (OSError, ValueError): told = {}
+            finally:
+                bench.stdin.close()
+                bench.wait()
+            log.seek(0)
+            if "found" not in told: raise Trouble(told.get("no") or words(log.read()) or "The scene could not be looked through.")
+            found = told["found"]
+    if args.json: print(json.dumps(found, ensure_ascii=False))
+    elif not found: print("Nothing found. Look at it with your own eyes too.")
+    else:
+        for n, f in enumerate(found, 1): print(f"{n}. {f['what']}\n   {f['fix']}".rstrip())
+    return 0
+
+
 def pick(args):
     scene = find(args.scene)
     if scene["renderer"] != "trace": raise Trouble("Ask the bench about studio scenes: gabriel bench")
@@ -831,6 +858,8 @@ def main(argv):
     s = sub.add_parser("still")
     s.add_argument("scene"), s.add_argument("--at", type=float, default=0), s.add_argument("--size", choices=SIZES, default="hd"), s.add_argument("--out")
     s.add_argument("--only", help="names of things, with commas. Only these are drawn, on black")
+    h = sub.add_parser("check")
+    h.add_argument("scene"), h.add_argument("--json", action="store_true")
     k = sub.add_parser("pick")
     k.add_argument("scene"), k.add_argument("--at", type=float, default=0), k.add_argument("--spot", required=True)
     a = sub.add_parser("add")
@@ -850,6 +879,7 @@ def main(argv):
         if args.do == "take": return take(args)
         if args.do == "measure": return measure(args)
         if args.do == "still": return still(args)
+        if args.do == "check": return check(args)
         if args.do == "pick": return pick(args)
         if args.do == "add": return add(args.path, args.name)
         if args.do == "copy": return add(find(args.scene)["path"], args.name)

@@ -16,7 +16,7 @@ mkdir -p "$IN"
 
 # The studio renderer as its maker released and signed it. Without what it made while it ran here
 rsync -a --exclude '/studio/takes/*' --exclude '/studio/.build/once' --exclude '/studio/.build/*.lock' --exclude '__pycache__' --exclude '.DS_Store' engine/studio "$IN/"
-rsync -a --exclude '__pycache__' --exclude '.DS_Store' engine/core engine/media engine/thumbs engine/first engine/gabriel engine/scenes.json "$IN/"
+rsync -a --exclude '__pycache__' --exclude '.DS_Store' engine/core engine/media engine/thumbs engine/first engine/nature engine/gabriel engine/scenes.json "$IN/"
 # The path tracer with the programs of its films ready, so nobody needs Xcode to draw them
 for film in stubborn-egg heavy-feather starter; do GABRIEL_ROOT="$ROOT/engine/trace" GABRIEL_FILM=$film engine/trace/gabriel build > /dev/null; done
 rsync -a --exclude '/trace/out' --exclude '/trace/build' --exclude '/trace/given' --exclude '/trace/app' --exclude '.DS_Store' --exclude '__pycache__' engine/trace "$IN/"

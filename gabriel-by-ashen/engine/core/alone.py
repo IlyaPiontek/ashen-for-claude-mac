@@ -13,6 +13,8 @@ from studio.direct import Script
 from studio.quality import OPTIONS
 from studio.render import optics, plain
 
+import added  # noqa: F401, elements from other films and what nature does
+
 PEOPLE = ("person", "measured", "crowd", "figure", "people")
 ALIVE = ("hound", "herd", "creature", "creatures", "horse", "bird", "birds", "flock", "fish", "cat", "dog", "deer")
 # Words that say where or what like something is, and not what it is
@@ -111,8 +113,9 @@ def elements(ready, ask):
             if len(reach): room.setdefault(key, {})[end*share] = reach.min(0), reach.max(0)
             box = bench.boxed(reach, seen)
             if box: best.setdefault(key, []).append((end*share, box))
-    out = []
-    for title, kind, heads in sorted_out([(k, *rows[k]) for k in order]):
+    import guests
+    out, come = [], {r["id"]: r for r in guests.rows_of(shot)}
+    for title, kind, heads in sorted_out([(k, *rows[k]) for k in order if k.split(".")[0] not in come])+[[r["title"], r["kind"], [n]] for n, r in come.items() if any(k.split(".")[0] == n for k in order)]:
         asked = frozenset(heads)
         keys = [k for k in order if matching(rows[k][0], asked)]
         when = {}
@@ -136,9 +139,10 @@ def elements(ready, ask):
         reach = [min(b[0] for b in when.values()), min(b[1] for b in when.values()), max(b[2] for b in when.values()), max(b[3] for b in when.values())] if when else None
         named = [k if rows[k][0] == k else None for k in keys]
         only = heads if all(named) else keys           # things that go by a number are asked for by it
+        guest = come.get(heads[0]) if len(heads) == 1 else None
         moving = kind in PEOPLE+ALIVE or any(k in alive for k in keys)
         thin = all(rows[k][1] in ("swarm", "smoke", "fog", "haze", "cloud", "fire") for k in keys) and len(keys) == 1
-        out.append(dict(name=title, kind="people" if kind in PEOPLE+ALIVE else "moves" if moving else "still", what=str(kind), only=only, count=len(keys), at=round(float(at), 3), box=box, reach=reach, way=way, thin=thin))
+        out.append(dict(name=title, **({"guest": guest["id"]} if guest else {}), kind="people" if kind in PEOPLE+ALIVE+("people",) else "moves" if moving else "still", what=str(kind), only=only, count=len(keys), at=round(float(at), 3), box=box, reach=reach, way=way, thin=thin))
     rank = {"people": 0, "moves": 1, "still": 2}
     size = lambda e: (e["box"][2]-e["box"][0])*(e["box"][3]-e["box"][1]) if e["box"] else -1
     out.sort(key=lambda e: (rank[e["kind"]], e["box"] is None, e.pop("thin"), size(e) > .8, -size(e)))
@@ -161,6 +165,7 @@ class Alone(closer.Closer):
     def _create_renderer(self):
         import gabriel_layers as layers
         size, name = self.size, self.made["name"]
+        self.hooked = layers.hooks_of(self.shot)
         self.renderer = self.made["renderer_type"](*size, 1024 if name == "draft" else 3072 if max(size) > 2600 else 2048, source=layers.shader(layers.hooks_of(self.shot)), **self.made["settings"])
         self.report["shader"] = self.renderer.shader_sha256
 
@@ -197,6 +202,23 @@ class Alone(closer.Closer):
     def titles(self, t): return ()
 
 
+def hooks_of(shot):
+    import gabriel_layers as layers
+    return layers.hooks_of(shot)
+
+
+def _as_in_the_film(self):
+    """A picture of one moment is drawn with the same shader as the film: the same rays to lamps, the same wind on the water."""
+    import gabriel_layers as layers
+    self.hooked = layers.hooks_of(self.shot)
+    size, name = self.size, self.made["name"]
+    self.renderer = self.made["renderer_type"](*size, 1024 if name == "draft" else 3072 if max(size) > 2600 else 2048, source=layers.plain(layers.hooks_of(self.shot)), **self.made["settings"])
+    self.report["shader"] = self.renderer.shader_sha256
+
+
+closer.Closer._create_renderer = _as_in_the_film
+
+
 def on_black(pixels):
     """The finished picture times how much of each dot is covered by what was asked for. Eight bits, ready to be looked at."""
     low = pixels & 63
@@ -219,7 +241,27 @@ def lifted(picture):
 
 class Table(closer.Ready):
     """The bench, which can also show some things by themselves."""
-    only, small = frozenset(), False
+    only, small, guests = frozenset(), False, None
+
+    def open(self, ask):
+        """The scene, with the guests that somebody has in the hand just now."""
+        out, rows = super().open(ask), ask.get("guests")
+        self.shot._quick = bool(ask.get("quick"))
+        if vars(self.shot).get("_guests") != rows:
+            if rows is None: vars(self.shot).pop("_guests", None)
+            else: self.shot._guests = rows
+            self.sheet = None
+            # While somebody pushes a guest around, the pattern on it may stay where it was for a moment. A new shader takes seconds
+            now, quick = hooks_of(self.shot), bool(ask.get("quick"))
+            kind = lambda hooks: re.sub(r"[-0-9.]+(e[-+]?\d+)?f?", "", str(hooks))
+            for key in [k for k, d in self.draws.items() if d.hooked != now and not (quick and kind(d.hooked) == kind(now)) and not (k[2] in (True, "alone quick", "alone small") and kind(d.hooked) == kind(now))]: self.draws.pop(key).__exit__(None, None, None)
+            for draw in self.draws.values(): draw.next_pose, draw.frozen, draw.near = None, None, {}
+        return out
+
+    def guests_of(self, ask):
+        import guests
+        with self.home: self.open(ask)
+        return guests.rows_of(self.shot)
 
     def drawing(self, size, quick=False):
         quick = quick is True or quick in ("alone quick", "alone small")

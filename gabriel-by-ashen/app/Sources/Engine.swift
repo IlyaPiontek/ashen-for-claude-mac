@@ -332,6 +332,9 @@ final class Gathered: @unchecked Sendable {
         }
     }
     func send() async {
+        #if DRIVE
+        guard ProcessInfo.processInfo.environment["GABRIEL_SEND"] == "yes" else { return }        // what is only tried out stays here
+        #endif
         guard !repoBusy else { return }
         repoBusy = true; repoTrouble = nil
         defer { repoBusy = false }

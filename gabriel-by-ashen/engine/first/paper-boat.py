@@ -52,21 +52,23 @@ SHIPS = np.array([(-2.3, 4.2, 0), (-1.0, 6.4, 1), (.7, 5.2, 2), (2.1, 7.6, 3), (
 
 
 def build(s, t):
-    x, bob, roll = -.42+.14*t, .012*sin(t*1.9), 2.2*sin(t*1.5+.4)
+    x, bob = -.42+.14*t, 0.                            # how it rides on the water comes from the water, see s.float below
     s.camera((-.16+.05*t, -3.05+.03*t, .62), (x*.55+.05, .1, .27), 33, near=.05, focus=3.05)
     s.light((-.27, .955, .118), power=1.7, color=(1, .56, .30), ambient=.46, fog=.017, horizon=(.96, .46, .27), zenith=(.10, .14, .36))
-    s.water(0, 160, color="#0c1a2b", roughness=.13)
+    s.world(hour=19.6, wind=(.7, .25), temperature=17)
+    s.water("calm", color="#0c1a2b", waves=.5)
     s.mesh(*FAR, color="#4a3350", pos=(0, 46, 0), name="far hills", shadow=False)
     s.mesh(*NEAR, color="#171a30", pos=(0, 30, 0), name="hills", shadow=False)
     # the boat and its light
-    s.mesh(*BOAT, color="#e9e4d8", pos=(x, 0, bob-.035), rot=(roll, 1.4*sin(t*1.9+1), 7+3*sin(t*.8)), name="paper boat", roughness=.85)
+    boat = s.mesh(*BOAT, color="#e9e4d8", pos=(x, 0, bob-.035), rot=(0, 0, 7+3*sin(t*.8)), name="paper boat", roughness=.85)
     a = np.radians(7+3*sin(t*.8)); lamp = (x-.37*cos(a), -.37*sin(a), .185+bob)
-    s.add("cylinder", "#ffb45e", lamp, (.062, .062, .15), name="lantern", emission=2.2+.25*sin(t*9), shadow=False)
-    s.add("cylinder", "#3a2a1c", (lamp[0], lamp[1], lamp[2]+.147), (.068, .068, .016), name="lantern lid", roughness=.6)
+    light = s.add("cylinder", "#ffb45e", lamp, (.062, .062, .15), name="lantern", emission=2.2+.25*sin(t*9), shadow=False)
+    lid = s.add("cylinder", "#3a2a1c", (lamp[0], lamp[1], lamp[2]+.147), (.068, .068, .016), name="lantern lid", roughness=.6)
+    s.float([o for o in (boat, light, lid)], sink=.035)
     s.lamp((lamp[0], lamp[1], lamp[2]+.09), "#ff9d45", 1.5+.10*sin(t*9), .06)
     # what lies on the water
     for k, (px, py, r) in enumerate(PADS):
-        s.mesh(*PAD, color="#3f6b45" if k % 3 else "#557a3f", pos=(px, py, .004+.004*sin(t*1.3+k)), scale=(r, r, r), rot=(0, 0, k*77), name=f"lily pad {k+1}", roughness=.5)
+        s.mesh(*PAD, color="#3f6b45" if k % 3 else "#557a3f", pos=(px, py, .004), scale=(r, r, r), rot=(0, 0, k*77), name=f"lily pad {k+1}", roughness=.5)
     for k in (0, 4):
         px, py, r = PADS[k]
         for j in range(12):

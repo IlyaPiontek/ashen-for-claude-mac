@@ -19,7 +19,7 @@ from gabriel_layers import Layer, called, in_front, stepped
 import stage
 
 ACTORS = ("person", "measured", "crowd", "car", "sculpture", "figure", "model")
-VERSION = 7                                           # goes into the names of kept backgrounds. Count up when pictures would differ
+VERSION = 8                                           # goes into the names of kept backgrounds. Count up when pictures would differ
 
 
 def opened(path):
@@ -39,6 +39,10 @@ def look_over(shot):
         for i, o in enumerate(scene.objects):
             name = called(o, names[i] if i < len(names) else None).split(".batch")[0]
             if not name: continue
+            # Land and what grows on it are cut anew for every view. That is no moving
+            if any(getattr(o.mesh, k, None) is not None for k in ("rule", "grove")) or getattr(o, "_nature_tag", None) == "water":
+                looks.setdefault(name, {})
+                continue
             if hasattr(o, "records"): place = o.records[:, :12].copy()
             else: place = np.append(np.ravel(o.transform), np.ravel(o.position)).astype(float)
             shape = getattr(o.mesh, "bones", None)
@@ -210,6 +214,9 @@ def draw(order, say):
     told = look_over(shot)
     whole_only = order.get("whole")
     front = [] if whole_only else movers(told) if order.get("front") is None else order["front"] if order.get("by_hand") else settled(order["front"], told)
+    if front and not order.get("by_hand"):
+        import natural
+        if "splash" not in front and natural.wants(shot) and any(natural.of_all(shot)["falls"]): front = [*front, "splash"]      # it belongs to what falls in
     size, fps = order["size"], order["fps"]
     w, h = dimensions(shot.data, size)
     count = max(1, round(shot.data["duration"]*fps))

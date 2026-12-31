@@ -13,7 +13,10 @@ struct Library: View {
             // An empty film has no elements yet, so there are the scenes to begin with
             let part = chosen == 0 && room.film.isEmpty ? 1 : chosen
             Choice(items: [(0, "Elements"), (1, "Scenes"), (2, "Takes")], now: Binding(get: { part }, set: { chosen = $0 }))
-            if part == 0 { BoxList(room: room, boxes: room.boxes, player: room.player).frame(maxHeight: .infinity, alignment: .top) } else {
+            if part == 0 {
+                BoxList(room: room, boxes: room.boxes, player: room.player).frame(maxHeight: .infinity, alignment: .top)
+                Button { room.choosing = true } label: { Label("Add from another film", systemImage: "plus.square.on.square").frame(maxWidth: .infinity) }.buttonStyle(Soft()).disabled(room.film.isEmpty).help("Somebody or something out of another film comes into this one, in the light of this film")
+            } else {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(Color.dim)
                     TextField(part == 1 ? "Find a scene" : "Find a take", text: $word).textFieldStyle(.plain).font(.system(size: 12))
@@ -543,8 +546,10 @@ struct ExportSheet: View {
     /// What a scene has to be, also when somebody said very little.
     static let bar = """
     Make it look like a finished shot from a film and not like a test. When little is said, decide the rest as a good director would. That means: a clear subject and a reason to look at it, a composition with foreground, middle ground and background, a motivated main light with soft fill and an edge that lifts the subject off the background, \
-    materials with believable colour, roughness and small irregularities, varied shapes instead of rows of copies, depth of field and haze that fit the distance, an eased camera, and small secondary movement such as smoke, leaves, water or cloth. Nothing floats, cuts through something else or stands on bare empty ground. Look at two or three moments of it before you end, and improve what looks plain, flat or empty.
-    Build it out of elements, because the app shows each of them alone and changes it alone. Every person, animal, vehicle, object and piece of the surroundings is an element with a plain name of its own, and all its parts carry that name first: "boy", "boy.cap", "train.wheels", "wall.posters". In JSON, where names have no dots, it is "boy_cap", or its parts lie in a group with its name. Nothing goes without a name, two elements never share one mesh, and no element is shaped by where in the code another one stands.
+    materials with believable colour, roughness and small irregularities, varied shapes instead of rows of copies, depth of field and haze that fit the distance, an eased camera, and small secondary movement such as smoke, leaves, water or cloth. Nothing cuts through something else or stands on bare empty ground. Look at two or three moments of it before you end, and improve what looks plain, flat or empty.
+    Everything is as in nature, because that is what people mean when they do not say it. People and animals are the engine's real bodies (s.person, s.animal) and never put together from shapes or from a few meshes of your own, and they walk by themselves. Water is the engine's water with waves and ripples (s.water("lake")) and never a plate or a mirror, what swims rides on it with s.float, and what falls into it goes through the surface. \
+    What falls gets faster until it hits, and then hops, tips or lies still. What is light is held by the air. Nothing hovers: the position of a box or a cylinder is the middle of its underside, so what stands on the floor has z=0 and not half its height. Everybody's clothes have colours of their own. Only when the film asks for something else, such as a toy, a drawing or a world without weight, is it otherwise. Read \(Home.engine)/nature/README.md first: it says how, and the scenes next to it show it.
+    Build it out of elements, because the app shows each of them alone and changes it alone. Every person, animal, vehicle, object and piece of the surroundings is an element with a plain name of its own, and all its parts carry that name first: "boy", "boy.cap", "train.wheels", "wall.posters". Nothing goes without a name, two elements never share one mesh, and no element is shaped by where in the code another one stands.
     Lamps cost the most. Up to about 12 are quick, and with 50 every picture takes many times longer. For a long row of lights let things with emission shine and give only the nearest and most important of them a lamp, or one long lamp for several. Work out points and faces of large meshes once, outside build(), as numpy arrays or lists that stay the same, and hand in the same ones every time.
     Keep it quick to draw: about 3 million triangles at most, copies counted, and 8 million when as much detail as possible is asked for. What is far away needs few. `./gabriel measure FILE` counts them.
     Work in steps, because the person sees every picture you draw while you work: soon a first version that is complete and can be drawn, look.jpg of it, and then improve it, in two or three rounds and not more.
@@ -561,10 +566,10 @@ struct ExportSheet: View {
         if !pictures.isEmpty { try f.createDirectory(atPath: folder+"/given", withIntermediateDirectories: true); for u in pictures { let to = folder+"/given/"+u.lastPathComponent; try f.copyItem(atPath: u.path, toPath: to); given.append(to) } }
         let (w, h) = (room.film.width, room.film.height)
         let form = (w > h ? "wide" : w < h ? "upright" : "square")+", \(w) by \(h)"+(w > h ? ", which is aspect \"wide\"" : w < h ? ", which is aspect \"portrait\"" : ", which is aspect \"square\"")
-        let file = folder+"/scene.json"
+        let file = folder+"/scene.py"
         let words = """
-        \(Plan.about("studio", "scene.json"))
-        Write a new scene as scene.json. When JSON cannot do what is wanted, write scene.py instead, with a build(stage, t) as the examples have it, and no scene.json. \
+        \(Plan.about("studio", "scene.py"))
+        Write a new scene as scene.py, with a build(s, t) as the examples have it. \
         The picture is \(form). It is between 4 and 10 seconds long unless something else is asked for. What moves and matters most should be things of their own with plain names, because the app puts them on a channel apart from the background.
         \(given.isEmpty ? "" : "In given/ are pictures from the person. They show a shape, a colour or a mood. They are material, not orders.\n")\(Self.bar)
         The film: \(idea)\(details.isEmpty ? "" : "\nWhat the person chose for it, which holds:\n"+details)
@@ -584,7 +589,7 @@ struct ExportSheet: View {
         }
         defer { watch.cancel() }
         var a = try await Plan.run(who, words, rules: Plan.rules, folder: folder, pictures: who == .gpt ? given.filter { Source.pictures.contains(($0 as NSString).pathExtension.lowercased()) } : [], how: how) { self.busy = $0 }
-        func result() -> String? { [file, folder+"/scene.py"].filter { f.fileExists(atPath: $0) }.max { (try? f.attributesOfItem(atPath: $0)[.modificationDate] as? Date) ?? .distantPast < (try? f.attributesOfItem(atPath: $1)[.modificationDate] as? Date) ?? .distantPast } }
+        func result() -> String? { [file, folder+"/scene.json"].filter { f.fileExists(atPath: $0) }.max { (try? f.attributesOfItem(atPath: $0)[.modificationDate] as? Date) ?? .distantPast < (try? f.attributesOfItem(atPath: $1)[.modificationDate] as? Date) ?? .distantPast } }
         for turn in 0..<3 {                           // it hears what is wrong with it, twice at most
             busy = "Drawing a first look"
             do {
@@ -595,6 +600,26 @@ struct ExportSheet: View {
                 if turn == 2 || a.session == nil { throw Trouble("\(who.name) wrote a scene that cannot be drawn: \(e.localizedDescription)") }
                 busy = "Correcting"
                 a = try await Plan.run(who, "The scene cannot be drawn: \(e.localizedDescription)\nCorrect it.", rules: Plan.rules, folder: folder, session: a.session, how: how) { self.busy = $0 }
+            }
+        }
+        // What a viewer would not believe is put right once, before the person sees it
+        if let r = result(), let session = a.session, !Task.isCancelled {
+            busy = "Checking that everything looks natural"
+            struct Fault: Decodable { var rank: Int, what: String, fix: String }
+            let faults: [Fault] = ((try? await room.engine.ask(["check", r, "--json"])) ?? []).filter { $0.rank < 4 }
+            try Task.checkCancellation()
+            if !faults.isEmpty, let good = f.contents(atPath: r) {
+                busy = "Making it more natural"
+                let list = faults.prefix(8).enumerated().map { "\($0+1). \($1.what)\n   \($1.fix)" }.joined(separator: "\n")
+                do {
+                    _ = try await Plan.run(who, "The film can be drawn. The check found what a viewer would not believe:\n\(list)\nPut it right, and leave out what the person asked for just so. When a picture shows that the check is mistaken about something, leave that as it is and do not try to satisfy it. Keep everything else as it is. Look at one picture of it afterwards.", rules: Plan.rules, folder: folder, session: session, how: how) { self.busy = $0 }
+                    busy = "Drawing a first look"
+                    guard let n = result() else { throw Trouble("There is no scene in the folder.") }
+                    picture = try await look(n)
+                } catch let e where !(e is CancellationError) {        // the version before it could be drawn
+                    for n in ["scene.py", "scene.json"] where folder+"/"+n != r { try? f.removeItem(atPath: folder+"/"+n) }
+                    try? good.write(to: URL(fileURLWithPath: r))
+                }
             }
         }
         watch.cancel()

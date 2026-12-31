@@ -214,7 +214,7 @@ enum Plan {
         let engine = Home.engine, how = how ?? Brain.shared.words(who)
         if who == .claude {
             args = ["-p", "--output-format", "stream-json", "--verbose", "--setting-sources", "project", "--strict-mcp-config", "--permission-mode", "acceptEdits", "--tools", "Bash,Read,Edit,Write,Glob,Grep",
-                    "--allowedTools", "Bash(./gabriel still *)", "Bash(./gabriel things *)", "Bash(./gabriel measure *)", "Read(/\(engine)/**)", "Glob(/\(engine)/**)", "Grep(/\(engine)/**)", "--append-system-prompt", rules]+how
+                    "--allowedTools", "Bash(./gabriel still *)", "Bash(./gabriel things *)", "Bash(./gabriel measure *)", "Bash(./gabriel check *)", "Read(/\(engine)/**)", "Glob(/\(engine)/**)", "Grep(/\(engine)/**)", "--append-system-prompt", rules]+how
             if let session { args += ["--resume", session] }
         } else {
             input = rules+"\n\n"+words
@@ -290,8 +290,8 @@ enum Plan {
 
     static let rules = """
     You were started from the window of the Mac app "\(Home.name)". The person directs films and does not read code. Work only on the scene in this folder. \
-    Answer at the end in the language of the person with one or two plain sentences about what is different now, without code or file names. \
-    Everything is drawn from code: no pictures can be put into it. Change only what is asked, keep names of things as they are, and keep the length of the film unless it is asked for. \
+    Answer at the end in the language of the person with one or two plain sentences about what is different now, or what a new film shows, without code or file names, and without a word about commands, checks, tools or permissions. \
+    Everything is drawn from code: no pictures can be put into it. Whatever you add is as in nature unless the person wants it otherwise: real bodies for people and animals, real water, and things that fall, float and land as they do in life. Change only what is asked, keep names of things as they are, and keep the length of the film unless it is asked for. \
     Do not commit, publish or install anything.
     """
     static func about(_ kind: String, _ file: String) -> String {
@@ -301,8 +301,8 @@ enum Plan {
         When set.json is there, the person put a camera, lamps or weather on the set by hand. It goes before what the film does itself. \
         `./gabriel still . --at SECONDS --size hd --out look.jpg` builds it and draws one moment. Look at that picture and correct what is wrong before you end.
         """ : """
-        The scene is \(file), for Ashen's studio renderer. What a scene can hold is in \(e)/studio/DIRECTING.md and \(e)/studio/STUDIO.md, with more in the other .md files there, and \(e)/studio/examples has many scenes. \
-        `./gabriel still \(file) --at SECONDS --size hd --out look.jpg` draws one moment. Look at that picture and correct what is wrong before you end. It draws one after another, never several at once, so a few well chosen moments are enough. When this command is not allowed here, check the file with care instead.
+        The scene is \(file), for Ashen's studio renderer. How people, animals, water and falling things are done so that they look natural is in \(e)/nature/README.md, with short scenes next to it. What a scene can hold is in \(e)/studio/DIRECTING.md and \(e)/studio/STUDIO.md, with more in the other .md files there, and \(e)/studio/examples has many scenes. \
+        `./gabriel still \(file) --at SECONDS --size hd --out look.jpg` draws one moment. Look at that picture and correct what is wrong before you end. It draws one after another, never several at once, so a few well chosen moments are enough. `./gabriel check \(file)` names what a viewer would not believe, such as bodies made of shapes or things that hover. Both are allowed when you run them by themselves and just as they are written here, in this folder and beginning with ./gabriel: without cd, without a pipe, && or ; and without sending the output elsewhere.
         """
     }
 }
