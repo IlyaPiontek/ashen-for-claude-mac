@@ -6,21 +6,22 @@ import SwiftUI
 struct Library: View {
     @ObservedObject var room: Room
     @ObservedObject var engine: Engine
-    @AppStorage("shelf") private var part = 2
+    @AppStorage("leftPart") private var chosen = 0
     @State private var word = ""
     var body: some View {
-        VStack(spacing: 8) {
-            Choice(items: [(2, "Projects"), (0, "Scenes"), (1, "Takes")], now: $part)
+        VStack(spacing: 9) {
+            // An empty film has no elements yet, so there are the scenes to begin with
+            let part = chosen == 0 && room.film.isEmpty ? 1 : chosen
+            Choice(items: [(0, "Elements"), (1, "Scenes"), (2, "Takes")], now: Binding(get: { part }, set: { chosen = $0 }))
+            if part == 0 { BoxList(room: room, boxes: room.boxes, player: room.player).frame(maxHeight: .infinity, alignment: .top) } else {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(Color.dim)
+                    TextField(part == 1 ? "Find a scene" : "Find a take", text: $word).textFieldStyle(.plain).font(.system(size: 12))
+                }.padding(.horizontal, 8).frame(height: 26).background(Color.ink, in: RoundedRectangle(cornerRadius: 7))
+                if part == 1 { scenes } else { takes }
+            }
             HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(Color.dim)
-                TextField(part == 2 ? "Find a project or film" : part == 0 ? "Find a scene" : "Find a take", text: $word).textFieldStyle(.plain).font(.system(size: 12))
-            }.padding(.horizontal, 8).frame(height: 26).background(Color.ink, in: RoundedRectangle(cornerRadius: 7))
-            if part == 2 { ProjectsList(room: room, projects: room.projects, word: word).frame(maxHeight: .infinity, alignment: .top) } else if part == 0 { scenes } else { takes }
-            HStack(spacing: 6) {
-                SettingsLink { Image(systemName: "gearshape") }.buttonStyle(Icon(size: 28)).help("Settings").accessibilityLabel("Settings")
-                Spacer(minLength: 0)
-                if part == 2 { Button { room.founding = Founding() } label: { Label("New project", systemImage: "folder.badge.plus") }.buttonStyle(Soft(strong: true)).help("Films, scenes, takes and exports that belong together") }
-                else { Button { room.inventing = true } label: { Label("New scene", systemImage: "sparkles") }.buttonStyle(Soft(strong: true)).help("Describe it, and Claude or ChatGPT writes it") }
+                Button { room.inventing = true } label: { Label("New scene", systemImage: "sparkles").frame(maxWidth: .infinity) }.buttonStyle(Soft(strong: room.film.isEmpty)).help("Describe it, and Claude or ChatGPT writes it")
                 Button { room.bringIn() } label: { Label("Import", systemImage: "square.and.arrow.down") }.buttonStyle(Soft()).help("Films, sounds and pictures from this Mac")
             }.padding(.bottom, 2)
         }.padding(10).background(Color.panel)
@@ -86,7 +87,7 @@ struct Card: View {
         VStack(alignment: .leading, spacing: 3) {
             Color.ink.aspectRatio(16/9, contentMode: .fit)
                 .overlay { if let image { Image(nsImage: image).resizable().scaledToFill() } else { Image(systemName: "film").foregroundStyle(Color.faint) } }
-                .clipShape(RoundedRectangle(cornerRadius: 6)).overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(over ? Color.gold : .clear, lineWidth: 1.5))
+                .clipShape(RoundedRectangle(cornerRadius: 6)).overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(over ? Color.accent : .clear, lineWidth: 1.5))
             Text(title).font(.system(size: 11, weight: .medium)).foregroundStyle(Color.egg).lineLimit(1)
             Text(note).font(.system(size: 10).monospacedDigit()).foregroundStyle(Color.dim).lineLimit(1)
         }.contentShape(Rectangle()).onHover { over = $0 }
@@ -108,15 +109,15 @@ struct AtWork: View {
         if count > 0 {
             VStack(alignment: .leading, spacing: 0) {
                 if framed { Rectangle().fill(Color.line).frame(height: 1) }
-                HStack { panel("At work"); Text(verbatim: "\(count)").font(.system(size: 10, weight: .semibold).monospacedDigit()).foregroundStyle(Color.on).padding(.horizontal, 6).frame(height: 15).background(Color.gold, in: Capsule()) }.padding(.horizontal, 12).padding(.top, 9)
+                HStack { panel("At work"); Text(verbatim: "\(count)").font(.system(size: 10, weight: .semibold).monospacedDigit()).foregroundStyle(Color.on).padding(.horizontal, 6).frame(height: 15).background(Color.accent, in: Capsule()) }.padding(.horizontal, 12).padding(.top, 9)
                 ScrollView {
                     VStack(spacing: 6) {
                         if writing { Written(room: room, inventor: inventor) }
                         ForEach(engine.jobs) { JobRow(job: $0, engine: engine) }
                         if exporter.running {
                             HStack(spacing: 9) {
-                                Image(systemName: "square.and.arrow.up").foregroundStyle(Color.gold).frame(width: 64, height: 36).background(Color.ink, in: RoundedRectangle(cornerRadius: 4))
-                                VStack(alignment: .leading, spacing: 4) { Text("Export").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.egg); ProgressView(value: exporter.done).tint(.gold).controlSize(.small); Text(exporter.what).font(.system(size: 10)).foregroundStyle(Color.dim).lineLimit(1) }
+                                Image(systemName: "square.and.arrow.up").foregroundStyle(Color.accent).frame(width: 64, height: 36).background(Color.ink, in: RoundedRectangle(cornerRadius: 4))
+                                VStack(alignment: .leading, spacing: 4) { Text("Export").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.egg); ProgressView(value: exporter.done).tint(.accent).controlSize(.small); Text(exporter.what).font(.system(size: 10)).foregroundStyle(Color.dim).lineLimit(1) }
                                 Button { exporter.stop() } label: { Image(systemName: "xmark") }.buttonStyle(Icon(size: 22)).help("Stop")
                             }.padding(7).background(Color.raised, in: RoundedRectangle(cornerRadius: 8))
                         }
@@ -134,7 +135,7 @@ struct Written: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 9) {
-                ZStack { Color.ink; if let p = inventor.picture { Image(decorative: p, scale: 1).resizable().scaledToFill() } else { Image(systemName: "sparkles").foregroundStyle(Color.gold) } }.frame(width: 64, height: 36).clipShape(RoundedRectangle(cornerRadius: 4))
+                ZStack { Color.ink; if let p = inventor.picture { Image(decorative: p, scale: 1).resizable().scaledToFill() } else { Image(systemName: "sparkles").foregroundStyle(Color.accent) } }.frame(width: 64, height: 36).clipShape(RoundedRectangle(cornerRadius: 4))
                 VStack(alignment: .leading, spacing: 3) {
                     Text(inventor.title).font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.egg).lineLimit(1)
                     if inventor.busy != nil { SwiftUI.TimelineView(.periodic(from: .now, by: 1)) { t in Text(verbatim: "\(inventor.with) is writing it, \(span(inventor.since, t.date))").font(.system(size: 10).monospacedDigit()).foregroundStyle(Color.dim).lineLimit(1) } }
@@ -165,7 +166,7 @@ struct JobRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(job.title).font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.egg).lineLimit(1)
                 if case .failed(let why) = job.state { Text(why).font(.system(size: 11)).foregroundStyle(Color.alarm).lineLimit(4).fixedSize(horizontal: false, vertical: true).textSelection(.enabled) } else {
-                    if job.total > 0 { ProgressView(value: job.share).tint(.gold).controlSize(.small) }
+                    if job.total > 0 { ProgressView(value: job.share).tint(.accent).controlSize(.small) }
                     Text(line).font(.system(size: 10).monospacedDigit()).foregroundStyle(Color.dim).lineLimit(1)
                 }
             }
@@ -238,7 +239,7 @@ struct FilmPanel: View {
         }
         VStack(alignment: .leading, spacing: 6) {
             panel("Good to know")
-            ForEach(["Drag a scene from the left into a channel", "Space plays, arrows go frame by frame", "S cuts at the playhead", "Hold Command and scroll to see single frames"], id: \.self) { t in Text(t).font(.system(size: 11)).foregroundStyle(Color.dim).fixedSize(horizontal: false, vertical: true) }
+            ForEach(["Click an element on the left, or twice in the picture, to work on it alone", "Drag a scene from the left into a channel", "Space plays, arrows go frame by frame", "S cuts at the playhead", "Hold Command and scroll to see single frames"], id: \.self) { t in Text(t).font(.system(size: 11)).foregroundStyle(Color.dim).fixedSize(horizontal: false, vertical: true) }
         }
     }
 }
@@ -259,7 +260,7 @@ struct ClipPanel: View {
         VStack(alignment: .leading, spacing: 6) {
             TextField("Name", text: Binding(get: { clip.name }, set: { v in set("name") { $0.name = v } })).textFieldStyle(.plain).font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.egg)
             HStack(spacing: 6) { Circle().fill((clip.role ?? channel?.role ?? .picture).color).frame(width: 7, height: 7); Text(verbatim: "\(channel?.name ?? ""), frame \(clip.start) to \(clip.end-1)").font(.system(size: 11).monospacedDigit()).foregroundStyle(Color.dim) }
-            if let o = room.film.origin(clip), clip.take != nil, !sound { Text(o.draft ? "Draft, \(o.height) lines, \(Int(o.fps.rounded())) frames a second. Finishing draws it in full." : "Final, \(o.height) lines, \(Int(o.fps.rounded())) frames a second\(o.photo ? ", photo" : "")\(o.whole ? ". Front and background are one picture until you change one of them." : "")").font(.system(size: 11)).foregroundStyle(o.draft ? Color.gold : .dim) }
+            if let o = room.film.origin(clip), clip.take != nil, !sound { Text(o.draft ? "Draft, \(o.height) lines, \(Int(o.fps.rounded())) frames a second. Finishing draws it in full." : "Final, \(o.height) lines, \(Int(o.fps.rounded())) frames a second\(o.photo ? ", photo" : "")\(o.whole ? ". Front and background are one picture until you change one of them." : "")").font(.system(size: 11)).foregroundStyle(o.draft ? Color.accent : .dim) }
             if !sound { PromptButton(room: room, prompt: Books.prompt(clip.take.flatMap { Take.now($0) }?.source)) }
         }
         if clip.words != nil { words }
@@ -343,6 +344,7 @@ struct ChangePanel: View {
                 Text(s.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.egg)
                 Text("\(s.take.title), second \(String(format: "%.2f", s.at))\(s.note.isEmpty ? "" : ", "+s.note)").font(.system(size: 11)).foregroundStyle(Color.dim)
             }
+            if let e = room.boxes.holder(of: s.name) { Button { room.isolate(e) } label: { Label("Open \(e.name) alone", systemImage: "square.dashed.inset.filled").frame(maxWidth: .infinity) }.buttonStyle(Soft(strong: true)).disabled(change.busy != nil).help("On black, with a timeline of its own. Only this is drawn while you work on it") }
             VStack(alignment: .leading, spacing: 8) {
                 panel("What should be different?")
                 TextField("Make this light warmer", text: $change.words, axis: .vertical).lineLimit(2...5).textFieldStyle(.plain).font(.system(size: 13)).padding(8).background(Color.ink, in: RoundedRectangle(cornerRadius: 7)).focused($typing).lines { if change.busy == nil, !change.words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { change.make() } }
@@ -488,7 +490,7 @@ struct ExportSheet: View {
             Text("Export").font(.system(size: 18, weight: .semibold)).foregroundStyle(Color.egg)
             VStack(spacing: 4) { ForEach(Format.allCases) { f in
                 Button { format = f } label: {
-                    HStack(alignment: .top, spacing: 10) { Image(systemName: format == f ? "largecircle.fill.circle" : "circle").foregroundStyle(format == f ? Color.gold : .faint)
+                    HStack(alignment: .top, spacing: 10) { Image(systemName: format == f ? "largecircle.fill.circle" : "circle").foregroundStyle(format == f ? Color.accent : .faint)
                         VStack(alignment: .leading, spacing: 2) { Text(f.name).font(.system(size: 13, weight: .medium)).foregroundStyle(Color.egg); Text(f.about).font(.system(size: 11)).foregroundStyle(Color.dim) }; Spacer() }.padding(8).background(format == f ? Color.raised : .clear, in: RoundedRectangle(cornerRadius: 7)).contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityAddTraits(format == f ? .isSelected : [])
             } }
@@ -542,6 +544,7 @@ struct ExportSheet: View {
     static let bar = """
     Make it look like a finished shot from a film and not like a test. When little is said, decide the rest as a good director would. That means: a clear subject and a reason to look at it, a composition with foreground, middle ground and background, a motivated main light with soft fill and an edge that lifts the subject off the background, \
     materials with believable colour, roughness and small irregularities, varied shapes instead of rows of copies, depth of field and haze that fit the distance, an eased camera, and small secondary movement such as smoke, leaves, water or cloth. Nothing floats, cuts through something else or stands on bare empty ground. Look at two or three moments of it before you end, and improve what looks plain, flat or empty.
+    Build it out of elements, because the app shows each of them alone and changes it alone. Every person, animal, vehicle, object and piece of the surroundings is an element with a plain name of its own, and all its parts carry that name first: "boy", "boy.cap", "train.wheels", "wall.posters". In JSON, where names have no dots, it is "boy_cap", or its parts lie in a group with its name. Nothing goes without a name, two elements never share one mesh, and no element is shaped by where in the code another one stands.
     Lamps cost the most. Up to about 12 are quick, and with 50 every picture takes many times longer. For a long row of lights let things with emission shine and give only the nearest and most important of them a lamp, or one long lamp for several. Work out points and faces of large meshes once, outside build(), as numpy arrays or lists that stay the same, and hand in the same ones every time.
     Keep it quick to draw: about 3 million triangles at most, copies counted, and 8 million when as much detail as possible is asked for. What is far away needs few. `./gabriel measure FILE` counts them.
     Work in steps, because the person sees every picture you draw while you work: soon a first version that is complete and can be drawn, look.jpg of it, and then improve it, in two or three rounds and not more.

@@ -70,12 +70,12 @@ struct Palette: View {
                     ForEach(Array(list.enumerated()), id: \.offset) { k, o in
                         Button { at = k; go(list) } label: {
                             HStack(spacing: 10) {
-                                Image(systemName: o.symbol).font(.system(size: 12)).frame(width: 20).foregroundStyle(k == at ? Color.on : .gold)
+                                Image(systemName: o.symbol).font(.system(size: 12)).frame(width: 20).foregroundStyle(k == at ? Color.on : .accent)
                                 Text(o.title).font(.system(size: 13, weight: .medium)).foregroundStyle(k == at ? Color.on : .egg)
                                 if let n = o.note { Text(n).font(.system(size: 11)).foregroundStyle(k == at ? Color.on.opacity(0.7) : .dim).lineLimit(1) }
                                 Spacer(minLength: 4)
                                 Text(o.keys).font(.system(size: 11)).foregroundStyle(k == at ? Color.on.opacity(0.7) : .faint)
-                            }.padding(.horizontal, 10).frame(height: 30).background(k == at ? Color.gold : .clear, in: RoundedRectangle(cornerRadius: 6)).contentShape(Rectangle())
+                            }.padding(.horizontal, 10).frame(height: 30).background(k == at ? Color.accent : .clear, in: RoundedRectangle(cornerRadius: 6)).contentShape(Rectangle())
                         }.buttonStyle(.plain)
                     }
                     if list.isEmpty { Text("Nothing is called that").font(.system(size: 12)).foregroundStyle(Color.dim).padding(14) }
@@ -102,12 +102,12 @@ struct Guides: View {
                 for i in 1...2 { let f = Double(i)/3; p.move(to: CGPoint(x: b.minX+f*b.width, y: b.minY)); p.addLine(to: CGPoint(x: b.minX+f*b.width, y: b.maxY)); p.move(to: CGPoint(x: b.minX, y: b.minY+f*b.height)); p.addLine(to: CGPoint(x: b.maxX, y: b.minY+f*b.height)) }
                 g.stroke(p, with: .color(.white.opacity(0.45)), lineWidth: 1)
                 var c = Path(); c.move(to: CGPoint(x: b.midX-9, y: b.midY)); c.addLine(to: CGPoint(x: b.midX+9, y: b.midY)); c.move(to: CGPoint(x: b.midX, y: b.midY-9)); c.addLine(to: CGPoint(x: b.midX, y: b.midY+9))
-                g.stroke(c, with: .color(.gold), lineWidth: 1.5)
+                g.stroke(c, with: .color(.accent), lineWidth: 1.5)
             } else if let (t, d, l, r) = guide.covered, shape < 1 {
                 let free = CGRect(x: b.minX+l*b.width, y: b.minY+t*b.height, width: b.width*(1-l-r), height: b.height*(1-t-d))
                 var p = Path(b); p.addRect(free)
                 g.fill(p, with: .color(Color.alarm.opacity(0.24)), style: FillStyle(eoFill: true))
-                g.stroke(Path(free), with: .color(.gold), lineWidth: 1)
+                g.stroke(Path(free), with: .color(.accent), lineWidth: 1)
             }
         }.allowsHitTesting(false).accessibilityHidden(true)
     }

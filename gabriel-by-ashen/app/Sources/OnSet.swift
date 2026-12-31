@@ -451,7 +451,7 @@ struct SetPanel: View {
     var body: some View {
         Choice(items: OnSet.Part.allCases.map { ($0, $0.name) }, now: $set.part)
         if let b = set.busy { HStack { ProgressView().controlSize(.small); Text(b).font(.system(size: 11)).foregroundStyle(Color.dim) } }
-        if let p = set.placing { HStack { Image(systemName: "scope").foregroundStyle(Color.gold); Text(p.words).font(.system(size: 12)).foregroundStyle(Color.egg); Spacer(); Button("Cancel") { set.placing = nil }.buttonStyle(Soft(small: true)) } }
+        if let p = set.placing { HStack { Image(systemName: "scope").foregroundStyle(Color.accent); Text(p.words).font(.system(size: 12)).foregroundStyle(Color.egg); Spacer(); Button("Cancel") { set.placing = nil }.buttonStyle(Soft(small: true)) } }
         if let t = set.trouble { Text(t).font(.system(size: 12)).foregroundStyle(Color.alarm).fixedSize(horizontal: false, vertical: true).textSelection(.enabled) }
         if set.take != nil {
             Group { switch set.part { case .camera: CameraPart(set: set); case .light: LightPart(set: set); case .weather: WeatherPart(set: set) } }.disabled(set.busy != nil)
@@ -527,7 +527,7 @@ private struct CameraPart: View {
             if set.put.camera.isEmpty { note("The film has its own camera. Set a key and yours takes over. With several keys at different seconds it moves from one to the next.") }
             ForEach(set.put.camera, id: \.t) { k in
                 HStack(spacing: 6) {
-                    Image(systemName: "diamond.fill").font(.system(size: 9)).foregroundStyle(abs(k.t-set.at) < 0.02 ? Color.gold : .dim)
+                    Image(systemName: "diamond.fill").font(.system(size: 9)).foregroundStyle(abs(k.t-set.at) < 0.02 ? Color.accent : .dim)
                     Button { set.view = k.shot } label: { Text("\(at(k.t))   \(Int(k.shot.millimetres(set.shape).rounded())) mm, \(metres(k.shot.distance)) away").font(.system(size: 11).monospacedDigit()).foregroundStyle(Color.egg) }.buttonStyle(.plain).help("See this one")
                     Spacer()
                     Button { set.forget(k.t) } label: { Image(systemName: "xmark") }.buttonStyle(Icon(size: 18)).accessibilityLabel("Remove the key at \(at(k.t))")
@@ -571,7 +571,7 @@ private struct LightPart: View {
                 Choice(items: [(false, "All round"), (true, set.isTrace ? "Soft box" : "Spot")], now: Binding(get: { l.aim != nil }, set: { on in set.lamp(id, "kind") { $0.aim = on ? set.view.target : nil } }))
                 HStack(spacing: 6) {
                     ColorPicker("Colour", selection: Binding(get: { Color(nsColor: NSColor(hex: l.color)) }, set: { c in set.lamp(id, "color") { $0.color = NSColor(c).hex.lowercased() } }), supportsOpacity: false).labelsHidden()
-                    ForEach(Self.whites, id: \.0) { c, n in Button { set.lamp(id, "color") { $0.color = c } } label: { Circle().fill(Color(nsColor: NSColor(hex: c))).frame(width: 18, height: 18).overlay(Circle().strokeBorder(l.color == c ? Color.gold : .clear, lineWidth: 2).padding(-3)) }.buttonStyle(.plain).help(n).accessibilityLabel(n) }
+                    ForEach(Self.whites, id: \.0) { c, n in Button { set.lamp(id, "color") { $0.color = c } } label: { Circle().fill(Color(nsColor: NSColor(hex: c))).frame(width: 18, height: 18).overlay(Circle().strokeBorder(l.color == c ? Color.accent : .clear, lineWidth: 2).padding(-3)) }.buttonStyle(.plain).help(n).accessibilityLabel(n) }
                 }.frame(height: 26)
                 grows("Brightness", l.power/(d*d)/OnSet.bright, 0.02...20, 1, { "\(Int(($0*100).rounded())) %" }) { v in set.lamp(id, "power") { $0.power = min(1000, round4(v*OnSet.bright*d*d)) } }
                 grows("Size", l.radius, d*0.004...d*0.6, d*0.05, metres) { v in set.lamp(id, "radius") { $0.radius = round4(v) } }.help("A large light makes soft shadows")
@@ -651,7 +651,7 @@ private struct Rose: View {
             func at(_ k: Double, _ t: Double = 0) -> CGPoint { CGPoint(x: c.x+cos(a+t)*r*k, y: c.y+sin(a+t)*r*k) }
             var p = Path()
             p.move(to: at(-0.7)); p.addLine(to: at(0.72)); p.move(to: at(0.38, 0.5)); p.addLine(to: at(0.74)); p.addLine(to: at(0.38, -0.5))
-            g.stroke(p, with: .color(strong > 0 ? .gold : .faint), style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+            g.stroke(p, with: .color(strong > 0 ? .accent : .faint), style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
         }
         .frame(width: 64, height: 64).contentShape(Circle())
         .gesture(DragGesture(minimumDistance: 0).onChanged { v in turn((-atan2(v.location.y-32, v.location.x-32)*180 / .pi).rounded()) })

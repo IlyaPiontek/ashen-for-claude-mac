@@ -8,12 +8,12 @@ import SwiftUI
     @StateObject private var inventor = Inventor.shared
     var body: some Scene {
         Window(Home.name, id: "main") {
-            Main(room: room, player: room.player, engine: engine, exporter: room.exporter, inventor: inventor).frame(minWidth: 1080, minHeight: 660).tint(.gold)
+            Main(room: room, player: room.player, engine: engine, exporter: room.exporter, inventor: inventor).frame(minWidth: 1080, minHeight: 660).tint(.accent)
                 .onOpenURL { room.open($0) }
         }
         .windowStyle(.hiddenTitleBar).windowToolbarStyle(.unifiedCompact).defaultSize(width: 1440, height: 900)
         .commands { Orders(room: room, player: room.player, engine: engine) }
-        Settings { SettingsView(engine: engine, updater: Updater.shared).tint(.gold) }
+        Settings { SettingsView(engine: engine, updater: Updater.shared).tint(.accent) }
     }
 }
 
@@ -36,6 +36,10 @@ final class Hand: NSObject, NSApplicationDelegate {
     }
     @MainActor static func key(_ e: NSEvent) -> Bool {
         let r = Room.shared, p = r.player, big = e.modifierFlags.contains(.shift)
+        if let s = r.alone {
+            switch e.keyCode { case 49: s.toggle(); case 123: s.step(big ? -10 : -1); case 124: s.step(big ? 10 : 1); case 115: s.step(-s.count); case 119: s.step(s.count); case 53: r.together(); default: return false }
+            return true
+        }
         guard !r.film.isEmpty, !r.searching else { return false }
         if r.level == .beginner, ![49, 123, 124, 115, 119, 53].contains(e.keyCode) { return false }
         if r.level == .beginner, e.keyCode == 53 { r.letGo(); return true }
@@ -74,7 +78,13 @@ final class Hand: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { true }
     func applicationShouldTerminate(_ s: NSApplication) -> NSApplication.TerminateReply {
         let r = Room.shared
-        guard r.mayGo() else { return .terminateCancel }
+        if let s = r.alone, s.changed {
+            let a = NSAlert()
+            a.messageText = "The film does not have \(s.main.name) as it is now"; a.informativeText = "Go back to the film once, so that it is drawn with what you changed."
+            a.addButton(withTitle: "Back to the Film"); a.addButton(withTitle: "Quit")
+            if a.runModal() == .alertFirstButtonReturn { r.together(); return .terminateCancel }
+        }
+        guard r.alone != nil || r.mayGo() else { return .terminateCancel }
         let writing = Inventor.shared.busy != nil || r.change.busy != nil
         if r.engine.jobs.contains(where: { $0.state == .running }) || r.exporter.running || writing {
             let a = NSAlert()
@@ -95,7 +105,7 @@ struct Orders: Commands {
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
             Button("New Film") { if room.level == .beginner { room.another() } else { room.new() } }.keyboardShortcut("n")
-            if room.level == .expert {
+            if room.level == .expert, room.alone == nil {
                 Button("New Project…") { room.founding = Founding() }.keyboardShortcut("n", modifiers: [.command, .option])
                 Button("New Scene…") { room.inventing = true }.keyboardShortcut("n", modifiers: [.command, .shift])
             }
@@ -161,6 +171,7 @@ struct Main: View {
     @State private var holder = Timeline.Holder()
     @State private var away = 0.0
     @AppStorage("low") private var low = 342.0
+    @AppStorage("left") private var left = true
     @State private var pulled: Double?
     #if DRIVE
     @State private var detail: Detailing?
@@ -191,10 +202,11 @@ struct Main: View {
     private var desk: some View {
         VStack(spacing: 0) {
             top
-            if room.level == .beginner { Simple(room: room, player: player, engine: engine, inventor: inventor, talk: room.talk).frame(maxHeight: .infinity) } else { GeometryReader { g in
+            if let a = room.alone { SoloPage(room: room, solo: a, change: room.change, boxes: room.boxes, engine: engine, talk: room.talk).id(ObjectIdentifier(a)).frame(maxHeight: .infinity) }
+            else if room.level == .beginner { Simple(room: room, player: player, engine: engine, inventor: inventor, talk: room.talk).frame(maxHeight: .infinity) } else { GeometryReader { g in
                 VStack(spacing: 0) {
                     HStack(spacing: 1) {
-                        Library(room: room, engine: engine).frame(width: 274)
+                        if left { Library(room: room, engine: engine).frame(width: 252) }
                         Viewer(room: room, player: player)
                         Inspector(room: room, change: room.change, engine: engine).frame(width: 288)
                     }.background(Color.line)
@@ -205,27 +217,42 @@ struct Main: View {
             StatusBar(room: room, engine: engine, inventor: inventor, change: room.change, exporter: exporter)
         }.overlayPreferenceValue(Spots.self) { spots in TourView(tour: Tour.shared, room: room, spots: spots) }
     }
+    static let bar = 50.0
     private var top: some View {
-        HStack(spacing: 10) {
-            Color.clear.frame(width: 68)
-            if room.level == .beginner { Shelf(room: room) }
-            if room.level == .expert, let p = projects.now { Text(p.name).font(.system(size: 13)).foregroundStyle(Color.dim).lineLimit(1); Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Color.faint) }
-            Text(room.level == .beginner ? room.called : room.film.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.egg).lineLimit(1)
-            if room.edited && room.url == nil && !room.film.isEmpty { Text("not saved").font(.system(size: 11)).foregroundStyle(Color.dim) }
-            Spacer()
-            if exporter.running { ProgressView(value: exporter.done).frame(width: 110).tint(.gold); Text(exporter.what).font(.system(size: 11)).foregroundStyle(Color.dim).lineLimit(1); Button("Stop") { exporter.stop() }.buttonStyle(Soft(small: true)) }
+        HStack(spacing: 9) {
+            Color.clear.frame(width: 66).overlay { Lights(height: Self.bar) }
+            Brand()
+            Rectangle().fill(Color.line).frame(width: 1, height: 24).padding(.horizontal, 5)
+            Title(room: room, projects: projects)
+            if let a = room.alone { Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(Color.faint); Called(solo: a) }
+            else if room.edited && room.url == nil && !room.film.isEmpty { Text("not saved").font(.system(size: 11)).foregroundStyle(Color.dim) }
+            Spacer(minLength: 8)
+            if exporter.running { ProgressView(value: exporter.done).frame(width: 110).tint(.accent); Text(exporter.what).font(.system(size: 11)).foregroundStyle(Color.dim).lineLimit(1); Button("Stop") { exporter.stop() }.buttonStyle(Soft(small: true)) }
             else if let u = exporter.made { Button { NSWorkspace.shared.activateFileViewerSelecting([u]); exporter.made = nil } label: { Label("Show \(u.lastPathComponent)", systemImage: "checkmark.circle.fill") }.buttonStyle(Soft(small: true)) }
             News(engine: engine, updater: updater)
             if room.level == .expert { Sent(engine: engine) }
-            if room.level == .expert { Button { room.counting = true } label: { Image(systemName: "chart.bar") }.buttonStyle(Icon(size: 24)).help("Statistics: time, triangles, lines of code and tokens of the finished film").accessibilityLabel("Statistics") }
-            else { Button { Tour.shared.start(room) } label: { Image(systemName: "questionmark") }.buttonStyle(Icon(size: 24)).help("Show me how: a first film together, step by step").accessibilityLabel("Show me how") }
-            Choice(items: Level.allCases.map { ($0, $0.name) }, now: $room.level).fixedSize().help(room.level.about)
-            if room.level == .expert { Button { room.searching = true } label: { Image(systemName: "command") }.buttonStyle(Icon(size: 24)).help("Find anything the app can do (Command K)").accessibilityLabel("Find an action") }
-            else { SettingsLink { Image(systemName: "gearshape") }.buttonStyle(Icon(size: 24)).help("Settings").accessibilityLabel("Settings") }
-            Button { Shade.set(scheme == .dark ? .light : .dark) } label: { Image(systemName: scheme == .dark ? "sun.max" : "moon") }.buttonStyle(Icon(size: 24)).help(scheme == .dark ? "Light" : "Dark").accessibilityLabel(scheme == .dark ? "Light appearance" : "Dark appearance")
-            if room.level == .beginner { Button { room.another() } label: { Label("New film", systemImage: "plus") }.buttonStyle(Soft(strong: room.film.isEmpty, small: true)).help("Begin a new film (Command N). This one is kept") }
-            if room.level == .expert || !room.film.isEmpty { Button { room.level == .beginner ? room.export(.h264, finished: true) : (room.exporting = true) } label: { Label(room.level == .beginner ? "Save film" : "Export", systemImage: "square.and.arrow.up") }.buttonStyle(Soft(strong: true, small: true)).disabled(room.film.isEmpty || exporter.running).spot("save") }
-        }.padding(.horizontal, 12).frame(height: 38).background(Color.panel).overlay(alignment: .bottom) { Rectangle().fill(Color.line).frame(height: 1) }.gesture(WindowDragGesture())
+            if room.alone != nil { Button { room.together() } label: { Label("Back to the film", systemImage: "chevron.left") }.buttonStyle(Soft(strong: true)).disabled(room.change.busy != nil).help("All elements together again (Escape). If something was changed, the film is drawn with it, once") }
+            else {
+                if room.level == .expert {
+                    Button { room.undo() } label: { Image(systemName: "arrow.uturn.backward") }.buttonStyle(Icon()).disabled(!room.canUndo).help("Undo (Command Z)").accessibilityLabel("Undo")
+                    Button { room.redo() } label: { Image(systemName: "arrow.uturn.forward") }.buttonStyle(Icon()).disabled(!room.canRedo).help("Redo").accessibilityLabel("Redo")
+                } else { Button { Tour.shared.start(room) } label: { Image(systemName: "questionmark") }.buttonStyle(Icon()).help("Show me how: a first film together, step by step").accessibilityLabel("Show me how") }
+                Choice(items: Level.allCases.map { ($0, $0.name) }, now: $room.level).fixedSize().help(room.level.about)
+                SettingsLink { Image(systemName: "gearshape") }.buttonStyle(Icon()).help("Settings").accessibilityLabel("Settings")
+                more
+                if room.level == .beginner { Button { room.another() } label: { Label("New film", systemImage: "plus") }.buttonStyle(Soft(strong: room.film.isEmpty)).help("Begin a new film (Command N). This one is kept") }
+                if room.level == .expert || !room.film.isEmpty { Button { room.level == .beginner ? room.export(.h264, finished: true) : (room.exporting = true) } label: { Label(room.level == .beginner ? "Save film" : "Export", systemImage: "square.and.arrow.up") }.buttonStyle(Soft(strong: true)).disabled(room.film.isEmpty || exporter.running).spot("save") }
+            }
+        }.padding(.horizontal, 14).frame(height: Self.bar).background(Color.ink).overlay(alignment: .bottom) { Rectangle().fill(Color.line).frame(height: 1) }.gesture(WindowDragGesture())
+    }
+    /// What one needs now and then.
+    private var more: some View {
+        Menu {
+            Button { room.counting = true } label: { Label("Statistics", systemImage: "chart.bar") }.disabled(room.film.isEmpty)
+            if room.level == .expert { Button { room.searching = true } label: { Label("Find an Action…", systemImage: "command") }; Button { Tour.shared.start(room) } label: { Label("Show Me How", systemImage: "questionmark") } }
+            Divider()
+            Button { Shade.set(scheme == .dark ? .light : .dark) } label: { Label(scheme == .dark ? "Light Appearance" : "Dark Appearance", systemImage: scheme == .dark ? "sun.max" : "moon") }
+        } label: { Image(systemName: "ellipsis") }.menuStyle(.button).buttonStyle(Icon()).menuIndicator(.hidden).fixedSize().help("Statistics, light and dark, and more").accessibilityLabel("More")
     }
     private var bottom: some View {
         VStack(spacing: 0) {
@@ -233,13 +260,11 @@ struct Main: View {
                 Button { room.split() } label: { Label("Split", systemImage: "scissors") }.help("Cut at the playhead (S)")
                 Button { room.title() } label: { Label("Title", systemImage: "textformat") }.help("Add words at the playhead")
                 Button { room.remove() } label: { Label("Delete", systemImage: "trash") }.disabled(room.chosen.isEmpty).help("Delete what is chosen. With Shift the gap closes")
-                Button { room.undo() } label: { Image(systemName: "arrow.uturn.backward") }.disabled(!room.canUndo).help("Undo").accessibilityLabel("Undo")
-                Button { room.redo() } label: { Image(systemName: "arrow.uturn.forward") }.disabled(!room.canRedo).help("Redo").accessibilityLabel("Redo")
                 Spacer()
                 if room.drafts > 0, !room.film.isEmpty { Button { room.finish() } label: { Label("Finish \(room.drafts) \(room.drafts == 1 ? "draft" : "drafts")", systemImage: "wand.and.rays") }.disabled(engine.jobs.contains { $0.state == .running }).help("Draws the frames that are in the film in \(room.size.name). Nothing else.") }
                 Button { room.snap.toggle() } label: { Image(systemName: "rectangle.compress.vertical").rotationEffect(.degrees(90)) }.buttonStyle(Icon(active: room.snap, size: 24)).help("Clips stick to each other").accessibilityLabel("Snap")
                 Button { holder.view?.magnify(1/1.5) } label: { Image(systemName: "minus.magnifyingglass") }.buttonStyle(Icon(size: 24)).help("See more of the film").accessibilityLabel("Zoom out")
-                Slider(value: Binding(get: { log(room.zoom) }, set: { holder.view?.magnify(exp($0)/room.zoom) }), in: log(0.15)...log(140)).controlSize(.mini).frame(width: 120).tint(.gold).accessibilityLabel("Zoom of the timeline")
+                Slider(value: Binding(get: { log(room.zoom) }, set: { holder.view?.magnify(exp($0)/room.zoom) }), in: log(0.15)...log(140)).controlSize(.mini).frame(width: 120).tint(.accent).accessibilityLabel("Zoom of the timeline")
                 Button { holder.view?.magnify(1.5) } label: { Image(systemName: "plus.magnifyingglass") }.buttonStyle(Icon(size: 24)).help("Down to single frames").accessibilityLabel("Zoom in")
                 Button { holder.view?.fit() } label: { Image(systemName: "arrow.left.and.right") }.buttonStyle(Icon(size: 24)).help("The whole film").accessibilityLabel("Fit the film")
             }.buttonStyle(Soft(small: true)).padding(.horizontal, 8).frame(height: 32).background(Color.panel)
@@ -256,7 +281,7 @@ struct Sent: View {
     @ObservedObject var engine: Engine
     @State private var open = false
     var body: some View {
-        if let r = engine.repo {
+        if let r = engine.repo, open || engine.repoBusy || engine.repoTrouble != nil || r.on && !r.waiting.isEmpty {        // all is well: nothing to say
             Button { open.toggle() } label: { Label(engine.repoBusy ? "Sending" : engine.repoTrouble != nil ? "Not sent" : !r.on ? "GitHub off" : r.waiting.isEmpty ? "GitHub" : "\(r.waiting.count) to send", systemImage: engine.repoTrouble != nil ? "exclamationmark.icloud" : r.on && r.waiting.isEmpty ? "checkmark.icloud" : "icloud.and.arrow.up") }.buttonStyle(Soft(small: true)).popover(isPresented: $open, arrowEdge: .bottom) {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Your films on GitHub").font(.system(size: 14, weight: .semibold))
@@ -272,3 +297,46 @@ struct Sent: View {
     }
 }
 
+
+/// What is open. A click shows everything else that there is, which otherwise stays out of the way.
+struct Title: View {
+    @ObservedObject var room: Room
+    @ObservedObject var projects: Projects
+    @State private var open = false
+    private var name: (String, String?) {
+        if room.level == .beginner { return (room.film.isEmpty ? "My films" : room.called, nil) }
+        guard let p = projects.now else { return (room.film.isEmpty ? "Open a project" : room.film.name, nil) }
+        return (p.name, p.cuts.count > 1 || room.film.name.wholeMatch(of: #/Film \d+/#) == nil && room.film.name != p.name ? room.film.name : nil)
+    }
+    var body: some View {
+        Button { if room.alone != nil { room.together() } else { open.toggle() } } label: {
+            HStack(spacing: 8) {
+                Text(name.0).font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.egg)
+                if let f = name.1 { Text(f).font(.system(size: 13)).foregroundStyle(Color.dim) }
+                if room.alone == nil { Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(Color.dim) }
+            }.lineLimit(1).truncationMode(.middle).frame(maxWidth: 340, alignment: .leading).fixedSize(horizontal: true, vertical: false).padding(.horizontal, 9).frame(height: 30).background(open ? Color.raised : .clear, in: RoundedRectangle(cornerRadius: 7)).contentShape(Rectangle())
+        }.buttonStyle(.plain).disabled(room.alone != nil && room.change.busy != nil).help(room.alone != nil ? "Back to the film" : room.level == .beginner ? "Your films" : "Projects and films").accessibilityLabel("\(name.0). \(room.level == .beginner ? "Your films" : "Projects and films")")
+            .popover(isPresented: $open, arrowEdge: .bottom) { Group { if room.level == .beginner { Films(room: room, projects: projects, engine: room.engine) } else { ProjectsPanel(room: room, projects: projects) { open = false } } }.presentationBackground(Color.panel) }
+            .onChange(of: room.url) { open = false }.onChange(of: room.asked) { open = false }
+    }
+}
+struct ProjectsPanel: View {
+    @ObservedObject var room: Room
+    @ObservedObject var projects: Projects
+    let done: () -> Void
+    @State private var word = ""
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) { Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(Color.dim); TextField("Find a project or film", text: $word).textFieldStyle(.plain).font(.system(size: 13)) }.padding(.horizontal, 9).frame(height: 30).background(Color.ink, in: RoundedRectangle(cornerRadius: 7))
+            ProjectsList(room: room, projects: projects, word: word).frame(height: min(460, max(150, Double(projects.all.count+(projects.now?.cuts.count ?? projects.loose.count))*42+110)))
+            HStack(spacing: 6) {
+                Button { done(); room.founding = Founding() } label: { Label("New project", systemImage: "folder.badge.plus") }.buttonStyle(Soft(strong: true)).help("Films, scenes, takes and exports that belong together")
+                Button { done(); room.new() } label: { Label("New film", systemImage: "plus.rectangle") }.buttonStyle(Soft())
+                Spacer(minLength: 0)
+                Button("Open…") { done(); room.open() }.buttonStyle(Soft())
+            }
+        }.padding(14).frame(width: 340).onAppear { projects.read() }
+    }
+}
+/// The name of the element that is open alone.
+private struct Called: View { @ObservedObject var solo: Solo; var body: some View { Text(solo.main.name).font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.accent).lineLimit(1) } }

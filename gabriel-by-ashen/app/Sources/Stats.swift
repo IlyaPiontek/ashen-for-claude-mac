@@ -126,13 +126,14 @@ struct StatusBar: View {
                         Image(systemName: "chevron.up").font(.system(size: 8, weight: .bold)).foregroundStyle(Color.faint)
                     }.padding(.horizontal, 6).frame(height: 21).background(asked == "work" ? Color.raised : .clear, in: RoundedRectangle(cornerRadius: 5)).contentShape(Rectangle())
                 }.buttonStyle(.plain).help("What is going on right now")
-                if let s = now.share { ProgressView(value: min(1, max(0, s))).tint(.gold).frame(width: 90).controlSize(.mini); Text("\(Int(s*100)) %").foregroundStyle(Color.dim) }
+                if let s = now.share { ProgressView(value: min(1, max(0, s))).tint(.accent).frame(width: 90).controlSize(.mini); Text("\(Int(s*100)) %").foregroundStyle(Color.dim) }
                 if let l = now.left, l > 1 { Text(l > 90 ? "\(Int((l/60).rounded())) min left" : "\(Int(l.rounded())) s left").foregroundStyle(Color.dim) }
             } else { Text(busy.cheering && playful ? "And cut! That's a wrap." : resting).foregroundStyle(Color.dim) }
         }.font(.system(size: 11).monospacedDigit()).lineLimit(1)
     }
     private var resting: String {
         if room.film.isEmpty { return playful ? Playful.greeting(number) : "Ready" }
+        if let a = room.alone { return a.main.count > 1 ? "Drag to walk round it, scroll to go closer, click a part to change only that" : "Drag to walk round it, scroll to go closer. Space plays it" }
         if room.level == .beginner { return "Click anything in the picture and say what should be different" }
         let n = room.film.channels.flatMap(\.clips).count
         return "\(clock(room.film.length, room.film.fps)), \(n) \(n == 1 ? "clip" : "clips"), \(room.film.width) × \(room.film.height), \(room.film.fps) frames a second"
@@ -142,7 +143,7 @@ struct StatusBar: View {
             HStack(spacing: 5) {
                 Image(systemName: symbol).font(.system(size: 9.5)).foregroundStyle(Color.faint)
                 Text(name).foregroundStyle(Color.dim)
-                if let share { ZStack(alignment: .leading) { Capsule().fill(Color.ink); Capsule().fill(alarm ? Color.alarm : Color.dim).frame(width: max(2, 30*min(1, share))); if let mark { Rectangle().fill(Color.gold).frame(width: 1.5).offset(x: 30*mark-1) } }.frame(width: 30, height: 5).clipShape(Capsule()) }
+                if let share { ZStack(alignment: .leading) { Capsule().fill(Color.ink); Capsule().fill(alarm ? Color.alarm : Color.dim).frame(width: max(2, 30*min(1, share))); if let mark { Rectangle().fill(Color.accent).frame(width: 1.5).offset(x: 30*mark-1) } }.frame(width: 30, height: 5).clipShape(Capsule()) }
                 Text(words).foregroundStyle(alarm ? Color.alarm : .egg)
             }.font(.system(size: 10.5).monospacedDigit()).padding(.horizontal, 7).frame(height: 21).background(asked == name ? Color.raised : .clear, in: RoundedRectangle(cornerRadius: 5)).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityLabel("\(name) \(words)").popover(isPresented: Binding(get: { asked == name }, set: { if !$0, asked == name { asked = nil } }), arrowEdge: .top) { more().padding(16).frame(width: 300, alignment: .leading).presentationBackground(Color.panel) }
@@ -156,9 +157,9 @@ struct ChipNote: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Drawing may use up to \(Int(engine.gpu)) % of the graphics chip").font(.system(size: 13, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
-            Slider(value: Binding(get: { engine.gpu }, set: { engine.limit($0) }), in: 10...100, step: 5).tint(.gold).accessibilityLabel("Limit for the graphics chip")
+            Slider(value: Binding(get: { engine.gpu }, set: { engine.limit($0) }), in: 10...100, step: 5).tint(.accent).accessibilityLabel("Limit for the graphics chip")
             Choice(items: [(30.0, "Quiet"), (70.0, "Balanced"), (100.0, "Full speed")], now: Binding(get: { engine.gpu }, set: { engine.limit($0) }))
-            Text("It holds for every renderer and works at once, also while something is being drawn. The bar shows what the whole Mac uses right now, the gold line is your limit.").font(.system(size: 11)).foregroundStyle(Color.dim).fixedSize(horizontal: false, vertical: true)
+            Text("It holds for every renderer and works at once, also while something is being drawn. The bar shows what the whole Mac uses right now, the green line is your limit.").font(.system(size: 11)).foregroundStyle(Color.dim).fixedSize(horizontal: false, vertical: true)
         }
     }
 }
@@ -201,7 +202,7 @@ private struct TokenNote: View {
                 GridRow { Text("").gridColumnAlignment(.leading); Text("Read"); Text("Written"); Text("30 days") }.foregroundStyle(Color.faint)
                 ForEach(Who.allCases) { w in let c = usage.today[w.rawValue] ?? .init(); GridRow { Text(w.name).foregroundStyle(Color.egg); Text(Usage.short(c.read)); Text(Usage.short(c.written)); Text(Usage.short(usage.month(w).all)) }.foregroundStyle(Color.dim) }
             }.font(.system(size: 12).monospacedDigit())
-            if let n = usage.now { Text("At work right now: \(Usage.short(n.all))").font(.system(size: 12)).foregroundStyle(Color.gold) }
+            if let n = usage.now { Text("At work right now: \(Usage.short(n.all))").font(.system(size: 12)).foregroundStyle(Color.accent) }
             Text("Claude and ChatGPT count against the plans you are signed in with, not against an API. The model on this Mac costs nothing.").font(.system(size: 11)).foregroundStyle(Color.dim).fixedSize(horizontal: false, vertical: true)
         }
     }

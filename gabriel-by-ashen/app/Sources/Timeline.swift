@@ -85,18 +85,18 @@ final class TimelineView: NSView {
         }
         if let ghost, ghost.channel < film.channels.count {
             let r = CGRect(x: x(ghost.frame), y: tops[ghost.channel]-origin.y, width: max(6, Double(ghost.length)*z), height: Self.height(film.channels[ghost.channel]))
-            g.setFillColor(NSColor.gold.withAlphaComponent(0.25).cgColor); g.fill(r); g.setStrokeColor(NSColor.gold.cgColor); g.stroke(r.insetBy(dx: 0.5, dy: 0.5))
+            g.setFillColor(NSColor.accent.withAlphaComponent(0.25).cgColor); g.fill(r); g.setStrokeColor(NSColor.accent.cgColor); g.stroke(r.insetBy(dx: 0.5, dy: 0.5))
         }
         if case .box(let a, let b, _)? = hold {
             let r = CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x-b.x), height: abs(a.y-b.y))
-            g.setFillColor(NSColor.gold.withAlphaComponent(0.1).cgColor); g.fill(r); g.setStrokeColor(NSColor.gold.withAlphaComponent(0.7).cgColor); g.stroke(r, width: 1)
+            g.setFillColor(NSColor.accent.withAlphaComponent(0.1).cgColor); g.fill(r); g.setStrokeColor(NSColor.accent.withAlphaComponent(0.7).cgColor); g.stroke(r, width: 1)
         }
         g.restoreGState()
         ruler(g)
         // the playhead is as wide as its frame, once frames can be seen
         let p = x(room.player.frame)
-        if z >= 8 { g.setFillColor(NSColor.gold.withAlphaComponent(0.16).cgColor); g.fill(CGRect(x: p, y: Self.head, width: z, height: bounds.height)) }
-        g.setFillColor(NSColor.gold.cgColor); g.fill(CGRect(x: p-0.75, y: Self.head-7, width: 1.5, height: bounds.height))
+        if z >= 8 { g.setFillColor(NSColor.accent.withAlphaComponent(0.16).cgColor); g.fill(CGRect(x: p, y: Self.head, width: z, height: bounds.height)) }
+        g.setFillColor(NSColor.accent.cgColor); g.fill(CGRect(x: p-0.75, y: Self.head-7, width: 1.5, height: bounds.height))
         let flag = CGMutablePath(); flag.addLines(between: [CGPoint(x: p-6, y: Self.head-14), CGPoint(x: p+6, y: Self.head-14), CGPoint(x: p+6, y: Self.head-7), CGPoint(x: p, y: Self.head), CGPoint(x: p-6, y: Self.head-7)]); flag.closeSubpath()
         g.addPath(flag); g.fillPath()
         if film.isEmpty { hint(g) }
@@ -111,7 +111,7 @@ final class TimelineView: NSView {
         g.setStrokeColor(NSColor.white.withAlphaComponent(0.8).cgColor); g.setLineWidth(1.2)
         g.move(to: CGPoint(x: a, y: box.minY)); g.addLine(to: CGPoint(x: b, y: box.maxY)); g.move(to: CGPoint(x: a, y: box.maxY)); g.addLine(to: CGPoint(x: b, y: box.minY)); g.strokePath()
         g.restoreGState()
-        g.addPath(p); g.setStrokeColor((room.chosen.contains(c.id) ? NSColor.gold : NSColor.white.withAlphaComponent(0.6)).cgColor); g.setLineWidth(1); g.strokePath()
+        g.addPath(p); g.setStrokeColor((room.chosen.contains(c.id) ? NSColor.accent : NSColor.white.withAlphaComponent(0.6)).cgColor); g.setLineWidth(1); g.strokePath()
     }
     private func hint(_ g: CGContext) {
         let s = NSAttributedString(string: "Drag a scene from the left into a channel, or drop films, sounds and pictures here", attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.dim])
@@ -160,10 +160,10 @@ final class TimelineView: NSView {
             let draft = channel.kind == .picture && c.take != nil && (film.origin(c)?.draft ?? false)
             let name = c.name+(c.speed != 1 ? String(format: "  %g×", c.speed) : "")+(draft ? "  draft" : "")
             let p = NSMutableParagraphStyle(); p.lineBreakMode = .byTruncatingTail
-            NSAttributedString(string: name, attributes: [.font: NSFont.systemFont(ofSize: 10, weight: .semibold), .foregroundColor: NSColor.on, .paragraphStyle: p]).draw(in: CGRect(x: max(r.minX, 0)+6, y: r.minY+1, width: max(0, min(r.maxX, bounds.width)-max(r.minX, 0)-10), height: 14))
+            NSAttributedString(string: name, attributes: [.font: NSFont.systemFont(ofSize: 10, weight: .semibold), .foregroundColor: NSColor.tag, .paragraphStyle: p]).draw(in: CGRect(x: max(r.minX, 0)+6, y: r.minY+1, width: max(0, min(r.maxX, bounds.width)-max(r.minX, 0)-10), height: 14))
         }
         g.restoreGState()
-        if on { g.setStrokeColor(NSColor.gold.cgColor); g.setLineWidth(2); g.addPath(CGPath(roundedRect: r.insetBy(dx: 1, dy: 1), cornerWidth: min(4, r.width/3), cornerHeight: 4, transform: nil)); g.strokePath(); g.setLineWidth(1) }
+        if on { g.setStrokeColor(NSColor.accent.cgColor); g.setLineWidth(2); g.addPath(CGPath(roundedRect: r.insetBy(dx: 1, dy: 1), cornerWidth: min(4, r.width/3), cornerHeight: 4, transform: nil)); g.strokePath(); g.setLineWidth(1) }
         if on || over != nil, r.width > 40 {      // handles for the fades
             for x in [r.minX+Double(c.fadeIn)*z, r.maxX-Double(c.fadeOut)*z] where on { g.setFillColor(NSColor.egg.cgColor); g.fillEllipse(in: CGRect(x: x-3.5, y: body.minY-3.5, width: 7, height: 7)) }
         }

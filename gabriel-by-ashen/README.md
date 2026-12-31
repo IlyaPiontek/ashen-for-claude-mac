@@ -18,6 +18,7 @@ Disk images are published under **[Releases](https://github.com/IlyaPiontek/ashe
 
 - **Projects.** Films, scenes, takes, files and exports that belong together lie in one folder. A project can be kept off GitHub.
 - **One engine, two kinds of light.** There is one kind of scene and nothing to switch. It is drafted in seconds. For the finished film you choose Film, which is quick, or Photo, which follows every ray of light and takes many times longer. Films that were written for Gabriel's own path tracer open and draw as well.
+- **Elements.** A scene is taken apart into its people, its things that move and what stands still, each in a box of its own. Open one, and it stands alone on black with its own timeline. Only this is drawn while you refine it, by hand or with an agent. Let others be seen beside it, walk round it, and go back to the film, which is then drawn once with what you changed. Films written for the path tracer stay in one piece.
 - **Channels.** What moves lies on the Front channel, with its own shadows and reflections. The place behind it lies on Background. Sounds and music have channels of their own. Hide, solo, lock, fade and blend each of them, and let music step back when there is other sound.
 - **Transitions.** Dissolve, black, white, flash, push, rise, wipe, zoom, blur and iris.
 - **Frames.** Zoom into the timeline until every frame has a cell and a number, or open the Frames view and look at all of them.
@@ -33,6 +34,8 @@ Disk images are published under **[Releases](https://github.com/IlyaPiontek/ashe
 - **Earlier versions** of every film, one for every five minutes of work.
 - **Export** as MP4, ProRes 422, ProRes 4444 with transparency, or every channel as its own file for Final Cut, Resolve or After Effects.
 - **Light and dark.**
+
+![One element of a scene alone, with a timeline of its own](docs/alone.jpg)
 
 ![A camera, a lamp, smoke and snow put on the set of a film by hand](docs/set.jpg)
 
@@ -51,6 +54,7 @@ Disk images are published under **[Releases](https://github.com/IlyaPiontek/ashe
 | Q, W | cut away what is before or after the playhead |
 | Delete | delete, with Shift the gap closes |
 | P | point and change |
+| Escape | from an element back to the film |
 | C | camera, light and weather |
 | M | marker |
 | Command 1, 2, 3 | film, channels, frames |
@@ -63,14 +67,14 @@ With the camera in hand: drag goes round, with Option it turns where it stands, 
 tools/setup.sh          # brings in the path tracer from ../gabriel and the signed release of Ashen
 app/build.sh            # the app, for trying. Start it with GABRIEL_ENGINE=$PWD/engine
 ./package.sh            # the signed disk image. With `notarise` Apple checks it too
-./release.sh 1.4        # all of that, and a release on GitHub
+./release.sh 1.5        # all of that, and a release on GitHub
 ```
 
 The engine also works alone: `engine/gabriel help`.
 
 ## Where things lie
 
-- `app` the Mac app, in Swift. `app/icon` draws its icon with the path tracer
+- `app` the Mac app, in Swift. `app/icon` draws its icon
 - `engine/core` the one command for everything that is drawn, the layers, the bench, projects, updates and the repository
 - `engine/media` turns frames into movies with a transparent front layer
 - `engine/core/stage.py` camera, lamps, weather and smoke that were put on a set by hand, for all kinds of scenes. A film in a folder keeps them in `set.json`

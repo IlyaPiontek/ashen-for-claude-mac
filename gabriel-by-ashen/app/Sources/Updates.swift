@@ -191,7 +191,7 @@ private struct GeneralSettings: View {
             Section("Appearance") { Picker("Colours", selection: Binding(get: { shade }, set: { shade = $0; Shade.set($0) })) { ForEach(Shade.allCases, id: \.self) { Text($0.name).tag($0) } }.pickerStyle(.segmented) }
             Section("When the app opens") { Toggle("Open the last project and film", isOn: $reopen) }
             Section("Graphics chip") {
-                LabeledContent("Drawing may use up to") { HStack { Slider(value: Binding(get: { engine.gpu }, set: { engine.limit($0) }), in: 10...100, step: 5).frame(width: 190).tint(.gold); Text("\(Int(engine.gpu)) %").monospacedDigit().frame(width: 44, alignment: .trailing) } }
+                LabeledContent("Drawing may use up to") { HStack { Slider(value: Binding(get: { engine.gpu }, set: { engine.limit($0) }), in: 10...100, step: 5).frame(width: 190).tint(.accent); Text("\(Int(engine.gpu)) %").monospacedDigit().frame(width: 44, alignment: .trailing) } }
             }
             Section("Folders") {
                 LabeledContent("Projects and films", value: (Home.base as NSString).abbreviatingWithTildeInPath)

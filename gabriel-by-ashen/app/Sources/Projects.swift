@@ -164,7 +164,7 @@ struct ProjectsList: View {
                 let on = room.url?.path == c.path
                 Button { room.go(c.path) } label: {
                     HStack(spacing: 7) {
-                        Image(systemName: on ? "play.rectangle.fill" : "play.rectangle").font(.system(size: 11)).foregroundStyle(on ? Color.gold : .faint).frame(width: 16)
+                        Image(systemName: on ? "play.rectangle.fill" : "play.rectangle").font(.system(size: 11)).foregroundStyle(on ? Color.accent : .faint).frame(width: 16)
                         Text(c.name).font(.system(size: 12, weight: on ? .semibold : .regular)).foregroundStyle(on ? Color.egg : .dim).lineLimit(1).truncationMode(.middle)
                         Spacer(minLength: 0)
                     }.padding(.horizontal, 8).frame(height: 25).background(on ? Color.raised : .clear, in: RoundedRectangle(cornerRadius: 6)).contentShape(Rectangle())
@@ -208,7 +208,7 @@ private struct ProjectRow: View {
                 Spacer(minLength: 0)
                 if secret { Image(systemName: "icloud.slash").font(.system(size: 10)).foregroundStyle(Color.faint).help("Kept off GitHub") }
             }.padding(5).background(on ? Color.raised : over ? Color.raised.opacity(0.5) : .clear, in: RoundedRectangle(cornerRadius: 8))
-                .overlay(alignment: .leading) { if on { Capsule().fill(Color.gold).frame(width: 3, height: 24).offset(x: -4) } }.contentShape(Rectangle())
+                .overlay(alignment: .leading) { if on { Capsule().fill(Color.accent).frame(width: 3, height: 24).offset(x: -4) } }.contentShape(Rectangle())
         }.buttonStyle(.plain).onHover { over = $0 }.accessibilityLabel("\(name), \(note)").accessibilityAddTraits(on ? .isSelected : [])
             .task(id: picture.map { "\($0.path) \($0.stamp)" }) { guard let path = picture?.picture else { image = nil; return }; let d = await Task.detached { FileManager.default.contents(atPath: path) }.value; image = d.flatMap { NSImage(data: $0) } }
     }
@@ -236,7 +236,7 @@ struct ProjectSheet: View {
                     let on = founding.about.width == s.1 && founding.about.height == s.2, r = Double(s.1)/Double(s.2)
                     Button { founding.about.width = s.1; founding.about.height = s.2 } label: {
                         HStack(spacing: 7) { RoundedRectangle(cornerRadius: 2).strokeBorder(on ? Color.on : .dim, lineWidth: 1.4).frame(width: r >= 1 ? 18 : 18*r, height: r >= 1 ? 18/r : 18).frame(width: 18, height: 18); Text(s.0).font(.system(size: 11, weight: .medium)) }
-                            .padding(.horizontal, 9).frame(height: 30).foregroundStyle(on ? Color.on : .egg).background(on ? Color.gold : .raised, in: RoundedRectangle(cornerRadius: 7))
+                            .padding(.horizontal, 9).frame(height: 30).foregroundStyle(on ? Color.on : .egg).background(on ? Color.accent : .raised, in: RoundedRectangle(cornerRadius: 7))
                     }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
                 } }
             }

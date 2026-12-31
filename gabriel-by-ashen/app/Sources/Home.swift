@@ -29,10 +29,10 @@ enum Home {
 
 extension Color {
     init(_ hex: UInt32) { self.init(.sRGB, red: Double(hex >> 16 & 255)/255, green: Double(hex >> 8 & 255)/255, blue: Double(hex & 255)/255) }
-    // Black, greys and one orange. Each has a value for the dark and one for the light, see NSColor below
+    // The colours of Ashen Studio: a black with a little green in it, cool greys, and mint. Each has a value for the dark and one for the light, see NSColor below
     static let ink = Color(nsColor: .ink), panel = Color(nsColor: .panel), raised = Color(nsColor: .raised), line = Color(nsColor: .line)
-    static let egg = Color(nsColor: .egg), dim = Color(nsColor: .dim), faint = Color(nsColor: .faint), gold = Color(nsColor: .gold), alarm = Color(nsColor: .alarm)
-    /// Words on something orange.
+    static let egg = Color(nsColor: .egg), dim = Color(nsColor: .dim), faint = Color(nsColor: .faint), accent = Color(nsColor: .accent), alarm = Color(nsColor: .alarm)
+    /// Words on something mint.
     static let on = Color(nsColor: .on)
     /// What lies around the picture.
     static let hall = Color(nsColor: .hall)
@@ -40,9 +40,11 @@ extension Color {
 extension NSColor {
     convenience init(_ hex: UInt32) { self.init(srgbRed: CGFloat(hex >> 16 & 255)/255, green: CGFloat(hex >> 8 & 255)/255, blue: CGFloat(hex & 255)/255, alpha: 1) }
     private static func both(_ dark: UInt32, _ light: UInt32) -> NSColor { NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(dark) : NSColor(light) } }
-    static let ink = both(0x0B0B0C, 0xE9E9EB), panel = both(0x171718, 0xF8F8F9), raised = both(0x29292B, 0xE1E1E4), line = both(0x343437, 0xCDCDD1)
-    static let egg = both(0xF1F1F2, 0x1B1B1D), dim = both(0xA0A0A5, 0x5A5A60), faint = both(0x6B6B70, 0x8E8E94), gold = both(0xFF8B21, 0xE06500), alarm = both(0xFF6A5C, 0xC4291C)
-    static let on = NSColor(0x17110B), hall = both(0x0B0B0C, 0xD3D3D6)
+    static let ink = both(0x0F1316, 0xE4EBE8), panel = both(0x191D20, 0xF7FAF9), raised = both(0x262B2F, 0xDCE5E1), line = both(0x33393D, 0xC3CFCA)
+    static let egg = both(0xF3F6F5, 0x101618), dim = both(0xA6B0B4, 0x4A575B), faint = both(0x70797E, 0x77848A), accent = both(0x94F2CE, 0x0A7756), alarm = both(0xFF7A6B, 0xC02A1D)
+    static let on = both(0x0C1512, 0xFFFFFF), hall = both(0x090A0C, 0xCCD6D2)
+    /// Words on the colour of a channel, which is the same in the light and in the dark.
+    static let tag = NSColor(0x101416)
 }
 
 /// Light, dark, or as the Mac has it.
@@ -68,13 +70,13 @@ struct Soft: ButtonStyle {
         c.label.font(.system(size: small ? 11 : 12, weight: .medium)).lineLimit(1)
             .padding(.horizontal, small ? 8 : 12).frame(height: small ? 22 : 28)
             .foregroundStyle(strong ? Color.on : .egg)
-            .background(strong ? Color.gold : .raised, in: RoundedRectangle(cornerRadius: 7))
+            .background(strong ? Color.accent : .raised, in: RoundedRectangle(cornerRadius: 7))
             .opacity(on ? (c.isPressed ? 0.7 : 1) : 0.4)
             .contentShape(Rectangle())
     }
 }
 struct Icon: ButtonStyle {
-    var active = false, tint = Color.gold, size = 26.0
+    var active = false, tint = Color.accent, size = 26.0
     @Environment(\.isEnabled) private var on
     func makeBody(configuration c: Configuration) -> some View {
         c.label.font(.system(size: size*0.5, weight: .medium)).frame(width: size, height: size)
@@ -92,7 +94,7 @@ struct Choice<T: Hashable>: View {
             ForEach(items, id: \.0) { value, name in
                 Button { now = value } label: {
                     Text(name).font(.system(size: 11, weight: now == value ? .semibold : .regular)).lineLimit(1).fixedSize().padding(.horizontal, 9).frame(height: 22).frame(maxWidth: .infinity)
-                        .foregroundStyle(now == value ? Color.on : .egg).background(now == value ? Color.gold : .clear, in: RoundedRectangle(cornerRadius: 5)).contentShape(Rectangle())
+                        .foregroundStyle(now == value ? Color.on : .egg).background(now == value ? Color.accent : .clear, in: RoundedRectangle(cornerRadius: 5)).contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityAddTraits(now == value ? .isSelected : [])
             }
         }.padding(2).background(Color.ink, in: RoundedRectangle(cornerRadius: 7))
@@ -109,7 +111,7 @@ struct Dial: View {
     var body: some View {
         HStack(spacing: 8) {
             Text(name).font(.system(size: 11)).foregroundStyle(Color.dim).frame(width: 74, alignment: .leading).contentShape(Rectangle()).onTapGesture(count: 2) { changing(true); value = usual; changing(false) }.help("Two clicks put it back")
-            Slider(value: $value, in: range, onEditingChanged: changing).controlSize(.mini).tint(.gold).accessibilityLabel(name)
+            Slider(value: $value, in: range, onEditingChanged: changing).controlSize(.mini).tint(.accent).accessibilityLabel(name)
             Text(words(value)).font(.system(size: 11).monospacedDigit()).foregroundStyle(value == usual ? Color.faint : .egg).frame(width: 46, alignment: .trailing)
         }.frame(height: 22)
     }

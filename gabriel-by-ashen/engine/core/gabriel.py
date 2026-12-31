@@ -5,7 +5,7 @@
   gabriel measure SCENE …              how many triangles and lines of code it has
   gabriel take SCENE [options]         draw it: Background, Front, Sound and Music, each a file of its own, ready for cutting
   gabriel take SCENE --onto TAKE --from S --to S    a stretch of an earlier take once more, better or larger. Its draft stays as it is
-  gabriel still SCENE --at SECONDS     one picture
+  gabriel still SCENE --at SECONDS     one picture. With --only NAME,NAME just these things, on black
   gabriel serve                        for the app: takes one after another from standard input, with everything still warm
   gabriel set SCENE [--json TEXT --to PATH]    camera, lamps, weather and smoke that were put there by hand, or a new file with these
   gabriel lens FILM                    for the app: a film in a folder from anywhere, with anything on its set
@@ -697,7 +697,8 @@ def one_still(args):
             try:
                 w, h, *_ = {"draft": (640, 360), "hd": (1280, 720), "full": (1920, 1080), "4k": (3840, 2160)}[args.size]
                 w, h = {"portrait": (h, w), "square": (h, h)}.get(ask(do="about", at=0)["aspect"], (w, h))
-                ask(do="look", at=args.at, size=[w, h], shape=w/h, out=str(out))
+                only = [n.strip() for n in (args.only or "").split(",") if n.strip()]
+                ask(do="look", at=args.at, size=[w, h], shape=w/h, out=str(out), **(dict(only=only) if only else {}))
             finally:
                 bench.stdin.close()
                 bench.wait()
@@ -829,6 +830,7 @@ def main(argv):
     t.add_argument("--music", default="off", help="studio scenes: auto, cinematic, ambient, neon, … or off")
     s = sub.add_parser("still")
     s.add_argument("scene"), s.add_argument("--at", type=float, default=0), s.add_argument("--size", choices=SIZES, default="hd"), s.add_argument("--out")
+    s.add_argument("--only", help="names of things, with commas. Only these are drawn, on black")
     k = sub.add_parser("pick")
     k.add_argument("scene"), k.add_argument("--at", type=float, default=0), k.add_argument("--spot", required=True)
     a = sub.add_parser("add")

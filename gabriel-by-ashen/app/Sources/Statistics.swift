@@ -87,7 +87,7 @@ struct StatisticsPage: View {
                 } label: { HStack(spacing: 6) { Image(systemName: "film"); Text(film.name.isEmpty ? "Choose a film" : film.name).lineLimit(1).truncationMode(.middle).frame(maxWidth: 260); Image(systemName: "chevron.up.chevron.down").font(.system(size: 9)) }.font(.system(size: 12, weight: .medium)).foregroundStyle(Color.egg).padding(.horizontal, 10).frame(height: 28).background(Color.raised, in: RoundedRectangle(cornerRadius: 7)).contentShape(Rectangle()) }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
                 if reading || counting != nil { ProgressView().controlSize(.small); Text(counting.map { "Counting \($0)" } ?? "Reading").font(.system(size: 11)).foregroundStyle(Color.dim).lineLimit(1) }
                 Spacer()
-                if copied { Label("Copied", systemImage: "checkmark").font(.system(size: 11)).foregroundStyle(Color.gold) }
+                if copied { Label("Copied", systemImage: "checkmark").font(.system(size: 11)).foregroundStyle(Color.accent) }
                 Group {
                     Button { if let d = Self.picture(rows, film, scheme) { NSPasteboard.general.clearContents(); NSPasteboard.general.setData(d, forType: .png); copied = true; Task { try? await Task.sleep(for: .seconds(2)); copied = false } } } label: { Image(systemName: "doc.on.doc") }.help("Copies the page as an image, ready to paste into a post").accessibilityLabel("Copy as image")
                     Button { savePicture() } label: { Label("Save as image…", systemImage: "photo") }.help("The whole page as a .png file")

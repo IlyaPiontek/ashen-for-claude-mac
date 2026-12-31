@@ -20,7 +20,7 @@ struct Holding: View {
                 Button { now = h } label: {
                     HStack(spacing: 6) { Image(systemName: h.symbol).font(.system(size: 15, weight: .medium)).frame(width: 20); Text(h.name).font(.system(size: 12, weight: now == h ? .semibold : .regular)) }
                         .lineLimit(1).fixedSize().padding(.horizontal, 9).frame(height: 28)
-                        .foregroundStyle(now == h ? Color.on : .egg).background(now == h ? Color.gold : .clear, in: RoundedRectangle(cornerRadius: 6)).contentShape(Rectangle())
+                        .foregroundStyle(now == h ? Color.on : .egg).background(now == h ? Color.accent : .clear, in: RoundedRectangle(cornerRadius: 6)).contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityLabel(h.name).accessibilityAddTraits(now == h ? .isSelected : []).help(h == .landscape ? "Wide, like a phone on its side" : "Tall, like a phone held upright")
             }
         }.padding(2).background(Color.ink, in: RoundedRectangle(cornerRadius: 8))
@@ -74,17 +74,7 @@ extension Room {
     }
 }
 
-/// The films, for whoever does not have them on the left.
-struct Shelf: View {
-    @ObservedObject var room: Room
-    @State private var open = false
-    var body: some View {
-        Button { open.toggle() } label: { Label("My films", systemImage: "square.grid.2x2") }.buttonStyle(Soft(small: true)).popover(isPresented: $open, arrowEdge: .bottom) {
-            Films(room: room, projects: room.projects, engine: room.engine).presentationBackground(Color.panel)
-        }.onChange(of: room.url) { open = false }.onChange(of: room.asked) { open = false }
-    }
-}
-
+/// The films, behind the name at the top.
 struct Films: View {
     @ObservedObject var room: Room
     @ObservedObject var projects: Projects

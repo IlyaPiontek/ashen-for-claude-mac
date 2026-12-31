@@ -1,5 +1,29 @@
 # What is new
 
+## 1.5
+
+Everything in a scene has its own box now.
+
+- **Elements.** The app takes a scene apart by itself: people and animals, what moves, and what stands still, each with its own picture. Films you already have are taken apart too. Only those that were written for the older path tracer stay in one piece
+- **One of them alone.** Click a box, or click something in the picture twice. It stands on black, with a timeline of its own, and only this is drawn while you work on it. Change its colour, its clothes or its size, ask Claude or ChatGPT for something, and play it. "Back to the film" draws the whole scene once, with what you changed
+- The eye on a box brings another element back in beside it. "With everything" shows the scene around it
+- Walk round it with the mouse, come nearer, or switch on a work light when the scene is dark. Neither the film nor its camera changes
+- "Before" shows how it was, and Undo works here too
+- New scenes from Claude and ChatGPT are built out of named elements from the start
+
+A calmer window
+
+- "GABRIEL by ASHEN" at the top, with a G of its own, also as the icon of the app
+- New colours: green-black with mint. The light appearance has them too
+- The other projects are out of sight while you work. Click the name of the film at the top to find them all, with a search
+- The column on the left shows what is in the scene: Elements, Scenes and Takes. One click hides it
+- What is seldom needed has moved into the menu with the three dots, and GitHub only shows itself when it has something to say
+
+Repaired
+
+- A person whose clothes had been changed was not recognised as a person when the film was opened again. Clothes, height and build were missing for them
+- A raincoat and a suit take the colour that you choose. They kept their own before
+
 ## 1.4
 
 Small changes no longer need Claude or ChatGPT. The app writes them into the scene itself, usually within a few seconds, and they use nothing of your plan.

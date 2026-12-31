@@ -52,6 +52,23 @@ import SwiftUI
         case "takeback": r.takeBack(); try? await Task.sleep(for: .seconds(1)); print("back, spot \(r.change.spot?.title ?? "-")")
         case "pieces": print("pieces \(r.pieces.map { "\($0.name) \($0.start)-\($0.end)" })")
         case "drop": if let p = r.pieces.first(where: { $0.name.hasPrefix(rest) }) { r.drop(p) }
+        case "boxes":                                 // the elements of the scene that one sees
+            let t = Date(); r.boxes.show(r.shown.map { r.latest($0) }); await until(180) { !r.boxes.busy && r.boxes.pictures.count >= r.boxes.all.count }
+            print("boxes \(String(format: "%.1f", Date().timeIntervalSince(t))) s, \(r.boxes.pictures.count) of \(r.boxes.all.count) \(r.boxes.trouble ?? "") "+r.boxes.all.map { "\($0.kind):\($0.name)x\($0.count)" }.joined(separator: ", "))
+        case "solo":
+            if rest == "off" { r.together(); await until(20) { r.alone == nil }; print("together, job \(r.talk.job?.title ?? "-") \(e.jobs.count)") }
+            else if let b = r.boxes.all.first(where: { $0.name == rest }) { let t = Date(); r.isolate(b); await until(30) { r.alone?.main.name == rest }; await until(60) { r.alone?.fine == true }; print("solo \(rest) fine after \(String(format: "%.2f", Date().timeIntervalSince(t))) s, \(r.alone?.count ?? 0) frames, crop \(r.alone?.crop.width ?? 0), fields \(r.change.fields.filter { $0.thing == r.change.spot?.name }.count), trouble \(r.alone?.trouble ?? "-") \(r.change.trouble ?? "-")") } else { print("no element \(rest)") }
+        case "solofine": let t = Date(); try? await Task.sleep(for: .milliseconds(30)); await until(60) { r.alone?.fine == true }; print("fine after \(String(format: "%.2f", Date().timeIntervalSince(t))) s, trouble \(r.alone?.trouble ?? "-"), part \(r.alone?.part ?? "-"), spot \(r.change.spot?.name ?? "-") states \(r.change.states.count) changed \(r.change.changed) kept \(r.alone?.changed ?? false)")
+        case "filled": let t = Date(); await until(Double(rest) ?? 120) { (r.alone?.have.count ?? 0) >= (r.alone?.count ?? 1) }; print("filled \(r.alone?.have.count ?? 0) of \(r.alone?.count ?? 0) after \(String(format: "%.1f", Date().timeIntervalSince(t))) s, strips \(r.alone?.strips.mapValues(\.count) ?? [:])")
+        case "eye": if let b = r.boxes.all.first(where: { $0.name == rest }) { r.alone?.eye(b) }
+        case "lit": r.alone?.lit = rest == "on"
+        case "everything": r.alone?.everything = rest == "on"
+        case "walk": let p = rest.split(separator: " ").compactMap { Double($0) }; r.alone?.grab(); r.alone?.orbit(p[0], p[1])
+        case "near": let p = rest.split(separator: " ").compactMap { Double($0) }; r.alone?.nearer(p[0], p.count > 1 ? p[1] : 0.5, p.count > 2 ? p[2] : 0.5)
+        case "asfilm": r.alone?.asInFilm()
+        case "soloseek": r.alone?.seek(Int(rest) ?? 0)
+        case "soloplay": r.alone?.play(); try? await Task.sleep(for: .seconds(Double(rest) ?? 1)); print("solo frame \(r.alone?.frame ?? -1)"); r.alone?.pause()
+        case "solotouch": let p = rest.split(separator: " ").compactMap { Double($0) }; r.alone?.touch(p[0], p[1]); try? await Task.sleep(for: .milliseconds(200)); await until(20) { r.change.spot?.title != "Looking" }; try? await Task.sleep(for: .milliseconds(400)); print("touched \(r.change.spot?.name ?? "-") \(r.change.spot?.title ?? "-") part \(r.alone?.part ?? "-") main \(r.alone?.main.name ?? "-") fields \(r.change.fields.count)")
         case "wait": try? await Task.sleep(for: .seconds(Double(rest) ?? 1))
         case "only": if let s = e.scenes.first(where: { $0.id == rest }) { r.quick(s); await until(900) { !r.film.isEmpty }; try? await Task.sleep(for: .milliseconds(300)); for j in e.jobs { e.stop(j) }; print("film \(r.film.length)") } else { print("no scene \(rest)") }
         case "calm": for _ in 0..<12 { for j in e.jobs { e.stop(j) }; try? await Task.sleep(for: .milliseconds(150)) }

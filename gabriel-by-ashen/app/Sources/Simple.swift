@@ -85,6 +85,7 @@ extension Room {
                 self.talk.answer(c.said.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 } ?? "Done. This is how it looks now.", by: who, changed: true, order: order, look: !c.touched)
                 if !c.grades.isEmpty { self.tint("wish") { l in for g in c.grades { g.put(on: &l) } } }
                 if c.touched { self.renew() }
+                if who != nil { self.alone?.rewritten() }
             case .failure(let e): if !(e is CancellationError) { self.talk.answer(e.localizedDescription, bad: true) } else { self.talk.answer("Stopped.") }
             }
         }
@@ -106,13 +107,14 @@ extension Room {
     }
     static let foreign = "This part of the film came from a file. Only what the engine draws can be changed by saying so."
 
-    private func still(_ jobs: [Job]) { for j in jobs where engine.jobs.contains(where: { $0 === j }) { engine.stop(j) } }
+    func calm(_ jobs: [Job]) { for j in jobs where engine.jobs.contains(where: { $0 === j }) { engine.stop(j) } }
     func renew() { Task { await renewed() } }
     func renewed() async {
         guard let spot = change.spot else { return }
         do {
             let row = try await change.keep()
-            still(talk.polish+(talk.job.map { [$0] } ?? [])); talk.polish = []
+            if let alone { alone.kept(row); return }                       // the film gets it when somebody goes back to it
+            calm(talk.polish+(talk.job.map { [$0] } ?? [])); talk.polish = []
             draw(latest(film[spot.clip]?.take.flatMap { Take.now($0) } ?? spot.take), row)
         } catch { talk.answer(error.localizedDescription, bad: true) }
     }
@@ -128,19 +130,20 @@ extension Room {
     func latest(_ t: Take) -> Take { if let a = talk.ahead, a.path == t.path, coming { a } else { t } }
     /// Lets go of the thing that was clicked. What was changed a moment ago still goes into the film.
     func letGo() {
-        guard change.busy == nil else { return }
+        guard change.busy == nil, alone == nil else { return }
         guard nudging != nil, change.changed || change.undone, let s = change.spot else { change.clear(); return }
         nudging?.cancel()
         nudging = Task { await renewed(); nudging = nil; if let n = change.spot, n.x == s.x, n.y == s.y, n.frame == s.frame { change.clear() } }
     }
     /// Undo, for somebody who sees a change before the film has it.
-    func back() { if nudging != nil || coming { takeBack() } else { change.clear(); undo() } }
+    func back() { if alone != nil { undo(); return }; if nudging != nil || coming { takeBack() } else { change.clear(); undo() } }
     /// The film as it was before the last change.
     func takeBack() {
+        if let alone { alone.undo(); if let k = talk.lines.lastIndex(where: \.changed) { talk.lines[k].changed = false }; return }
         if let k = talk.lines.lastIndex(where: \.changed), talk.lines[k].look { talk.lines[k].changed = false; undo(); return }        // only the look was another
         let s = change.spot, waits = nudging != nil, running = coming
         nudging?.cancel(); nudging = nil
-        if running { still([talk.job!]) } else if !waits { still(talk.polish); undo() }
+        if running { calm([talk.job!]) } else if !waits { calm(talk.polish); undo() }
         talk.job = nil; talk.polish = []
         if let k = talk.lines.lastIndex(where: \.changed) { talk.lines[k].changed = false }
         change.clear()
@@ -199,7 +202,7 @@ struct Simple: View {
     private var ways: some View {
         HStack(spacing: 12) {
             Button { player.toggle() } label: { Image(systemName: player.playing ? "pause.fill" : "play.fill") }.buttonStyle(Icon(active: true, size: 38)).spot("play").help("Play or stop (Space)").accessibilityLabel(player.playing ? "Stop" : "Play")
-            Slider(value: Binding(get: { Double(player.frame) }, set: { player.pause(); player.seek(Int($0)) }), in: 0...Double(max(1, room.film.length-1))).tint(.gold).accessibilityLabel("Where in the film")
+            Slider(value: Binding(get: { Double(player.frame) }, set: { player.pause(); player.seek(Int($0)) }), in: 0...Double(max(1, room.film.length-1))).tint(.accent).accessibilityLabel("Where in the film")
             Text(verbatim: "\(short(player.frame)) / \(short(room.film.length))").font(.system(size: 12).monospacedDigit()).foregroundStyle(Color.dim).fixedSize()
             Button { room.back() } label: { Label("Undo", systemImage: "arrow.uturn.backward") }.buttonStyle(Soft()).disabled(!(room.canUndo || room.coming || !room.settled) || room.change.busy != nil)
             Button { talk.open.toggle(); room.letGo() } label: { Label("Change", systemImage: "slider.horizontal.3") }.buttonStyle(Soft(strong: talk.open)).help("Ideas, looks, sliders, and a place to say what should be different")
@@ -244,7 +247,7 @@ struct Wish: View {
                     if next { Button("Cancel", action: done).buttonStyle(Soft()).keyboardShortcut(.cancelAction) }
                     Button(action: go) { Label("Make it", systemImage: "sparkles").padding(.horizontal, 4) }.buttonStyle(Soft(strong: true)).spot(next ? "" : "make").disabled(words.trimmingCharacters(in: .whitespaces).isEmpty || inventor.busy != nil)
                 }
-            }.padding(14).background(Color.panel, in: RoundedRectangle(cornerRadius: 14)).overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(typing ? Color.gold.opacity(0.7) : .line, lineWidth: 1.5)).spot(next ? "" : "prompt").frame(maxWidth: 620)
+            }.padding(14).background(Color.panel, in: RoundedRectangle(cornerRadius: 14)).overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(typing ? Color.accent.opacity(0.7) : .line, lineWidth: 1.5)).spot(next ? "" : "prompt").frame(maxWidth: 620)
             QuotaHint().frame(maxWidth: 620)
             if inventor.busy != nil, !next { Text("Your other film is still being written. This one can begin right after it.").font(.system(size: 12)).foregroundStyle(Color.dim) }
             if let t = inventor.trouble { Text(t).font(.system(size: 12)).foregroundStyle(Color.alarm).multilineTextAlignment(.center).frame(maxWidth: 560).textSelection(.enabled) }
@@ -269,7 +272,7 @@ struct Wish: View {
     /// Asked once, when somebody is here for the first time.
     private var offer: some View {
         HStack(spacing: 14) {
-            Image(systemName: "hand.point.up.left.fill").font(.system(size: 17)).foregroundStyle(Color.gold).frame(width: 40, height: 40).background(Color.gold.opacity(0.14), in: Circle())
+            Image(systemName: "hand.point.up.left.fill").font(.system(size: 17)).foregroundStyle(Color.accent).frame(width: 40, height: 40).background(Color.accent.opacity(0.14), in: Circle())
             VStack(alignment: .leading, spacing: 2) {
                 Text("New here? Let's make your first film together").font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.egg)
                 Text("Two minutes. I show you what to click, and it uses nothing of your plan.").font(.system(size: 12)).foregroundStyle(Color.dim)
@@ -277,7 +280,7 @@ struct Wish: View {
             Spacer(minLength: 8)
             Button("Not now") { toured = true }.buttonStyle(Soft())
             Button("Show me") { tour.start(room) }.buttonStyle(Soft(strong: true))
-        }.padding(14).background(Color.panel, in: RoundedRectangle(cornerRadius: 14)).overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.gold.opacity(0.5), lineWidth: 1)).frame(maxWidth: 680)
+        }.padding(14).background(Color.panel, in: RoundedRectangle(cornerRadius: 14)).overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.accent.opacity(0.5), lineWidth: 1)).frame(maxWidth: 680)
     }
     private func go() {
         if tour.step == .idea, !next { tour.make(room); return }
@@ -315,7 +318,7 @@ struct Making: View {
 }
 struct Going: View {
     @ObservedObject var job: Job
-    var body: some View { HStack(spacing: 8) { ProgressView(value: job.share).tint(.gold).controlSize(.small); Text(verbatim: job.total > 0 ? "\(Int(job.share*100)) %" : "").font(.system(size: 11).monospacedDigit()).foregroundStyle(Color.dim).frame(width: 34, alignment: .trailing) } }
+    var body: some View { HStack(spacing: 8) { ProgressView(value: job.share).tint(.accent).controlSize(.small); Text(verbatim: job.total > 0 ? "\(Int(job.share*100)) %" : "").font(.system(size: 11).monospacedDigit()).foregroundStyle(Color.dim).frame(width: 34, alignment: .trailing) } }
 }
 
 /// The scenes of the film in a row, and a place for the next.
@@ -343,7 +346,7 @@ private struct Tile: View {
         Button(action: go) {
             Color.ink.frame(width: 128, height: 72).overlay { if let image { Image(nsImage: image).resizable().scaledToFill() } else { Image(systemName: "film").foregroundStyle(Color.faint) } }
                 .overlay(alignment: .bottomLeading) { Text(verbatim: "\(piece.name)  \(String(format: "%.1f s", locale: Locale(identifier: "en"), seconds))").font(.system(size: 10, weight: .medium)).lineLimit(1).foregroundStyle(.white).padding(.horizontal, 6).frame(maxWidth: .infinity, minHeight: 18, alignment: .leading).background(.black.opacity(0.55)) }
-                .clipShape(RoundedRectangle(cornerRadius: 8)).overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(on ? Color.gold : over ? .dim : .clear, lineWidth: 2)).contentShape(Rectangle())
+                .clipShape(RoundedRectangle(cornerRadius: 8)).overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(on ? Color.accent : over ? .dim : .clear, lineWidth: 2)).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityLabel("Scene \(piece.name)")
             .overlay(alignment: .topTrailing) { if over { Button(action: drop) { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(.white).frame(width: 20, height: 20).background(.black.opacity(0.65), in: Circle()) }.buttonStyle(.plain).padding(4).help("Take this scene out of the film") } }
             .onHover { over = $0 }.contextMenu { Button("Take Out of the Film", action: drop) }

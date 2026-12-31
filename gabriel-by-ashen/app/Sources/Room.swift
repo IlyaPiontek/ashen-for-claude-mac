@@ -17,8 +17,10 @@ import UniformTypeIdentifiers
     /// Working on the set of the scene under the playhead: camera, lights, weather.
     @Published var staging = false { didSet { guard staging != oldValue else { return }; if staging { pointing = false; player.pause(); mode = .film; stage() } else { onSet.clear(); sharpen() } } }
     /// All of the app, or only the picture and somebody to talk to.
-    @Published var level = Level.now { didSet { guard level != oldValue else { return }; UserDefaults.standard.set(level.rawValue, forKey: "level"); staging = false; pointing = false; change.clear(); talk.open = true; chosen = []; mode = .film; if level == .beginner, film.isEmpty { clean() }; sharpen() } }
-    let talk = Talk()
+    @Published var level = Level.now { didSet { guard level != oldValue else { return }; UserDefaults.standard.set(level.rawValue, forKey: "level"); leaveAlone(); staging = false; pointing = false; change.clear(); talk.open = true; chosen = []; mode = .film; if level == .beginner, film.isEmpty { clean() }; sharpen() } }
+    let talk = Talk(), boxes = Boxes()
+    /// One element that was taken out of the film to be worked on.
+    @Published var alone: Solo?
     @Published var zoom = 6.0                     // points a frame has on the timeline
     @Published var snap = true
     @Published var trouble: String?
@@ -49,7 +51,7 @@ import UniformTypeIdentifiers
 
     init() {
         change.left = { [weak self] s, i in
-            guard let self else { return }
+            guard let self, alone == nil else { return }
             if level == .beginner, let i, s.frame == player.frame, !player.playing { sharp = (s.frame, i, "", talk.ahead?.source ?? "") }       // until the film has it
             Task { self.sharpen() }
         }
@@ -81,9 +83,11 @@ import UniformTypeIdentifiers
         saving?.cancel()
         saving = Task { try? await Task.sleep(for: .seconds(1.5)); if !Task.isCancelled { self.keepSafe() } }
     }
-    var canUndo: Bool { staging ? onSet.canUndo : !past.isEmpty }
+    /// Without going back to the film first.
+    private func leaveAlone() { if let a = alone { a.end(); alone = nil } }
+    var canUndo: Bool { if let alone { return alone.canUndo }; return staging ? onSet.canUndo : !past.isEmpty }
     var canRedo: Bool { staging ? onSet.canRedo : !future.isEmpty }
-    func undo() { if staging { onSet.undo(); return }; guard let f = past.popLast() else { return }; future.append(film); last = nil; turn(to: f) }
+    func undo() { if let alone { alone.undo(); return }; if staging { onSet.undo(); return }; guard let f = past.popLast() else { return }; future.append(film); last = nil; turn(to: f) }
     func redo() { if staging { onSet.redo(); return }; guard let f = future.popLast() else { return }; past.append(film); last = nil; turn(to: f) }
     private func turn(to f: Film) { let was = under(player.frame)?.take.path; put(f); if under(player.frame)?.take.path != was { sharp = nil } }
 
@@ -127,7 +131,7 @@ import UniformTypeIdentifiers
     }
     /// Another film on the table.
     func begin(_ f: Film, _ from: URL?) {
-        note()
+        note(); leaveAlone()
         past = []; future = []; last = nil; chosen = []; pointing = false; staging = false
         change.clear(); talk.clear()
         session = UUID()
@@ -232,6 +236,7 @@ import UniformTypeIdentifiers
         }
     }
     func mayGo() -> Bool {
+        if alone != nil { together(); return false }              // first the element goes back into its film
         guard edited, !film.isEmpty else { return true }
         if url != nil { keepSafe(); return true }
         let a = NSAlert()
@@ -427,7 +432,7 @@ import UniformTypeIdentifiers
         sharpening?.cancel()
         let frame = player.frame
         if let s = sharp, s.frame != frame { sharp = nil }
-        guard !player.playing, !(aiming && change.spot != nil), !staging, engine.state == .ready, !engine.jobs.contains(where: { j in j.state == .running && j !== talk.job && !talk.polish.contains { $0 === j } }) else { return }
+        guard !player.playing, alone == nil, !(aiming && change.spot != nil), !staging, engine.state == .ready, !engine.jobs.contains(where: { j in j.state == .running && j !== talk.job && !talk.polish.contains { $0 === j } }) else { return }
         guard let p = pure(frame) else { sharp = nil; return }
         let of = "\(p.take.path) \(p.take.drawnFrom) \(p.at)"
         if sharp?.of == of { return }                 // only its colours or the words over it are others now
