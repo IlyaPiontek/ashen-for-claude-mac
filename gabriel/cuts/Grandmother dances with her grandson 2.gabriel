@@ -1,0 +1,72 @@
+{
+  "channels" : [
+    {
+      "clips" : [
+
+      ],
+      "hidden" : false,
+      "id" : "E3288671-D1CE-402A-9818-4805CD763B1D",
+      "level" : 1,
+      "locked" : false,
+      "name" : "Titles",
+      "role" : "titles",
+      "solo" : false
+    },
+    {
+      "clips" : [
+
+      ],
+      "hidden" : false,
+      "id" : "49B7B79F-499C-4339-8820-23E19B9068AE",
+      "level" : 1,
+      "locked" : false,
+      "name" : "Front",
+      "role" : "front",
+      "solo" : false
+    },
+    {
+      "clips" : [
+
+      ],
+      "hidden" : false,
+      "id" : "BD14A712-9480-4D43-8B8B-0C07B1D5AA7A",
+      "level" : 1,
+      "locked" : false,
+      "name" : "Background",
+      "role" : "background",
+      "solo" : false
+    },
+    {
+      "clips" : [
+
+      ],
+      "hidden" : false,
+      "id" : "2C0C5A67-84D6-4A29-9A19-B3D5A04EA187",
+      "level" : 1,
+      "locked" : false,
+      "name" : "Sound",
+      "role" : "sound",
+      "solo" : false
+    },
+    {
+      "clips" : [
+
+      ],
+      "hidden" : false,
+      "id" : "D6B72D7B-DCBF-4BCD-AC88-FD3471F01824",
+      "level" : 1,
+      "locked" : false,
+      "name" : "Music",
+      "role" : "music",
+      "solo" : false
+    }
+  ],
+  "fps" : 24,
+  "height" : 1080,
+  "markers" : [
+
+  ],
+  "name" : "Grandmother dances with her grandson 2",
+  "version" : 1,
+  "width" : 1920
+}
