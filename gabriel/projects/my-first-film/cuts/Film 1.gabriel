@@ -18,7 +18,7 @@
           "available" : 144,
           "fadeIn" : 0,
           "fadeOut" : 0,
-          "file" : "Projects/my-first-film/Takes/boat-on-a-lake-20261231-135853/front.mov",
+          "file" : "Projects/my-first-film/Takes/boat-on-a-lake-2-20261231-140037/front.mov",
           "from" : 0,
           "gain" : 1,
           "id" : "56B28521-0599-469F-9EDF-FB64B8B8DCAB",
@@ -37,14 +37,14 @@
             "x" : 0,
             "y" : 0
           },
-          "name" : "Boat on a lake",
+          "name" : "Boat on a lake 2",
           "quiet" : false,
           "role" : "front",
           "sounds" : false,
           "speed" : 1,
           "start" : 0,
           "still" : false,
-          "take" : "Projects/my-first-film/Takes/boat-on-a-lake-20261231-135853/take.json"
+          "take" : "Projects/my-first-film/Takes/boat-on-a-lake-2-20261231-140037/take.json"
         }
       ],
       "hidden" : false,
@@ -61,7 +61,7 @@
           "available" : 144,
           "fadeIn" : 0,
           "fadeOut" : 0,
-          "file" : "Projects/my-first-film/Takes/boat-on-a-lake-20261231-135853/background.mov",
+          "file" : "Projects/my-first-film/Takes/boat-on-a-lake-2-20261231-140037/background.mov",
           "from" : 0,
           "gain" : 1,
           "id" : "482E803A-D5F7-4C49-9987-BF417E37B0DA",
@@ -80,14 +80,14 @@
             "x" : 0,
             "y" : 0
           },
-          "name" : "Boat on a lake",
+          "name" : "Boat on a lake 2",
           "quiet" : false,
           "role" : "background",
           "sounds" : false,
           "speed" : 1,
           "start" : 0,
           "still" : false,
-          "take" : "Projects/my-first-film/Takes/boat-on-a-lake-20261231-135853/take.json"
+          "take" : "Projects/my-first-film/Takes/boat-on-a-lake-2-20261231-140037/take.json"
         }
       ],
       "hidden" : false,
@@ -104,7 +104,7 @@
           "available" : 144,
           "fadeIn" : 0,
           "fadeOut" : 0,
-          "file" : "Projects/my-first-film/Takes/boat-on-a-lake-20261231-135853/sound.wav",
+          "file" : "Projects/my-first-film/Takes/boat-on-a-lake-2-20261231-140037/sound.wav",
           "from" : 0,
           "gain" : 1,
           "id" : "F96CBD0F-40A9-4070-9EED-B663AD977D6D",
@@ -123,14 +123,14 @@
             "x" : 0,
             "y" : 0
           },
-          "name" : "Boat on a lake",
+          "name" : "Boat on a lake 2",
           "quiet" : false,
           "role" : "sound",
           "sounds" : false,
           "speed" : 1,
           "start" : 0,
           "still" : false,
-          "take" : "Projects/my-first-film/Takes/boat-on-a-lake-20261231-135853/take.json"
+          "take" : "Projects/my-first-film/Takes/boat-on-a-lake-2-20261231-140037/take.json"
         }
       ],
       "hidden" : false,
