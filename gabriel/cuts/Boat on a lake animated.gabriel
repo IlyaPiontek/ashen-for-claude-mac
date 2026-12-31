@@ -26,7 +26,38 @@
     },
     {
       "clips" : [
-
+        {
+          "available" : 144,
+          "fadeIn" : 0,
+          "fadeOut" : 0,
+          "file" : "Takes/boat-on-a-lake-animated-20261231-131129/background.mov",
+          "from" : 0,
+          "gain" : 1,
+          "id" : "44569199-4A9F-40CE-8070-B7B931C4671A",
+          "length" : 144,
+          "link" : "985B23E3-2605-4DE2-805F-F5FF95870607",
+          "look" : {
+            "blend" : "normal",
+            "blur" : 0,
+            "brightness" : 0,
+            "contrast" : 1,
+            "opacity" : 1,
+            "rotation" : 0,
+            "saturation" : 1,
+            "scale" : 1,
+            "warmth" : 0,
+            "x" : 0,
+            "y" : 0
+          },
+          "name" : "Boat on a lake animated",
+          "quiet" : false,
+          "role" : "background",
+          "sounds" : false,
+          "speed" : 1,
+          "start" : 0,
+          "still" : false,
+          "take" : "Takes/boat-on-a-lake-animated-20261231-131129/take.json"
+        }
       ],
       "hidden" : false,
       "id" : "57263EDD-FD91-4013-9050-C61C480FF13B",
@@ -38,7 +69,38 @@
     },
     {
       "clips" : [
-
+        {
+          "available" : 144,
+          "fadeIn" : 0,
+          "fadeOut" : 0,
+          "file" : "Takes/boat-on-a-lake-animated-20261231-131129/sound.wav",
+          "from" : 0,
+          "gain" : 1,
+          "id" : "18E4BC26-67EB-4D2B-88FA-5D2EDEDBB1D9",
+          "length" : 144,
+          "link" : "985B23E3-2605-4DE2-805F-F5FF95870607",
+          "look" : {
+            "blend" : "normal",
+            "blur" : 0,
+            "brightness" : 0,
+            "contrast" : 1,
+            "opacity" : 1,
+            "rotation" : 0,
+            "saturation" : 1,
+            "scale" : 1,
+            "warmth" : 0,
+            "x" : 0,
+            "y" : 0
+          },
+          "name" : "Boat on a lake animated",
+          "quiet" : false,
+          "role" : "sound",
+          "sounds" : false,
+          "speed" : 1,
+          "start" : 0,
+          "still" : false,
+          "take" : "Takes/boat-on-a-lake-animated-20261231-131129/take.json"
+        }
       ],
       "hidden" : false,
       "id" : "2ABFE2A1-8891-4CE9-A097-B9CA16C6E9F6",
