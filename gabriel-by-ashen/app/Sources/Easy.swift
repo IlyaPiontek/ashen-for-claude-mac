@@ -152,12 +152,14 @@ struct EasyPanel: View {
     @ObservedObject var change: Change
     @ObservedObject var engine: Engine
     @ObservedObject var talk: Talk
+    @ObservedObject var boxes = Room.shared.boxes
     @ObservedObject var tour = Tour.shared
     @ObservedObject var brain = Brain.shared
     @AppStorage("playful") private var playful = true
     @State private var since = Date()
     @State private var turn = Int.random(in: 0..<12)
     @State private var special: [Idea] = []
+    @State private var everything = false
     @State private var thinking: Task<Void, Never>?
     @State private var sorry: String?
     @FocusState private var typing: Bool
@@ -185,15 +187,17 @@ struct EasyPanel: View {
 
     private var head: some View {
         HStack(spacing: 10) {
-            if thing != nil {
+            if let a = room.alone, a.part != nil { Button { a.whole() } label: { Image(systemName: "chevron.left") }.buttonStyle(Icon(size: 28)).help("Back to all of \(a.main.name)").accessibilityLabel("Back to all of \(a.main.name)").disabled(change.busy != nil) }
+            else if room.alone != nil { if playful { MascotView(mood: change.busy == nil ? .idle : .working, height: 34) } }
+            else if thing != nil {
                 Button { room.letGo() } label: { Image(systemName: "chevron.left") }.buttonStyle(Icon(size: 28)).help("Back to the whole scene").accessibilityLabel("Back to the whole scene").disabled(change.busy != nil)
             } else if playful { MascotView(mood: change.busy == nil ? .idle : .working, height: 34) }
             VStack(alignment: .leading, spacing: 2) {
                 Text(thing.map { looking || $0.name.isEmpty ? "Looking…" : $0.title } ?? "What would you like to change?").font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.egg).lineLimit(1).minimumScaleFactor(0.85)
-                Text(thing == nil ? "Click the picture, or begin here" : "Change it here, or click something else").font(.system(size: 11)).foregroundStyle(Color.dim).lineLimit(1)
+                Text(room.alone.map { $0.part != nil ? "A part of \($0.main.name)" : $0.everything ? "With everything around it" : $0.main.count > 1 ? "Alone, made of \($0.main.count) parts" : $0.shown.count > 1 ? "With \($0.shown.count-1) more around it" : "Alone. Only this is drawn" } ?? (thing == nil ? "Click the picture, or begin here" : "Change it here, or click something else")).font(.system(size: 11)).foregroundStyle(Color.dim).lineLimit(1)
             }
             Spacer(minLength: 0)
-            Button { talk.open = false; room.letGo() } label: { Image(systemName: "xmark") }.buttonStyle(Icon(size: 24)).help("Close").accessibilityLabel("Close")
+            if room.alone == nil { Button { talk.open = false; room.letGo() } label: { Image(systemName: "xmark") }.buttonStyle(Icon(size: 24)).help("Close").accessibilityLabel("Close") }
         }.padding(.horizontal, 12).frame(height: 60).overlay(alignment: .bottom) { Rectangle().fill(Color.line).frame(height: 1) }
     }
 
@@ -216,6 +220,15 @@ struct EasyPanel: View {
                     }
                 }.font(.system(size: 11)).fixedSize(horizontal: false, vertical: true)
             }.id("ideas").spot("ideas")
+        }
+        if let t = take, t.renderer == "studio" {
+            Part("What is in it", boxes.all.count > 6 ? "\(boxes.all.count)" : "") {
+                if boxes.all.isEmpty { HStack(spacing: 8) { if boxes.busy { ProgressView().controlSize(.small) }; Text(boxes.trouble ?? "Sorting the scene into its elements").font(.system(size: 12)).foregroundStyle(Color.dim) } }
+                else {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) { ForEach(everything ? boxes.all : Array(boxes.all.prefix(6))) { e in BoxCard(room: room, element: e, picture: boxes.pictures[e.name]) } }
+                    HStack { Text("Click one to work on it alone").font(.system(size: 11)).foregroundStyle(Color.dim); Spacer(); if boxes.all.count > 6 { Button(everything ? "Fewer" : "All") { everything.toggle() }.buttonStyle(Soft(small: true)) } }
+                }
+            }.id("boxes").spot("boxes").task(id: "\(room.latest(t).drawnFrom) \(player.playing)") { if !player.playing { boxes.show(room.latest(t)) } }
         }
         if take?.renderer == "studio" {
             Part("Time and weather", "Instant") { Air(room: room, change: change) }.id("air").spot("air").disabled(change.busy != nil)
@@ -263,8 +276,8 @@ struct EasyPanel: View {
             HStack(alignment: .bottom, spacing: 8) {
                 TextField(thing == nil ? "Or say it in your own words" : "Or say what should be different", text: $talk.words, axis: .vertical).lineLimit(1...6).textFieldStyle(.plain).font(.system(size: 13)).focused($typing).lines(send: send).padding(.vertical, 8)
                 if change.busy != nil { Button { change.stop() } label: { Image(systemName: "stop.fill") }.buttonStyle(Icon(active: true, size: 30)).help("Stop").accessibilityLabel("Stop") }
-                else { Button(action: send) { Image(systemName: "arrow.up").font(.system(size: 14, weight: .bold)).foregroundStyle(Color.on).frame(width: 30, height: 30).background(Color.gold, in: Circle()) }.buttonStyle(.plain).opacity(empty ? 0.4 : 1).disabled(empty || looking).help("Send (⌘ Return)").accessibilityLabel("Send") }
-            }.padding(.leading, 12).padding(.trailing, 5).padding(.vertical, 3).background(Color.ink, in: RoundedRectangle(cornerRadius: 18)).overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(typing ? Color.gold.opacity(0.7) : .line, lineWidth: 1)).spot("say")
+                else { Button(action: send) { Image(systemName: "arrow.up").font(.system(size: 14, weight: .bold)).foregroundStyle(Color.on).frame(width: 30, height: 30).background(Color.accent, in: Circle()) }.buttonStyle(.plain).opacity(empty ? 0.4 : 1).disabled(empty || looking).help("Send (⌘ Return)").accessibilityLabel("Send") }
+            }.padding(.leading, 12).padding(.trailing, 5).padding(.vertical, 3).background(Color.ink, in: RoundedRectangle(cornerRadius: 18)).overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(typing ? Color.accent.opacity(0.7) : .line, lineWidth: 1)).spot("say")
             HStack { BrainButton(local: true); PromptButton(room: room, prompt: Books.prompt(take?.source)).labelStyle(.iconOnly); Spacer(); SendHint() }
             QuotaHint()
         }.padding(12).overlay(alignment: .top) { Rectangle().fill(Color.line).frame(height: 1) }
@@ -274,8 +287,8 @@ struct EasyPanel: View {
     @ViewBuilder private func line(_ l: Talk.Line) -> some View {
         if l.mine {
             VStack(alignment: .trailing, spacing: 3) {
-                if !l.about.isEmpty { Text(l.about).font(.system(size: 10, weight: .medium)).foregroundStyle(Color.gold) }
-                Text(l.text).font(.system(size: 13)).foregroundStyle(Color.on).padding(.horizontal, 12).padding(.vertical, 8).background(Color.gold, in: RoundedRectangle(cornerRadius: 14)).textSelection(.enabled)
+                if !l.about.isEmpty { Text(l.about).font(.system(size: 10, weight: .medium)).foregroundStyle(Color.accent) }
+                Text(l.text).font(.system(size: 13)).foregroundStyle(Color.on).padding(.horizontal, 12).padding(.vertical, 8).background(Color.accent, in: RoundedRectangle(cornerRadius: 14)).textSelection(.enabled)
             }.frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 40)
         } else {
             VStack(alignment: .leading, spacing: 7) {
@@ -317,7 +330,7 @@ private struct Big: View {
     let symbol: String, name: String
     init(_ s: String, _ n: String) { symbol = s; name = n }
     @Environment(\.isEnabled) private var on
-    var body: some View { VStack(spacing: 6) { Image(systemName: symbol).font(.system(size: 16, weight: .medium)).foregroundStyle(Color.gold); Text(name).font(.system(size: 11, weight: .medium)).foregroundStyle(Color.egg) }.frame(maxWidth: .infinity).frame(height: 56).background(Color.raised, in: RoundedRectangle(cornerRadius: 9)).contentShape(Rectangle()).opacity(on ? 1 : 0.4) }
+    var body: some View { VStack(spacing: 6) { Image(systemName: symbol).font(.system(size: 16, weight: .medium)).foregroundStyle(Color.accent); Text(name).font(.system(size: 11, weight: .medium)).foregroundStyle(Color.egg) }.frame(maxWidth: .infinity).frame(height: 56).background(Color.raised, in: RoundedRectangle(cornerRadius: 9)).contentShape(Rectangle()).opacity(on ? 1 : 0.4) }
 }
 private struct IdeaRow: View {
     let idea: Idea, quick: Bool, go: () -> Void
@@ -326,10 +339,10 @@ private struct IdeaRow: View {
     var body: some View {
         Button(action: go) {
             HStack(spacing: 10) {
-                Image(systemName: idea.symbol).font(.system(size: 13, weight: .medium)).foregroundStyle(Color.gold).frame(width: 26, height: 26).background(Color.gold.opacity(0.14), in: Circle())
+                Image(systemName: idea.symbol).font(.system(size: 13, weight: .medium)).foregroundStyle(Color.accent).frame(width: 26, height: 26).background(Color.accent.opacity(0.14), in: Circle())
                 Text(idea.words).font(.system(size: 13)).foregroundStyle(Color.egg).lineLimit(2).multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
-                Image(systemName: quick ? "bolt.fill" : "arrow.right").font(.system(size: 10, weight: .bold)).foregroundStyle(over || quick ? Color.gold : .faint).accessibilityLabel(quick ? "There in seconds" : "")
+                Image(systemName: quick ? "bolt.fill" : "arrow.right").font(.system(size: 10, weight: .bold)).foregroundStyle(over || quick ? Color.accent : .faint).accessibilityLabel(quick ? "There in seconds" : "")
             }.padding(.horizontal, 9).frame(minHeight: 37).background(over ? Color.raised : Color.ink, in: RoundedRectangle(cornerRadius: 10)).contentShape(Rectangle()).opacity(on ? 1 : 0.45)
         }.buttonStyle(.plain).onHover { over = $0 }
     }
@@ -343,9 +356,9 @@ private struct Chip: View {
     var body: some View {
         Button(action: go) {
             VStack(spacing: 4) {
-                Image(systemName: symbol).font(.system(size: 14, weight: .medium)).foregroundStyle(on ? Color.gold : .egg).frame(height: 18)
-                Text(name).font(.system(size: 10.5, weight: on ? .semibold : .regular)).foregroundStyle(on ? Color.gold : .egg).lineLimit(1).minimumScaleFactor(0.85)
-            }.frame(maxWidth: .infinity).frame(height: 46).background(over ? Color.raised : .ink, in: RoundedRectangle(cornerRadius: 9)).overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(on ? Color.gold : .line, lineWidth: on ? 1.5 : 1)).contentShape(Rectangle()).opacity(enabled ? 1 : 0.45)
+                Image(systemName: symbol).font(.system(size: 14, weight: .medium)).foregroundStyle(on ? Color.accent : .egg).frame(height: 18)
+                Text(name).font(.system(size: 10.5, weight: on ? .semibold : .regular)).foregroundStyle(on ? Color.accent : .egg).lineLimit(1).minimumScaleFactor(0.85)
+            }.frame(maxWidth: .infinity).frame(height: 46).background(over ? Color.raised : .ink, in: RoundedRectangle(cornerRadius: 9)).overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(on ? Color.accent : .line, lineWidth: on ? 1.5 : 1)).contentShape(Rectangle()).opacity(enabled ? 1 : 0.45)
         }.buttonStyle(.plain).onHover { over = $0 }.accessibilityLabel(name).accessibilityAddTraits(on ? .isSelected : []).help(on ? "Click again to take it away" : name)
     }
 }
@@ -390,9 +403,9 @@ struct Slide: View {
     init(_ less: String, _ more: String, _ name: String, value: Double, in range: ClosedRange<Double>, rest: Double, set: @escaping (Double) -> Void) { self.less = less; self.more = more; self.name = name; self.value = value; self.range = range; self.rest = rest; self.set = set }
     var body: some View {
         HStack(spacing: 8) {
-            Button { set(rest) } label: { Text(name).font(.system(size: 12, weight: abs(value-rest) > 0.005 ? .semibold : .regular)).foregroundStyle(abs(value-rest) > 0.005 ? Color.gold : .egg).frame(width: 56, alignment: .leading).contentShape(Rectangle()) }.buttonStyle(.plain).help("Click to put it back")
+            Button { set(rest) } label: { Text(name).font(.system(size: 12, weight: abs(value-rest) > 0.005 ? .semibold : .regular)).foregroundStyle(abs(value-rest) > 0.005 ? Color.accent : .egg).frame(width: 56, alignment: .leading).contentShape(Rectangle()) }.buttonStyle(.plain).help("Click to put it back")
             Image(systemName: less).font(.system(size: 10)).foregroundStyle(Color.dim).frame(width: 14)
-            Slider(value: Binding(get: { min(range.upperBound, max(range.lowerBound, value)) }, set: set), in: range).controlSize(.small).tint(.gold).accessibilityLabel(name)
+            Slider(value: Binding(get: { min(range.upperBound, max(range.lowerBound, value)) }, set: set), in: range).controlSize(.small).tint(.accent).accessibilityLabel(name)
             Image(systemName: more).font(.system(size: 10)).foregroundStyle(Color.dim).frame(width: 14)
         }.frame(height: 24)
     }
@@ -411,8 +424,8 @@ private struct Moods: View {
                 Button { room.tint(m.name) { m.put(on: &$0) } } label: {
                     VStack(spacing: 4) {
                         Color.ink.aspectRatio(max(1.1, shape), contentMode: .fit).overlay { if let i = pictures[m.name] { Image(decorative: i, scale: 1).resizable().scaledToFill() } }
-                            .clipShape(RoundedRectangle(cornerRadius: 7)).overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(m.holds(now) ? Color.gold : .line, lineWidth: m.holds(now) ? 2 : 1))
-                        Text(m.name).font(.system(size: 10, weight: m.holds(now) ? .semibold : .regular)).foregroundStyle(m.holds(now) ? Color.gold : .egg).lineLimit(1).minimumScaleFactor(0.8)
+                            .clipShape(RoundedRectangle(cornerRadius: 7)).overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(m.holds(now) ? Color.accent : .line, lineWidth: m.holds(now) ? 2 : 1))
+                        Text(m.name).font(.system(size: 10, weight: m.holds(now) ? .semibold : .regular)).foregroundStyle(m.holds(now) ? Color.accent : .egg).lineLimit(1).minimumScaleFactor(0.8)
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityLabel("Look: \(m.name)").accessibilityAddTraits(m.holds(now) ? .isSelected : [])
             }
@@ -432,31 +445,39 @@ private struct ThingPart: View {
     @ObservedObject var room: Room
     @ObservedObject var change: Change
     let spot: Change.Spot
+    @ObservedObject var boxes = Room.shared.boxes
     /// Whose colour the dots change, when it is a person.
     @State private var of = "color"
+    @AppStorage("numbers") private var numbers = false
     private static let colours = ["#F4F1EA", "#1C1D21", "#D8342B", "#F07F22", "#F3C332", "#4C9A4E", "#2C7FB8", "#23408F", "#7D4BA8", "#EC86AE"]
     var body: some View {
         let mine = change.fields.filter { $0.thing == spot.name }
         let person = change.clothes, colour = person == nil ? mine.first { $0.path == "color" && $0.type == "color" } : mine.first { $0.path == of }, size = mine.first { $0.path == "scale" && numbers($0.value) != nil } ?? (person != nil ? nil : mine.first { ["size", "height"].contains($0.path) && numbers($0.value) != nil })
         let rough = person != nil ? nil : mine.first { $0.path == "roughness" && $0.type == "number" }, glow = person != nil ? nil : mine.first { $0.path == "emission" && $0.type == "number" }
         let sky = spot.name == "light", power = mine.first { $0.path == "power" && $0.type == "number" }, soft = mine.first { $0.path == "ambient" && $0.type == "number" }
+        if room.alone == nil, let e = boxes.holder(of: spot.name) {
+            Button { room.isolate(e) } label: { Label("Open \(e.name) alone", systemImage: "square.dashed.inset.filled").frame(maxWidth: .infinity) }.buttonStyle(Soft(strong: true)).spot("alone").disabled(change.busy != nil).help("On black, with a timeline of its own. Only this is drawn while you work on it")
+        }
+        if let a = room.alone, a.main.count > 1, mine.isEmpty { Text(a.part == nil ? "Say below what should be different, or click one of its parts in the picture to change only that." : "This part has nothing to slide. Say below what should be different.").font(.system(size: 12)).foregroundStyle(Color.dim).fixedSize(horizontal: false, vertical: true) }
         if spot.name.isEmpty { HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Seeing what is there").font(.system(size: 12)).foregroundStyle(Color.dim) } }
         else {
             if sky { Part("Time and weather", "Instant") { Air(room: room, change: change) }.disabled(change.busy != nil) }
             if let f = person {
                 Part("Clothes", "Instant") {
                     let worn = Wardrobe.now(change.now(f))
-                    Flow { ForEach(Wardrobe.whole, id: \.0) { id, name in Button(name) { room.nudge(f, Wardrobe.with(id, worn, off: false)) }.buttonStyle(Soft(strong: worn.contains(id), small: true)).accessibilityAddTraits(worn.contains(id) ? .isSelected : []) } }
-                    Flow { ForEach(Wardrobe.more, id: \.0) { id, name in Button { room.nudge(f, Wardrobe.with(id, worn)) } label: { Label(name, systemImage: worn.contains(id) ? "checkmark" : "plus") }.buttonStyle(Soft(strong: worn.contains(id), small: true)).accessibilityAddTraits(worn.contains(id) ? .isSelected : []) } }
+                    Flow { ForEach(Wardrobe.whole, id: \.0) { id, name in Button(name) { room.nudge(f, Wardrobe.keep(Wardrobe.with(id, worn, off: false), change.now(f))) }.buttonStyle(Soft(strong: worn.contains(id), small: true)).accessibilityAddTraits(worn.contains(id) ? .isSelected : []) } }
+                    Flow { ForEach(Wardrobe.more, id: \.0) { id, name in Button { room.nudge(f, Wardrobe.keep(Wardrobe.with(id, worn), change.now(f))) } label: { Label(name, systemImage: worn.contains(id) ? "checkmark" : "plus") }.buttonStyle(Soft(strong: worn.contains(id), small: true)).accessibilityAddTraits(worn.contains(id) ? .isSelected : []) } }
                 }.spot("clothes")
             }
             if let f = colour {
                 Part(sky ? "Colour of the light" : "Colour", "Instant") {
-                    let now = Field.color(change.now(f))
+                    let coat = of == "color" ? person.flatMap { p in Wardrobe.colour(change.now(p)).map { (p, $0) } } : nil      // a raincoat has a colour of its own
+                    let now = coat.map { $0.1.hex.map { NSColor(hex: $0) } } ?? Field.color(change.now(f))
+                    let dye = { (c: NSColor) in if let coat { room.nudge(coat.0, Wardrobe.dyed(change.now(coat.0), coat.1.of, c.hex.lowercased())) } else { room.nudge(f, paint(f, c)) } }
                     if person != nil { Choice(items: [("color", "Top"), ("trousers", "Trousers"), ("shoes", "Shoes"), ("hair", "Hair")].filter { p in mine.contains { $0.path == p.0 } }, now: $of) }
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: 6), spacing: 7) {
-                        ForEach(Self.colours, id: \.self) { h in let c = NSColor(hex: h); dot(c, now.map { near($0, c) } ?? false) { room.nudge(f, paint(f, c)) } }
-                        ColorPicker("", selection: Binding(get: { Color(nsColor: now ?? .white) }, set: { room.nudge(f, paint(f, NSColor($0))) }), supportsOpacity: false).labelsHidden().help("Any other colour")
+                        ForEach(Self.colours, id: \.self) { h in let c = NSColor(hex: h); dot(c, now.map { near($0, c) } ?? false) { dye(c) } }
+                        ColorPicker("", selection: Binding(get: { Color(nsColor: now ?? .white) }, set: { dye(NSColor($0)) }), supportsOpacity: false).labelsHidden().help("Any other colour")
                     }
                 }.spot("colours")
             }
@@ -480,12 +501,15 @@ private struct ThingPart: View {
                 }.spot("size")
             }
             if let t = change.trouble { Text(t).font(.system(size: 12)).foregroundStyle(Color.alarm).fixedSize(horizontal: false, vertical: true) }
+            if room.level == .expert, room.alone != nil, !mine.isEmpty {
+                DisclosureGroup(isExpanded: $numbers) { FieldsList(change: change).padding(.top, 8).onReceive(change.$hand.dropFirst()) { _ in room.settleSoon() } } label: { Text("All its numbers").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.egg) }
+            }
             if change.changed, change.busy == nil, let j = room.talk.job, room.engine.jobs.contains(where: { $0 === j }) { HStack { Text("Drawing it into the film").font(.system(size: 11)).foregroundStyle(Color.dim); Spacer(); Going(job: j).frame(width: 120) } }
             if spot.title != "Nothing to change here" { Part("Try something") { ForEach(person != nil ? Idea.people : Idea.some(about: spot.name, title: spot.title)) { i in IdeaRow(idea: i, quick: Instant.knows(i.words, about: person != nil ? .person(spot.name) : .thing(spot.name))) { room.tell(i.words) }.disabled(change.busy != nil) } } }
         }
     }
     private func dot(_ c: NSColor, _ on: Bool, _ go: @escaping () -> Void) -> some View {
-        Button(action: go) { Circle().fill(Color(nsColor: c)).frame(height: 30).overlay(Circle().strokeBorder(Color.line, lineWidth: 1)).padding(3).overlay(Circle().strokeBorder(on ? Color.gold : .clear, lineWidth: 2)).contentShape(Circle()) }.buttonStyle(.plain).accessibilityLabel("Colour \(c.hex)")
+        Button(action: go) { Circle().fill(Color(nsColor: c)).frame(height: 30).overlay(Circle().strokeBorder(Color.line, lineWidth: 1)).padding(3).overlay(Circle().strokeBorder(on ? Color.accent : .clear, lineWidth: 2)).contentShape(Circle()) }.buttonStyle(.plain).accessibilityLabel("Colour \(c.hex)")
     }
     /// Some colours of people are only known as words like #aabbcc.
     private func paint(_ f: Field, _ c: NSColor) -> Any { f.type == "color" ? f.written(c) : c.hex.lowercased() }

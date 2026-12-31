@@ -161,7 +161,7 @@ struct DetailSheet: View {
     @ViewBuilder private func row(_ q: Question) -> some View {
         let now = picked[q.id] ?? ""
         HStack(spacing: 8) {
-            Image(systemName: q.symbol).font(.system(size: 11)).foregroundStyle(now.isEmpty ? Color.faint : .gold).frame(width: 16)
+            Image(systemName: q.symbol).font(.system(size: 11)).foregroundStyle(now.isEmpty ? Color.faint : .accent).frame(width: 16)
             Text(q.title).font(.system(size: 12)).foregroundStyle(Color.egg).lineLimit(1).minimumScaleFactor(0.8).frame(width: 142, alignment: .leading)
             if own.contains(q.id) {
                 TextField("Your own words", text: Binding(get: { now }, set: { picked[q.id] = $0 })).textFieldStyle(.plain).font(.system(size: 12)).padding(.horizontal, 8).frame(height: 26).background(Color.ink, in: RoundedRectangle(cornerRadius: 6))
@@ -175,7 +175,7 @@ struct DetailSheet: View {
                     Button("Something else…") { own.insert(q.id); picked[q.id] = "" }
                 } label: {
                     HStack { Text(now.isEmpty ? "Any" : now).font(.system(size: 12, weight: now.isEmpty ? .regular : .semibold)).foregroundStyle(now.isEmpty ? Color.dim : .egg).lineLimit(1); Spacer(minLength: 2); Image(systemName: "chevron.up.chevron.down").font(.system(size: 9)).foregroundStyle(Color.faint) }
-                        .padding(.horizontal, 9).frame(height: 26).background(Color.raised, in: RoundedRectangle(cornerRadius: 6)).overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(now.isEmpty ? .clear : Color.gold.opacity(0.7), lineWidth: 1)).contentShape(Rectangle())
+                        .padding(.horizontal, 9).frame(height: 26).background(Color.raised, in: RoundedRectangle(cornerRadius: 6)).overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(now.isEmpty ? .clear : Color.accent.opacity(0.7), lineWidth: 1)).contentShape(Rectangle())
                 }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).accessibilityLabel("\(q.title): \(now.isEmpty ? "any" : now)")
             }
         }

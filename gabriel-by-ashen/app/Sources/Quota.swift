@@ -101,7 +101,7 @@ struct QuotaBars: View {
             ForEach(mine) { q in
                 VStack(alignment: .leading, spacing: 3) {
                     HStack { Text(q.name).foregroundStyle(Color.egg); Spacer(); Text("\(q.left) % left").fontWeight(.semibold).foregroundStyle(q.left <= Quotas.low ? Color.alarm : .egg) }.font(.system(size: 11).monospacedDigit())
-                    GeometryReader { g in ZStack(alignment: .leading) { Capsule().fill(Color.ink); Capsule().fill(q.left <= Quotas.low ? Color.alarm : .gold).frame(width: max(q.left > 0 ? 4 : 0, g.size.width*Double(q.left)/100)) } }.frame(height: 5)
+                    GeometryReader { g in ZStack(alignment: .leading) { Capsule().fill(Color.ink); Capsule().fill(q.left <= Quotas.low ? Color.alarm : .accent).frame(width: max(q.left > 0 ? 4 : 0, g.size.width*Double(q.left)/100)) } }.frame(height: 5)
                     if !q.again.isEmpty { Text("Full again \(q.again)").font(.system(size: 10)).foregroundStyle(Color.dim) }
                 }.accessibilityElement(children: .ignore).accessibilityLabel("\(q.name), \(q.left) percent left\(q.again.isEmpty ? "" : ", full again \(q.again)")")
             }

@@ -170,8 +170,8 @@ struct TourView: View {
                         Path { p in p.addRect(CGRect(origin: .zero, size: g.size)); if let film { p.addRect(film) }; if s != .click { p.addRoundedRect(in: on, cornerSize: CGSize(width: 12, height: 12)) } }.fill(.black.opacity(0.42), style: FillStyle(eoFill: true)).allowsHitTesting(false)
                     }
                     if let r = ring {
-                        RoundedRectangle(cornerRadius: 12).strokeBorder(Color.gold, lineWidth: 3).frame(width: r.width, height: r.height).offset(x: r.minX, y: r.minY).allowsHitTesting(false)
-                        RoundedRectangle(cornerRadius: 12).strokeBorder(Color.gold, lineWidth: 2).frame(width: r.width, height: r.height).scaleEffect(x: beat ? 1+16/r.width : 1, y: beat ? 1+16/r.height : 1).opacity(beat ? 0 : 0.8).offset(x: r.minX, y: r.minY).allowsHitTesting(false)
+                        RoundedRectangle(cornerRadius: 12).strokeBorder(Color.accent, lineWidth: 3).frame(width: r.width, height: r.height).offset(x: r.minX, y: r.minY).allowsHitTesting(false)
+                        RoundedRectangle(cornerRadius: 12).strokeBorder(Color.accent, lineWidth: 2).frame(width: r.width, height: r.height).scaleEffect(x: beat ? 1+16/r.width : 1, y: beat ? 1+16/r.height : 1).opacity(beat ? 0 : 0.8).offset(x: r.minX, y: r.minY).allowsHitTesting(false)
                     } else if s == .done { Color.black.opacity(0.42).allowsHitTesting(false) }
                     if let on { arrow(on, CGRect(origin: at, size: size)) }
                     bubble(s).onGeometryChange(for: CGSize.self, of: \.size) { size = $0 }.offset(x: at.x, y: at.y)
@@ -228,13 +228,13 @@ struct TourView: View {
                     Spacer()
                     Button("Make my own") { tour.end(); room.another() }.buttonStyle(Soft(strong: true)).keyboardShortcut(.defaultAction)
                 } else {
-                    HStack(spacing: 4) { ForEach(1..<Tour.Step.allCases.count-1, id: \.self) { k in Circle().fill(k <= max(1, s.rawValue) ? Color.gold : Color.line).frame(width: 5, height: 5) } }.accessibilityElement().accessibilityLabel("Step \(s.rawValue+1) of \(Tour.Step.allCases.count-1)")
+                    HStack(spacing: 4) { ForEach(1..<Tour.Step.allCases.count-1, id: \.self) { k in Circle().fill(k <= max(1, s.rawValue) ? Color.accent : Color.line).frame(width: 5, height: 5) } }.accessibilityElement().accessibilityLabel("Step \(s.rawValue+1) of \(Tour.Step.allCases.count-1)")
                     Spacer()
                     Button("End") { tour.end() }.buttonStyle(Soft(small: true)).help("Leave the tour. The film stays")
                     if tour.canGo { Button("Go on") { tour.next(room) }.buttonStyle(Soft(strong: true, small: true)) }
                     else if let h = s.help { Button(h) { tour.help(room) }.buttonStyle(Soft(small: true)) }
                 }
             }
-        }.padding(15).frame(width: 340).background(Color.panel, in: RoundedRectangle(cornerRadius: 16)).overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.gold.opacity(0.55), lineWidth: 1)).shadow(color: .black.opacity(0.4), radius: 18, y: 8)
+        }.padding(15).frame(width: 340).background(Color.panel, in: RoundedRectangle(cornerRadius: 16)).overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.accent.opacity(0.55), lineWidth: 1)).shadow(color: .black.opacity(0.4), radius: 18, y: 8)
     }
 }

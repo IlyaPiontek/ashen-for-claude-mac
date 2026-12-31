@@ -50,7 +50,7 @@ struct MascotView: View {
 
     /// In a field of 100 by 88. Small, he gets larger eyes.
     static func draw(_ all: inout GraphicsContext, _ p: Gabe.Pose, small: Bool) {
-        let paper = Color(0xEFE9DF), ink = Color(0x232327), edge = Color(0x5B5B62), dark = Color(0x1A1412), orange = Color(0xFF8B21)
+        let paper = Color(0xEFE9DF), ink = Color(0x232327), edge = Color(0x5B5B62), dark = Color(0x1A1412), mint = Color(0x7FE8C2)
         var g = all
         g.translateBy(x: 0, y: 2-p.lift)
 
@@ -86,7 +86,7 @@ struct MascotView: View {
         var top = g
         top.translateBy(x: 26, y: 35.5); top.rotate(by: .degrees(-p.open))
         stick(top, CGRect(x: -3, y: -10, width: 54, height: 9.5), lean: -7)
-        g.fill(Path(ellipseIn: CGRect(x: 23.8, y: 33, width: 5, height: 5)), with: .color(orange))
+        g.fill(Path(ellipseIn: CGRect(x: 23.8, y: 33, width: 5, height: 5)), with: .color(mint))
 
         // The letter from the icon is his nose, with an eye on either side of its tip
         let bar = small ? 6.6 : 5.6, tip = CGPoint(x: 50, y: small ? 57 : 56.5), foot = small ? 78.0 : 78.5, wide = small ? 9.5 : 8.6
@@ -108,18 +108,18 @@ struct MascotView: View {
             case .glad: g.stroke(Path { q in q.move(to: CGPoint(x: x-r, y: y+1.8)); q.addQuadCurve(to: CGPoint(x: x+r, y: y+1.8), control: CGPoint(x: x, y: y-6.6)) }, with: .color(.white), style: line)
             case .asleep: g.stroke(Path { q in q.move(to: CGPoint(x: x-r, y: y)); q.addQuadCurve(to: CGPoint(x: x+r, y: y), control: CGPoint(x: x, y: y+5)) }, with: .color(Color(0xB9B3AA)), style: line)
             }
-            if !small, p.eyes == .glad { g.fill(Path(ellipseIn: CGRect(x: x-2.6, y: y+5.4, width: 5.2, height: 3)), with: .color(orange.opacity(0.75))) }
+            if !small, p.eyes == .glad { g.fill(Path(ellipseIn: CGRect(x: x-2.6, y: y+5.4, width: 5.2, height: 3)), with: .color(Color(0xF2A093).opacity(0.75))) }
         }
 
         // The clap
-        if p.clap { for (a, b) in [((80.0, 34.0), (87.0, 31.0)), ((81.0, 39.5), (89.0, 40.5)), ((77.0, 27.0), (81.5, 21.0))] { g.stroke(Path { q in q.move(to: CGPoint(x: a.0, y: a.1)); q.addLine(to: CGPoint(x: b.0, y: b.1)) }, with: .color(orange), style: StrokeStyle(lineWidth: small ? 3 : 2, lineCap: .round)) } }
+        if p.clap { for (a, b) in [((80.0, 34.0), (87.0, 31.0)), ((81.0, 39.5), (89.0, 40.5)), ((77.0, 27.0), (81.5, 21.0))] { g.stroke(Path { q in q.move(to: CGPoint(x: a.0, y: a.1)); q.addLine(to: CGPoint(x: b.0, y: b.1)) }, with: .color(mint), style: StrokeStyle(lineWidth: small ? 3 : 2, lineCap: .round)) } }
 
         // The halo hangs in the air, and does not jump with him
         var h = all
         h.translateBy(x: 47, y: 11.5-p.halo-(p.eyes == .glad ? p.lift*0.3 : 0)); h.rotate(by: .degrees(-12))
         let ring = Path(ellipseIn: CGRect(x: -18, y: -5.6, width: 36, height: 11.2))
-        h.stroke(ring, with: .color(orange.opacity(0.22)), lineWidth: 7); h.stroke(ring, with: .color(orange), lineWidth: small ? 4.2 : 3.4)
-        if !small { h.stroke(ring.trimmedPath(from: 0.55, to: 0.82), with: .color(Color(0xFFD9A8)), style: StrokeStyle(lineWidth: 1.2, lineCap: .round)) }
+        h.stroke(ring, with: .color(mint.opacity(0.22)), lineWidth: 7); h.stroke(ring, with: .color(mint), lineWidth: small ? 4.2 : 3.4)
+        if !small { h.stroke(ring.trimmedPath(from: 0.55, to: 0.82), with: .color(Color(0xE2FFF4)), style: StrokeStyle(lineWidth: 1.2, lineCap: .round)) }
 
         if p.dream >= 0 { for k in 0...p.dream { all.draw(Text("z").font(.system(size: 9+Double(k)*3, weight: .bold, design: .rounded)).foregroundStyle(Color.dim), at: CGPoint(x: 78+Double(k)*7, y: 30-Double(k)*10)) } }
     }
@@ -235,6 +235,12 @@ struct Greeting: View {
                 Button { room.inventing = true } label: { Label("Describe a scene", systemImage: "sparkles") }.buttonStyle(Soft(strong: true))
                 if projects.now == nil { Button { room.founding = Founding() } label: { Label("New project", systemImage: "folder.badge.plus") }.buttonStyle(Soft()) }
                 Button { room.bringIn() } label: { Label("Import", systemImage: "square.and.arrow.down") }.buttonStyle(Soft())
+            }
+            if projects.now == nil, !projects.all.isEmpty {
+                VStack(alignment: .leading, spacing: 9) {
+                    HStack { panel("Your projects"); Spacer(); if projects.all.count > 4 { Text("All of them are behind the name at the top").font(.system(size: 11)).foregroundStyle(Color.faint) } }
+                    HStack(alignment: .top, spacing: 12) { ForEach(projects.all.prefix(4)) { p in Button { room.enter(p) } label: { Card(title: p.name, note: p.cuts.count == 1 ? "1 film" : "\(p.cuts.count) films", picture: (p.cuts.first { $0.name == p.about.last } ?? p.cuts.first)?.picture).frame(width: 142) }.buttonStyle(.plain) } }
+                }.fixedSize().padding(.top, 14)
             }
         }.padding(30).frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.hall)
             .task(id: number) { try? await Task.sleep(for: .seconds(1.8)); happy = false }

@@ -16,9 +16,9 @@ final class ScreenView: NSView {
         let still: [String: CAAction] = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "path": NSNull(), "hidden": NSNull()]
         for l in [picture, over, spot, hand] { l.actions = still; layer?.addSublayer(l) }
         picture.contentsGravity = .resizeAspect; picture.minificationFilter = .trilinear; picture.magnificationFilter = .linear
-        over.fillColor = NSColor.gold.withAlphaComponent(0.12).cgColor; over.strokeColor = NSColor.gold.cgColor; over.lineWidth = 1.5
-        spot.fillColor = nil; spot.strokeColor = NSColor.gold.cgColor; spot.lineWidth = 2
-        hand.fillColor = NSColor.gold.cgColor; hand.strokeColor = NSColor.black.withAlphaComponent(0.55).cgColor; hand.lineWidth = 1
+        over.fillColor = NSColor.accent.withAlphaComponent(0.12).cgColor; over.strokeColor = NSColor.accent.cgColor; over.lineWidth = 1.5
+        spot.fillColor = nil; spot.strokeColor = NSColor.accent.cgColor; spot.lineWidth = 2
+        hand.fillColor = NSColor.accent.cgColor; hand.strokeColor = NSColor.black.withAlphaComponent(0.55).cgColor; hand.lineWidth = 1
         setAccessibilityElement(true); setAccessibilityRole(.image); setAccessibilityLabel("The film at the playhead")
     }
     required init?(coder: NSCoder) { nil }
@@ -121,6 +121,7 @@ final class ScreenView: NSView {
         let p = convert(e.locationInWindow, from: nil), b = box
         guard b.contains(p) else { return }
         if room.staging { grab(e, p); return }
+        if e.clickCount == 2, !room.film.isEmpty, movable == nil { room.isolate(at: (p.x-b.minX)/b.width, (p.y-b.minY)/b.height); return }        // two clicks open what is there alone
         if room.level == .beginner { if !room.film.isEmpty { room.touch((p.x-b.minX)/b.width, (p.y-b.minY)/b.height) }; return }
         if room.pointing { room.point((p.x-b.minX)/b.width, (p.y-b.minY)/b.height); return }
         if let c = movable { drag = (p, c.id, c.look) }
@@ -163,7 +164,7 @@ struct ChannelsView: View {
                 let parts = Stage.shared.parts().1
                 let wide = min((g.size.width-20-10*Double(across-1))/Double(across), high(across, n, g.size, shape)*shape)
                 LazyVGrid(columns: Array(repeating: GridItem(.fixed(max(60, wide)), spacing: 10), count: across), spacing: 10) {
-                    cell("Film", .gold, shape) { Screen(room: room, change: room.change, onSet: room.onSet) }
+                    cell("Film", .accent, shape) { Screen(room: room, change: room.change, onSet: room.onSet) }
                     ForEach(all, id: \.self) { k in
                         let c = room.film.channels[k]
                         cell(c.name, c.role.color, shape) { ZStack { Board(); if let i = parts[c.id] { Image(decorative: i, scale: 1).resizable().scaledToFit() } else { Text(c.hidden ? "Hidden" : "Nothing here at this frame").font(.system(size: 11)).foregroundStyle(Color.dim) } } }
@@ -218,8 +219,8 @@ struct FramesView: View {
                             Button { player.pause(); player.seek(f) } label: {
                                 VStack(alignment: .leading, spacing: 3) {
                                     ZStack { Color.panel; if let i = prints.pictures[f] { Image(decorative: i, scale: 1).resizable() } }.aspectRatio(shape, contentMode: .fit)
-                                        .clipShape(RoundedRectangle(cornerRadius: 4)).overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(f == player.frame ? Color.gold : .clear, lineWidth: 2.5))
-                                    HStack { Text("\(f)").foregroundStyle(f == player.frame ? Color.gold : .egg); Spacer(); Text(clock(f, room.film.fps)).foregroundStyle(Color.faint) }.font(.system(size: 10, weight: .medium).monospacedDigit())
+                                        .clipShape(RoundedRectangle(cornerRadius: 4)).overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(f == player.frame ? Color.accent : .clear, lineWidth: 2.5))
+                                    HStack { Text("\(f)").foregroundStyle(f == player.frame ? Color.accent : .egg); Spacer(); Text(clock(f, room.film.fps)).foregroundStyle(Color.faint) }.font(.system(size: 10, weight: .medium).monospacedDigit())
                                 }.contentShape(Rectangle())
                             }.buttonStyle(.plain).id(f).onAppear { prints.want(f, player) }.accessibilityLabel("Frame \(f)")
                                 .onTapGesture(count: 2) { player.seek(f); room.mode = .film }
@@ -229,7 +230,7 @@ struct FramesView: View {
                 .onAppear { prints.set(room.film, player); s.scrollTo(player.frame, anchor: .center) }
                 .onChange(of: player.frame) { _, f in if !player.playing { withAnimation(.easeOut(duration: 0.15)) { s.scrollTo(f) } } }
             }
-            HStack { Image(systemName: "photo").font(.system(size: 9)); Slider(value: $wide, in: 90...420).controlSize(.mini).frame(width: 140).tint(.gold).accessibilityLabel("Size of the frames"); Image(systemName: "photo").font(.system(size: 14)) }.foregroundStyle(Color.dim).padding(6)
+            HStack { Image(systemName: "photo").font(.system(size: 9)); Slider(value: $wide, in: 90...420).controlSize(.mini).frame(width: 140).tint(.accent).accessibilityLabel("Size of the frames"); Image(systemName: "photo").font(.system(size: 14)) }.foregroundStyle(Color.dim).padding(6)
         }
         .onChange(of: room.film) { _, f in Task { try? await Task.sleep(for: .milliseconds(350)); prints.set(room.film, player); for k in max(0, player.frame-20)..<min(room.film.length, player.frame+40) { prints.want(k, player) }; _ = f } }
     }
@@ -240,6 +241,7 @@ struct Viewer: View {
     @ObservedObject var room: Room
     @ObservedObject var player: Player
     @AppStorage("guide") private var guide = Guide.none
+    @AppStorage("left") private var left = true
     var body: some View {
         VStack(spacing: 0) {
             ZStack {
@@ -257,6 +259,7 @@ struct Viewer: View {
     }
     private var bar: some View {
         HStack(spacing: 6) {
+            Button { left.toggle() } label: { Image(systemName: "sidebar.left") }.buttonStyle(Icon(active: left)).help(left ? "Hide the elements, scenes and takes" : "Show the elements, scenes and takes").accessibilityLabel("Left column")
             Choice(items: Room.Mode.allCases.map { ($0, $0.name) }, now: $room.mode).fixedSize()
             Button { room.pointing.toggle(); if room.pointing { room.mode = .film } } label: { Label("Change", systemImage: "cursorarrow.rays") }.buttonStyle(Soft(strong: room.pointing, small: true)).disabled(room.film.isEmpty)
                 .help("Click something in the picture, then say what should be different (P)")
@@ -274,7 +277,7 @@ struct Viewer: View {
             }.buttonStyle(Icon()).disabled(room.film.isEmpty)
             Spacer(minLength: 4)
             HStack(spacing: 6) {
-                Text(clock(player.frame, room.film.fps)).foregroundStyle(Color.gold)
+                Text(clock(player.frame, room.film.fps)).foregroundStyle(Color.accent)
                 Text(verbatim: "frame \(player.frame)").foregroundStyle(Color.egg)
                 Text(verbatim: "of \(room.film.length)").foregroundStyle(Color.dim)
             }.font(.system(size: 12, weight: .medium).monospacedDigit()).lineLimit(1).fixedSize()

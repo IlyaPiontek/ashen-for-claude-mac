@@ -292,7 +292,18 @@ enum Wardrobe {
     static let whole = [("shirt", "Shirt"), ("tee", "T-shirt"), ("hoodie", "Hoodie"), ("jacket", "Jacket"), ("coat", "Coat"), ("raincoat", "Raincoat"), ("suit", "Suit"), ("dress", "Dress")]
     static let more = [("hat", "Hat"), ("cap", "Cap"), ("scarf", "Scarf"), ("shades", "Glasses"), ("pack", "Backpack")]
     private static let extra = Set(["hat", "cap", "beanie", "helmet", "hood", "scarf", "shades", "visor", "pack", "bag", "boots", "trainers", "shoes", "heels", "sandals", "jeans", "shorts", "skirt", "phone", "cup", "sash", "shawl", "veil", "turban", "hoop"]), heads = Set(["hat", "cap", "beanie", "helmet"])
-    static func now(_ v: Any?) -> [String] { (v as? [Any])?.compactMap { $0 as? String } ?? (v as? String).map { [$0] } ?? [] }
+    static func now(_ v: Any?) -> [String] { ((v as? [Any]) ?? v.map { [$0] } ?? []).compactMap { $0 as? String ?? ($0 as? Row)?["like"] as? String } }
+    /// These bring a colour of their own, which holds until somebody gives them another.
+    static let own = ["raincoat", "suit"]
+    /// The same clothes with this one dyed.
+    static func dyed(_ v: Any?, _ c: String, _ hex: String) -> [Any] { ((v as? [Any]) ?? v.map { [$0] } ?? []).map { o in let n = o as? String ?? (o as? Row)?["like"] as? String; return n == c ? ((o as? Row) ?? ["like": c]).merging(["color": hex]) { $1 } : o } }
+    /// Other clothes, in which what was dyed or cut before stays like that.
+    static func keep(_ new: [String], _ old: Any?) -> [Any] { let rows = ((old as? [Any]) ?? []).compactMap { $0 as? Row }; return new.map { n in rows.first { $0["like"] as? String == n } ?? n as Any } }
+    /// The colour that one sees of whoever wears this, when it is not that of the shirt.
+    static func colour(_ v: Any?) -> (of: String, hex: String?)? {
+        guard let c = now(v).first(where: { own.contains($0) }) else { return nil }
+        return (c, ((v as? [Any]) ?? []).compactMap { $0 as? Row }.first { $0["like"] as? String == c }?["color"] as? String ?? (c == "raincoat" ? "#d9972d" : nil))
+    }
     /// The same clothes with this one on. What is worn already is taken off.
     static func with(_ c: String, _ worn: [String], off: Bool = true) -> [String] {
         var out = worn

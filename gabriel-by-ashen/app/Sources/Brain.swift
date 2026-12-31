@@ -194,7 +194,7 @@ struct BrainPanel: View {
                 Choice(items: [("", "Auto")]+brain.levels(w).map { ($0, Brain.efforts[$0] ?? $0) }, now: Binding(get: { brain.thinks(w) }, set: { brain.think($0, for: w) }))
                 Text("More effort takes longer and uses more of your plan.").font(.system(size: 11)).foregroundStyle(Color.dim)
             }
-            if local { Toggle("Try colours, light and sizes on this Mac first", isOn: $brain.macFirst).toggleStyle(.checkbox).tint(.gold).font(.system(size: 12)).foregroundStyle(Color.egg) }
+            if local { Toggle("Try colours, light and sizes on this Mac first", isOn: $brain.macFirst).toggleStyle(.checkbox).tint(.accent).font(.system(size: 12)).foregroundStyle(Color.egg) }
         }
     }
     private func head(_ t: String) -> some View { Text(t).font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.egg) }
@@ -202,7 +202,7 @@ struct BrainPanel: View {
         let on = (brain.chosen(w)?.id ?? "") == id
         return Button { brain.choose(id, for: w) } label: {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(Color.gold).opacity(on ? 1 : 0)
+                Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(Color.accent).opacity(on ? 1 : 0)
                 Text(name).font(.system(size: 12, weight: on ? .semibold : .regular)).foregroundStyle(Color.egg).fixedSize()
                 Text(about).font(.system(size: 11)).foregroundStyle(Color.dim).lineLimit(1).truncationMode(.tail)
                 Spacer(minLength: 0)
